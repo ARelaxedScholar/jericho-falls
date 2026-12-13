@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_bg"
+    android:orientation="vertical"
+    android:padding="12dp">
+
+    <LinearLayout
+        android:id="@+id/widget_header_row"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <TextView
+            android:id="@+id/widget_device_name"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:text="@string/app_name"
+            android:textColor="#FFF5F5F5"
+            android:textSize="14sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/widget_battery_summary"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Disconnected"
+            android:textColor="#FFB5BCC9"
+            android:textSize="12sp" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="10dp"
+        android:orientation="horizontal">
+
+        <Button
+            android:id="@+id/widget_btn_anc"
+            android:layout_width="0dp"
+            android:layout_height="36dp"
+            android:layout_marginEnd="6dp"
+            android:layout_weight="1"
+            android:backgroundTint="#FF2A2E38"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:text="ANC"
+            android:textAllCaps="false"
+            android:textColor="#FFF5F5F5"
+            android:textSize="12sp" />
+
+        <Button
+            android:id="@+id/widget_btn_ambient"
+            android:layout_width="0dp"
+            android:layout_height="36dp"
+            android:layout_marginEnd="6dp"
+            android:layout_weight="1"
+            android:backgroundTint="#FF2A2E38"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:text="Ambient"
+            android:textAllCaps="false"
+            android:textColor="#FFF5F5F5"
+            android:textSize="12sp" />
+
+        <Button
+            android:id="@+id/widget_btn_off"
+            android:layout_width="0dp"
+            android:layout_height="36dp"
+            android:layout_weight="1"
+            android:backgroundTint="#FF2A2E38"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:text="Off"
+            android:textAllCaps="false"
+            android:textColor="#FFF5F5F5"
+            android:textSize="12sp" />
+    </LinearLayout>
+</LinearLayout>

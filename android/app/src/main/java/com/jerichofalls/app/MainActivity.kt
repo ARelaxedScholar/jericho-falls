@@ -49,6 +49,9 @@ import com.jerichofalls.app.bluetooth.RfcommTransport
 import com.jerichofalls.app.bluetooth.TransportEvent
 import com.jerichofalls.app.data.LocalProfileStore
 import com.jerichofalls.app.data.SavedPeqPreset
+import com.jerichofalls.app.system.SystemControlBridge
+import com.jerichofalls.app.system.SystemStatusSnapshot
+import com.jerichofalls.app.system.toShortLabel
 import com.jerichofalls.app.ui.BondedDeviceItem
 import com.jerichofalls.app.ui.CalibrationQuizScreen
 import com.jerichofalls.app.ui.DashboardScreen
@@ -164,12 +167,39 @@ private fun JerichoAppShell(
     var lastPeqProfile by remember { mutableStateOf(store.loadLastPeq()) }
     var activePresetId by remember { mutableStateOf<String?>(null) }
     var currentGain by remember { mutableStateOf(FfiGainLevel.MEDIUM) }
+    var currentAncMode by remember { mutableStateOf(FfiAncMode.OFF) }
     var multipointEnabled by remember { mutableStateOf<Boolean?>(null) }
     var firmwareVersion by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) {
         activeListener?.let { session.setActiveListenerCalibration(it) }
         lastPeqProfile?.let { session.setLayer1Profile(it) }
+    }
+
+    // Keep Home Screen Widget and Quick Settings Tile synced with live session state.
+    LaunchedEffect(sessionState, isConnected, activeDeviceName, currentAncMode) {
+        SystemControlBridge.publishStatus(
+            context,
+            SystemStatusSnapshot(
+                deviceName = activeDeviceName,
+                connected = isConnected,
+                leftBatteryLabel = sessionState.leftBattery.toShortLabel(),
+                rightBatteryLabel = sessionState.rightBattery.toShortLabel(),
+                ancMode = currentAncMode,
+            ),
+        )
+    }
+
+    // Handle one-tap ANC requests from the Quick Settings Tile or Home Screen Widget.
+    LaunchedEffect(rfcommTransport) {
+        SystemControlBridge.ancRequests.collect { mode ->
+            currentAncMode = mode
+            val transport = rfcommTransport ?: return@collect
+            runCatching { session.encodeSetAncMode(mode) }
+                .onSuccess { frame ->
+                    scope.launch(Dispatchers.IO) { transport.send(frame) }
+                }
+        }
     }
 
     val btAdapter = remember {
@@ -451,6 +481,7 @@ private fun JerichoAppShell(
                         }
                     },
                     onSetAnc = { mode: FfiAncMode ->
+                        currentAncMode = mode
                         val transport = rfcommTransport ?: return@DashboardScreen
                         runCatching { session.encodeSetAncMode(mode) }
                             .onSuccess { frame ->

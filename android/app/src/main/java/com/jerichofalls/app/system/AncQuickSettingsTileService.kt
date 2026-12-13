@@ -1,15 +1,14 @@
 package com.jerichofalls.app.system
 
+import android.os.Build
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 import com.jerichofalls.core.FfiAncMode
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 
 /**
  * Android Quick Settings Tile (`SPEC.md` §5.8, Milestone 4) cycling ANC modes
- * with zero wake locks or background polling.
+ * with live battery subtitle and zero wake locks or background polling.
  */
 class AncQuickSettingsTileService : TileService() {
 
@@ -20,32 +19,40 @@ class AncQuickSettingsTileService : TileService() {
             FfiAncMode.TRANSPARENCY,
         )
 
-        private val _requestedMode = MutableStateFlow(FfiAncMode.OFF)
-        val requestedMode: StateFlow<FfiAncMode> = _requestedMode.asStateFlow()
+        val status: StateFlow<SystemStatusSnapshot>
+            get() = SystemControlBridge.status
     }
 
     override fun onStartListening() {
         super.onStartListening()
-        renderTile(_requestedMode.value)
+        renderTile(SystemControlBridge.status.value)
     }
 
     override fun onClick() {
         super.onClick()
-        val currentIdx = CYCLE.indexOf(_requestedMode.value).coerceAtLeast(0)
+        val current = SystemControlBridge.status.value
+        val currentIdx = CYCLE.indexOf(current.ancMode).coerceAtLeast(0)
         val next = CYCLE[(currentIdx + 1) % CYCLE.size]
-        _requestedMode.value = next
-        renderTile(next)
+        SystemControlBridge.requestAncMode(applicationContext, next)
+        renderTile(SystemControlBridge.status.value)
     }
 
-    private fun renderTile(mode: FfiAncMode) {
+    private fun renderTile(snapshot: SystemStatusSnapshot) {
         val tile = qsTile ?: return
-        tile.label = when (mode) {
+        tile.label = when (snapshot.ancMode) {
             FfiAncMode.OFF -> "ANC: Off"
             FfiAncMode.ANC_ON -> "ANC: On"
             FfiAncMode.TRANSPARENCY -> "ANC: Ambient"
             FfiAncMode.WIND_REDUCTION -> "ANC: Wind"
         }
-        tile.state = if (mode == FfiAncMode.OFF) Tile.STATE_INACTIVE else Tile.STATE_ACTIVE
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            tile.subtitle = snapshot.batterySummary()
+        }
+        tile.state = when {
+            !snapshot.connected -> Tile.STATE_UNAVAILABLE
+            snapshot.ancMode == FfiAncMode.OFF -> Tile.STATE_INACTIVE
+            else -> Tile.STATE_ACTIVE
+        }
         tile.updateTile()
     }
 }

@@ -5,6 +5,7 @@
 //! RFCOMM directly on Linux (`AF_BLUETOOTH` / `BTPROTO_RFCOMM`), with offline
 //! `--replay` and `--dry-run` support for hardware-free testing and trace capture.
 
+mod sync_stats;
 mod transport;
 mod tui;
 
@@ -23,6 +24,7 @@ use jericho_core::profiles::DeviceProfile;
 use jericho_core::session::{DeviceSession, SessionInput};
 use jericho_core::{parse_autoeq_txt, serialize_autoeq_txt};
 
+use crate::sync_stats::{StatsRangeArg, SyncCommand, run_stats_command, run_sync_command};
 use crate::transport::{BluetoothAddr, RfcommStream, format_hex_bytes, parse_hex_bytes};
 
 #[derive(Debug, Parser)]
@@ -175,6 +177,20 @@ enum Command {
         /// Optional path to write the sanitized JSON trace (`export_sanitized_trace`).
         #[arg(long)]
         trace_out: Option<PathBuf>,
+    },
+    /// Zero-Knowledge E2EE Sync Vault commands (`init`, `pair`, `push`, `pull`).
+    Sync {
+        #[command(subcommand)]
+        action: SyncCommand,
+    },
+    /// Display decrypted local & synced Listening Insights (`week`, `month`, `all`).
+    Stats {
+        /// Reporting window.
+        #[arg(long, value_enum, default_value_t = StatsRangeArg::Week)]
+        range: StatsRangeArg,
+        /// Override local data directory.
+        #[arg(long)]
+        data_dir: Option<PathBuf>,
     },
 }
 
@@ -384,6 +400,26 @@ async fn run(cli: Cli) -> i32 {
             replay,
             trace_out,
         } => run_sniff(profile, mac, channel, count, &replay, trace_out).await,
+        Command::Sync { action } => match run_sync_command(action) {
+            Ok(msg) => {
+                println!("{msg}");
+                0
+            }
+            Err(err) => {
+                eprintln!("sync error: {err}");
+                1
+            }
+        },
+        Command::Stats { range, data_dir } => match run_stats_command(range, data_dir) {
+            Ok(msg) => {
+                println!("{msg}");
+                0
+            }
+            Err(err) => {
+                eprintln!("stats error: {err}");
+                1
+            }
+        },
     }
 }
 

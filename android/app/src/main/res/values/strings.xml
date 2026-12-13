@@ -3,4 +3,6 @@
     <!-- SPEC §1: Never prefix the title with "Moondrop" (Google Play Impersonation Policy) -->
     <string name="app_name">Jericho Falls</string>
     <string name="tile_anc_label">Earbuds ANC</string>
+    <string name="widget_status_description">Live earbud battery and one-tap ANC controls</string>
+    <string name="media_observer_label">Track-Aware EQ Media Observer</string>
 </resources>
