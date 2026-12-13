@@ -116,6 +116,42 @@ object CuratedThemes {
         uppercaseHeaders = true,
     )
 
+    val WARM_OCHRE = JerichoThemeSpec(
+        id = "warm_ochre",
+        name = "Warm Ochre",
+        tagline = "Cream paper + brass ochre + crisp borders",
+        base = ThemeBaseSurface.WARM_TAPE,
+        accentHex = "#8A5A00",
+        cornerRadiusDp = 6,
+        borderWidthDp = 1f,
+        useMonospaceReadouts = true,
+        uppercaseHeaders = true,
+    )
+
+    val SOFT_SLATE = JerichoThemeSpec(
+        id = "soft_slate",
+        name = "Soft Slate",
+        tagline = "Cool alabaster + muted indigo + soft corners",
+        base = ThemeBaseSurface.ALABASTER_LIGHT,
+        accentHex = "#435682",
+        cornerRadiusDp = 18,
+        borderWidthDp = 0f,
+        useMonospaceReadouts = false,
+        uppercaseHeaders = false,
+    )
+
+    val FOREST_INK = JerichoThemeSpec(
+        id = "forest_ink",
+        name = "Forest Ink",
+        tagline = "Crisp mint paper + deep pine teal + bold ink",
+        base = ThemeBaseSurface.ALABASTER_LIGHT,
+        accentHex = "#2A7269",
+        cornerRadiusDp = 12,
+        borderWidthDp = 1.6f,
+        useMonospaceReadouts = false,
+        uppercaseHeaders = false,
+    )
+
     val NOTHING_LIGHT = JerichoThemeSpec(
         id = "nothing_light",
         name = "Nothing Light",
@@ -251,6 +287,9 @@ object CuratedThemes {
 
     val ALL: List<JerichoThemeSpec> = listOf(
         STUDIO_AMBER,
+        WARM_OCHRE,
+        SOFT_SLATE,
+        FOREST_INK,
         NOTHING_LIGHT,
         OBSIDIAN_SIGNAL,
         MATERIAL_CLEAN,
