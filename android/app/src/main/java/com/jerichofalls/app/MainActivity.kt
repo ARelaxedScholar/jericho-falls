@@ -17,7 +17,23 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Home
@@ -450,14 +466,58 @@ private fun JerichoAppShell(
     Scaffold(
         bottomBar = {
             if (!showDevLabScreen) {
-                NavigationBar {
-                    tabs.forEachIndexed { index, tab ->
-                        NavigationBarItem(
-                            selected = selectedTabIndex == index,
-                            onClick = { selectedTabIndex = index },
-                            icon = { Icon(tab.icon, contentDescription = tab.label) },
-                            label = { Text(tab.label) },
-                        )
+                Surface(
+                    color = MaterialTheme.colorScheme.surface,
+                    tonalElevation = 0.dp,
+                ) {
+                    Column(modifier = Modifier.navigationBarsPadding()) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(56.dp),
+                        ) {
+                            tabs.forEachIndexed { index, tab ->
+                                val selected = selectedTabIndex == index
+                                val tabLabel = when (tab) {
+                                    AppTab.Dashboard -> "HOME"
+                                    AppTab.Peq -> "SOUND"
+                                    AppTab.Calibration -> "PROFILES"
+                                }
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clickable { selectedTabIndex = index },
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .width(42.dp)
+                                            .height(2.dp)
+                                            .background(
+                                                if (selected) MaterialTheme.colorScheme.primary
+                                                else Color.Transparent,
+                                            ),
+                                    )
+                                    Box(
+                                        modifier = Modifier.weight(1f),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            text = tabLabel,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                            letterSpacing = 1.2.sp,
+                                            color = if (selected) {
+                                                MaterialTheme.colorScheme.primary
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -479,6 +539,7 @@ private fun JerichoAppShell(
                 AppTab.Dashboard -> DashboardScreen(
                     session = session,
                     sessionState = sessionState,
+                    activeProfile = activeProfile,
                     deviceName = activeDeviceName,
                     firmwareVersion = firmwareVersion,
                     isConnected = isConnected,
@@ -486,6 +547,7 @@ private fun JerichoAppShell(
                     hasBtPermission = hasBtPermission,
                     bondedDevices = allBondedDevices,
                     currentGain = currentGain,
+                    currentPeqProfile = lastPeqProfile,
                     multipointEnabled = multipointEnabled,
                     customPresets = customPresets,
                     activePresetId = activePresetId,
@@ -564,6 +626,7 @@ private fun JerichoAppShell(
                         session.setLayer1Profile(preset.profile)
                         pushCompositeIfConnected()
                     },
+                    onOpenPeqTab = { selectedTabIndex = 1 },
                     onOpenCalibration = { selectedTabIndex = AppTab.Calibration.ordinal },
                     onOpenSettings = { showSettingsSheet = true },
                     modifier = modifier,

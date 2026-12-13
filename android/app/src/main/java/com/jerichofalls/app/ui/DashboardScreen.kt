@@ -52,14 +52,17 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.jerichofalls.app.data.CommunityPresets
 import com.jerichofalls.app.data.SavedPeqPreset
 import com.jerichofalls.app.system.AvailableUpdate
 import com.jerichofalls.core.DeviceSession
 import com.jerichofalls.core.FfiAncMode
 import com.jerichofalls.core.FfiBudBattery
+import com.jerichofalls.core.FfiDeviceProfile
 import com.jerichofalls.core.FfiGainLevel
 import com.jerichofalls.core.FfiListenerCalibrationProfile
+import com.jerichofalls.core.FfiPeqProfile
 import com.jerichofalls.core.FfiSessionInput
 import com.jerichofalls.core.FfiSessionState
 
@@ -86,6 +89,7 @@ private val ST2_ANC_MODES = listOf(
 fun DashboardScreen(
     session: DeviceSession,
     sessionState: FfiSessionState,
+    activeProfile: FfiDeviceProfile = FfiDeviceProfile.SPACE_TRAVEL2_RFCOMM,
     deviceName: String,
     firmwareVersion: String?,
     isConnected: Boolean,
@@ -93,6 +97,7 @@ fun DashboardScreen(
     hasBtPermission: Boolean,
     bondedDevices: List<BondedDeviceItem>,
     currentGain: FfiGainLevel,
+    currentPeqProfile: FfiPeqProfile? = null,
     multipointEnabled: Boolean?,
     customPresets: List<SavedPeqPreset>,
     activePresetId: String?,
@@ -111,6 +116,7 @@ fun DashboardScreen(
     onDownloadUpdate: (AvailableUpdate) -> Unit = {},
     onDismissUpdate: () -> Unit = {},
     onQuickSelectPreset: (SavedPeqPreset) -> Unit,
+    onOpenPeqTab: () -> Unit = {},
     onOpenCalibration: () -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
@@ -128,7 +134,7 @@ fun DashboardScreen(
             .padding(horizontal = 20.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        // Header + Compact Connection Pill + Pinned Action Buttons (never clips in portrait).
+        // Studio Header: Bold device name + monospace status + crisp Switch & Settings actions.
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -136,66 +142,59 @@ fun DashboardScreen(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = deviceName,
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.SemiBold,
+                    text = if (style.uppercaseHeaders) deviceName.uppercase() else deviceName,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = if (style.uppercaseHeaders) 0.8.sp else 0.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Spacer(modifier = Modifier.height(6.dp))
-                Surface(
-                    shape = CircleShape,
-                    color = if (isConnected) {
-                        MaterialTheme.colorScheme.primaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.surfaceVariant
-                    },
-                    modifier = Modifier.clickable {
-                        onRefreshDevices()
-                        showDeviceSheet = true
-                    },
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(8.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    if (isConnected) Color(0xFF22C55E)
-                                    else MaterialTheme.colorScheme.outline,
-                                ),
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = if (isConnected) {
-                                val fw = firmwareVersion?.let { " · v$it" }.orEmpty()
-                                "Connected$fw"
-                            } else {
-                                connectionStatus
-                            },
-                            style = MaterialTheme.typography.labelMedium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
+                Spacer(modifier = Modifier.height(3.dp))
+                val statusLine = if (isConnected) {
+                    val fw = firmwareVersion?.let { "  ·  FIRMWARE $it" }.orEmpty()
+                    "CONNECTED$fw"
+                } else {
+                    connectionStatus.uppercase()
                 }
+                Text(
+                    text = statusLine,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontFamily = style.readoutFontFamily,
+                    letterSpacing = 1.0.sp,
+                    color = if (isConnected) {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    } else {
+                        MaterialTheme.colorScheme.error
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
 
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = {
-                    if (isConnected) onQueryBattery() else {
-                        onRefreshDevices()
-                        showDeviceSheet = true
-                    }
-                }) {
-                    Icon(Icons.Rounded.Refresh, contentDescription = "Refresh")
-                }
-                IconButton(onClick = onOpenSettings) {
-                    Icon(Icons.Rounded.Settings, contentDescription = "Settings")
-                }
+            OutlinedButton(
+                onClick = {
+                    onRefreshDevices()
+                    showDeviceSheet = true
+                },
+                shape = style.buttonShape,
+                border = androidx.compose.foundation.BorderStroke(
+                    1.dp,
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
+                ),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                    horizontal = 14.dp,
+                    vertical = 8.dp,
+                ),
+            ) {
+                Text(
+                    text = "Switch",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+            IconButton(onClick = onOpenSettings) {
+                Icon(Icons.Rounded.Settings, contentDescription = "Settings")
             }
         }
 
@@ -298,33 +297,89 @@ fun DashboardScreen(
 
         val hardwareAlpha = if (isConnected) 1f else 0.42f
 
-        // Visual Left / Right (/ Case on 3-way devices like Pudding) Battery Ring Cards.
-        Row(
+        // Unified Studio Battery Card (custom vector bud/case silhouettes + horizontal bars).
+        Card(
             modifier = Modifier
                 .fillMaxWidth()
-                .alpha(hardwareAlpha),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                .alpha(hardwareAlpha)
+                .clickable(enabled = isConnected) { onQueryBattery() },
+            shape = style.cardShape,
+            border = cardBorder,
+            colors = CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            ),
         ) {
-            BatteryRingCard(
-                side = "Left",
-                battery = sessionState.leftBattery,
-                modifier = Modifier.weight(1f),
-            )
-            BatteryRingCard(
-                side = "Right",
-                battery = sessionState.rightBattery,
-                modifier = Modifier.weight(1f),
-            )
-            sessionState.caseBattery?.let { caseBat ->
-                BatteryRingCard(
-                    side = "Case",
-                    battery = caseBat,
-                    modifier = Modifier.weight(1f),
-                )
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = formatSectionLabel("Battery", style),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontFamily = style.readoutFontFamily,
+                        letterSpacing = 1.2.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (isConnected) {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = "Refresh battery",
+                            modifier = Modifier.size(16.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.Bottom,
+                ) {
+                    StudioBatteryColumn(
+                        label = "LEFT",
+                        battery = sessionState.leftBattery,
+                        modifier = Modifier.weight(1f),
+                        artwork = { active ->
+                            EarbudIllustration(
+                                profile = activeProfile,
+                                isLeft = true,
+                                isActive = active && isConnected,
+                            )
+                        },
+                    )
+                    StudioBatteryColumn(
+                        label = "CASE",
+                        battery = sessionState.caseBattery ?: FfiBudBattery.Unknown,
+                        modifier = Modifier.weight(1f),
+                        artwork = { active ->
+                            ChargingCaseIllustration(
+                                profile = activeProfile,
+                                isActive = active && isConnected,
+                            )
+                        },
+                    )
+                    StudioBatteryColumn(
+                        label = "RIGHT",
+                        battery = sessionState.rightBattery,
+                        modifier = Modifier.weight(1f),
+                        artwork = { active ->
+                            EarbudIllustration(
+                                profile = activeProfile,
+                                isLeft = false,
+                                isActive = active && isConnected,
+                            )
+                        },
+                    )
+                }
             }
         }
 
-        // Noise Control Segmented Card.
+        // Studio Noise Control & Hardware Gain Card (sharp rectangular segmented bars).
         Card(
             modifier = Modifier
                 .fillMaxWidth()
@@ -341,27 +396,115 @@ fun DashboardScreen(
             ) {
                 Text(
                     text = formatSectionLabel("Noise Control", style),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Medium,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontFamily = style.readoutFontFamily,
+                    letterSpacing = 1.2.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                    ST2_ANC_MODES.forEachIndexed { idx, mode ->
-                        SegmentedButton(
-                            shape = SegmentedButtonDefaults.itemShape(idx, ST2_ANC_MODES.size),
+                StudioSegmentedBar(
+                    items = ST2_ANC_MODES,
+                    selected = selectedAnc,
+                    enabled = isConnected,
+                    labelOf = { mode ->
+                        when (mode) {
+                            FfiAncMode.OFF -> "Off"
+                            FfiAncMode.ANC_ON -> "Cancelling"
+                            FfiAncMode.TRANSPARENCY -> "Transparency"
+                            FfiAncMode.WIND_REDUCTION -> "Wind"
+                        }
+                    },
+                    onSelect = { mode ->
+                        selectedAnc = mode
+                        onSetAnc(mode)
+                    },
+                )
+                Text(
+                    text = formatSectionLabel("Hardware Gain", style),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontFamily = style.readoutFontFamily,
+                    letterSpacing = 1.2.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                StudioSegmentedBar(
+                    items = FfiGainLevel.entries,
+                    selected = currentGain,
+                    enabled = isConnected,
+                    labelOf = { gainLabel(it) },
+                    onSelect = onSetGain,
+                )
+            }
+        }
+
+        // Studio Sound Card: Active EQ name + live mini curve sparkline + quick presets.
+        val quickPresets = remember(customPresets) { CommunityPresets.ALL + customPresets }
+        val activePresetName = quickPresets.firstOrNull { it.id == activePresetId }?.name ?: "Custom EQ"
+        Card(
+            modifier = Modifier
+                .fillMaxWidth()
+                .alpha(hardwareAlpha),
+            shape = style.cardShape,
+            border = cardBorder,
+            colors = CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            ),
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onOpenPeqTab() },
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = formatSectionLabel("Sound", style),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontFamily = style.readoutFontFamily,
+                            letterSpacing = 1.2.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = activePresetName,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        MiniEqSparkline(profile = currentPeqProfile)
+                        Text(
+                            text = "›",
+                            style = MaterialTheme.typography.headlineSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    quickPresets.forEach { preset ->
+                        FilterChip(
+                            selected = activePresetId == preset.id,
                             enabled = isConnected,
-                            onClick = {
-                                selectedAnc = mode
-                                onSetAnc(mode)
-                            },
-                            selected = selectedAnc == mode,
-                            label = { Text(ancLabel(mode)) },
+                            onClick = { onQuickSelectPreset(preset) },
+                            label = { Text(preset.name) },
                         )
                     }
                 }
             }
         }
 
-        // Hardware Gain Segmented Card.
+        // Studio Quick Switches 2-Column Grid.
         Card(
             modifier = Modifier
                 .fillMaxWidth()
@@ -377,142 +520,41 @@ fun DashboardScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Text(
-                    text = formatSectionLabel("Hardware Gain", style),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Medium,
+                    text = formatSectionLabel("Quick Switches", style),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontFamily = style.readoutFontFamily,
+                    letterSpacing = 1.2.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                val levels = FfiGainLevel.entries
-                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                    levels.forEachIndexed { idx, level ->
-                        SegmentedButton(
-                            shape = SegmentedButtonDefaults.itemShape(idx, levels.size),
-                            enabled = isConnected,
-                            onClick = { onSetGain(level) },
-                            selected = currentGain == level,
-                            label = { Text(gainLabel(level)) },
-                        )
-                    }
-                }
-            }
-        }
-
-        // Dual-Device (Multipoint) Hardware Toggle Card.
-        Card(
-            modifier = Modifier
-                .fillMaxWidth()
-                .alpha(hardwareAlpha),
-            shape = style.cardShape,
-            border = cardBorder,
-            colors = CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-            ),
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = formatSectionLabel("Dual-Device (Multipoint)", style),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Medium,
-                    )
-                    Text(
-                        text = when {
-                            !isConnected -> "Connect earbuds to manage dual-device mode."
-                            multipointEnabled == true -> "Connected to up to two devices simultaneously."
-                            multipointEnabled == false -> "Single-device mode active."
-                            else -> "Reading hardware state..."
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Spacer(modifier = Modifier.width(12.dp))
-                Switch(
-                    checked = multipointEnabled == true,
-                    enabled = isConnected,
-                    onCheckedChange = onSetMultipoint,
-                )
-            }
-        }
-
-        if (showLedToggle) {
-            Card(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .alpha(hardwareAlpha),
-                shape = style.cardShape,
-                border = cardBorder,
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                ),
-            ) {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = formatSectionLabel("Indicator LED", style),
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Medium,
-                        )
-                        Text(
-                            text = if (ledEnabled) "Earbud status LED enabled." else "Earbud status LED off.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Switch(
-                        checked = ledEnabled,
+                    StudioSwitchTile(
+                        title = "Two devices",
+                        subtitle = if (multipointEnabled == true) "Active" else "Off",
+                        checked = multipointEnabled == true,
                         enabled = isConnected,
-                        onCheckedChange = onSetLed,
+                        onCheckedChange = onSetMultipoint,
+                        modifier = Modifier.weight(1f),
                     )
-                }
-            }
-        }
-
-        // 1-Tap Quick EQ Preset Card (zero tab switching needed).
-        val quickPresets = remember(customPresets) { CommunityPresets.ALL + customPresets }
-        Card(
-            modifier = Modifier
-                .fillMaxWidth()
-                .alpha(hardwareAlpha),
-            shape = style.cardShape,
-            border = cardBorder,
-            colors = CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-            ),
-        ) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Text(
-                    text = formatSectionLabel("Quick EQ Preset", style),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Medium,
-                )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    quickPresets.forEach { preset ->
-                        FilterChip(
-                            selected = activePresetId == preset.id,
+                    if (showLedToggle) {
+                        StudioSwitchTile(
+                            title = "Indicator LED",
+                            subtitle = if (ledEnabled) "On" else "Off",
+                            checked = ledEnabled,
                             enabled = isConnected,
-                            onClick = { onQuickSelectPreset(preset) },
-                            label = { Text(preset.name) },
+                            onCheckedChange = onSetLed,
+                            modifier = Modifier.weight(1f),
+                        )
+                    } else {
+                        val calibrated = activeListener != null
+                        StudioActionTile(
+                            title = "Ear profile",
+                            subtitle = activeListener?.listenerName ?: "60s quiz",
+                            active = calibrated,
+                            onClick = onOpenCalibration,
+                            modifier = Modifier.weight(1f),
                         )
                     }
                 }
@@ -720,4 +762,148 @@ private fun gainLabel(level: FfiGainLevel): String = when (level) {
     FfiGainLevel.LOW -> "Low"
     FfiGainLevel.MEDIUM -> "Med"
     FfiGainLevel.HIGH -> "High"
+}
+
+@Composable
+private fun StudioBatteryColumn(
+    label: String,
+    battery: FfiBudBattery,
+    artwork: @Composable (active: Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val style = LocalJerichoStyle.current
+    val fraction: Float? = when (battery) {
+        is FfiBudBattery.Percentage -> battery.percent.toInt().coerceIn(0, 100) / 100f
+        else -> null
+    }
+    val readout = when (battery) {
+        is FfiBudBattery.Percentage -> "${battery.percent}%"
+        FfiBudBattery.InCase -> "Case"
+        FfiBudBattery.Unknown -> "--"
+    }
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        artwork(fraction != null)
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            fontFamily = style.readoutFontFamily,
+            letterSpacing = 1.0.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+            text = readout,
+            style = MaterialTheme.typography.titleLarge,
+            fontFamily = style.readoutFontFamily,
+            fontWeight = FontWeight.SemiBold,
+            color = if (fraction != null) {
+                MaterialTheme.colorScheme.onSurface
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+            },
+        )
+        StudioBatteryBar(fraction = fraction)
+    }
+}
+
+@Composable
+private fun StudioSwitchTile(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    enabled: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val style = LocalJerichoStyle.current
+    val border = androidx.compose.foundation.BorderStroke(
+        width = 1.dp,
+        color = if (checked && enabled) {
+            MaterialTheme.colorScheme.primary
+        } else {
+            MaterialTheme.colorScheme.outlineVariant
+        },
+    )
+    Surface(
+        modifier = modifier,
+        shape = style.buttonShape,
+        border = border,
+        color = MaterialTheme.colorScheme.surfaceContainer,
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Switch(
+                    checked = checked,
+                    enabled = enabled,
+                    onCheckedChange = onCheckedChange,
+                )
+            }
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun StudioActionTile(
+    title: String,
+    subtitle: String,
+    active: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val style = LocalJerichoStyle.current
+    val border = androidx.compose.foundation.BorderStroke(
+        width = 1.dp,
+        color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+    )
+    Surface(
+        modifier = modifier.clickable(onClick = onClick),
+        shape = style.buttonShape,
+        border = border,
+        color = MaterialTheme.colorScheme.surfaceContainer,
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
 }

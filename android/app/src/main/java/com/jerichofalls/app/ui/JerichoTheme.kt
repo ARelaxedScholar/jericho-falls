@@ -104,6 +104,18 @@ fun parseHexColor(hex: String): Color? {
  * 10 curated styles shipping out of the box with Jericho Falls.
  */
 object CuratedThemes {
+    val STUDIO_AMBER = JerichoThemeSpec(
+        id = "studio_amber",
+        name = "Studio Amber",
+        tagline = "Obsidian hi-fi hardware + warm amber",
+        base = ThemeBaseSurface.OBSIDIAN,
+        accentHex = "#E5A93B",
+        cornerRadiusDp = 8,
+        borderWidthDp = 1f,
+        useMonospaceReadouts = true,
+        uppercaseHeaders = true,
+    )
+
     val NOTHING_LIGHT = JerichoThemeSpec(
         id = "nothing_light",
         name = "Nothing Light",
@@ -238,6 +250,7 @@ object CuratedThemes {
     )
 
     val ALL: List<JerichoThemeSpec> = listOf(
+        STUDIO_AMBER,
         NOTHING_LIGHT,
         OBSIDIAN_SIGNAL,
         MATERIAL_CLEAN,
