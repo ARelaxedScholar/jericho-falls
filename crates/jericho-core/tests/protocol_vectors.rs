@@ -25,8 +25,8 @@ use std::path::{Path, PathBuf};
 
 use jericho_core::ProtocolError;
 use jericho_core::codec::{
-    AncMode, BatterySnapshot, BudBattery, EcaOperation, GaiaOperation, GaiaV3BleCodec,
-    GaiaV4RfcommCodec, GainLevel, Moondrop9EcaCodec, ProtocolCodec, ProtocolEvent,
+    AncMode, AncV2Mode, BatterySnapshot, BudBattery, EcaOperation, GaiaAncPath, GaiaOperation,
+    GaiaV3BleCodec, GaiaV4RfcommCodec, GainLevel, Moondrop9EcaCodec, ProtocolCodec, ProtocolEvent,
     SpaceTravel2RfcommCodec, TouchAction, TouchGesture, TouchSide,
 };
 use jericho_core::constants::{self, field};
@@ -207,6 +207,30 @@ fn verified_cases() -> Vec<VerifiedCase> {
         ),
         VerifiedCase::new(
             "§1.2",
+            "Primary GATT Service UUID",
+            constants::ECA_SERVICE_UUID,
+            bluetrum.primary_gatt_service_uuid().unwrap(),
+        ),
+        VerifiedCase::new(
+            "§1.2",
+            "TX Characteristic UUID (Command, Write)",
+            constants::ECA_COMMAND_CHAR_UUID,
+            bluetrum.tx_characteristic_uuid().unwrap(),
+        ),
+        VerifiedCase::new(
+            "§1.2",
+            "RX Characteristic UUID (Response, Notify)",
+            constants::ECA_RESPONSE_CHAR_UUID,
+            bluetrum.rx_characteristic_uuid().unwrap(),
+        ),
+        VerifiedCase::new(
+            "§3.1",
+            "9ECA0000 Frame Header",
+            "A5 01",
+            spaced_hex(&bluetrum.frame_header().unwrap()),
+        ),
+        VerifiedCase::new(
+            "§1.2",
             "CCCD",
             constants::CCCD_UUID,
             Moondrop9EcaCodec::CCCD_UUID,
@@ -233,6 +257,30 @@ fn verified_cases() -> Vec<VerifiedCase> {
             } else {
                 "BleGatt"
             },
+        ),
+        VerifiedCase::new(
+            "§1.3",
+            "GAIA BLE Service UUID",
+            constants::GAIA_BLE_SERVICE_UUID,
+            ble_gaia.gaia_ble_service_uuid().unwrap(),
+        ),
+        VerifiedCase::new(
+            "§1.3",
+            "GAIA Command Characteristic (Write)",
+            constants::GAIA_BLE_COMMAND_CHAR_UUID,
+            ble_gaia.command_characteristic_uuid().unwrap(),
+        ),
+        VerifiedCase::new(
+            "§1.3",
+            "GAIA Response Characteristic (Notify)",
+            constants::GAIA_BLE_RESPONSE_CHAR_UUID,
+            ble_gaia.response_characteristic_uuid().unwrap(),
+        ),
+        VerifiedCase::new(
+            "§1.3",
+            "GAIA Data Characteristic (Notify)",
+            constants::GAIA_BLE_DATA_CHAR_UUID,
+            ble_gaia.data_characteristic_uuid().unwrap(),
         ),
         VerifiedCase::new(
             "§1.3",
@@ -786,35 +834,9 @@ fn unverified_cases() -> Vec<UnverifiedCase> {
         }
     }
 
-    // §1.2 — Bluetrum GATT fingerprints.
+    // §3.1 — remaining unverified Bluetrum operation fields.
     {
         let codec = eca();
-        push(
-            &mut cases,
-            "§1.2",
-            "Primary GATT Service UUID",
-            field::PRIMARY_GATT_SERVICE_UUID,
-            move || codec.primary_gatt_service_uuid().map(|_| ()),
-        );
-        push(
-            &mut cases,
-            "§1.2",
-            "TX Characteristic UUID (Write / WriteNoResp)",
-            field::TX_CHARACTERISTIC_UUID,
-            move || codec.tx_characteristic_uuid().map(|_| ()),
-        );
-        push(
-            &mut cases,
-            "§1.2",
-            "RX Characteristic UUID (Notify)",
-            field::RX_CHARACTERISTIC_UUID,
-            move || codec.rx_characteristic_uuid().map(|_| ()),
-        );
-
-        // §3.1 — frame envelope.
-        push(&mut cases, "§3.1", "HEADER", field::HEADER, move || {
-            codec.frame_header().map(|_| ())
-        });
         push(&mut cases, "§3.1", "CMD_ID", field::CMD_ID, move || {
             codec.frame_command_id(EcaOperation::SetAncMode).map(|_| ())
         });
@@ -950,32 +972,6 @@ fn unverified_cases() -> Vec<UnverifiedCase> {
         );
     }
 
-    // §1.3 — GAIA V3 over BLE fingerprints.
-    {
-        let codec = gaia_v3();
-        push(
-            &mut cases,
-            "§1.3",
-            "GAIA BLE Service UUID",
-            field::GAIA_BLE_SERVICE_UUID,
-            move || codec.gaia_ble_service_uuid().map(|_| ()),
-        );
-        push(
-            &mut cases,
-            "§1.3",
-            "GAIA Command Characteristic (Write)",
-            field::GAIA_COMMAND_CHARACTERISTIC_UUID,
-            move || codec.command_characteristic_uuid().map(|_| ()),
-        );
-        push(
-            &mut cases,
-            "§1.3",
-            "GAIA Response Characteristic (Notify)",
-            field::GAIA_RESPONSE_CHARACTERISTIC_UUID,
-            move || codec.response_characteristic_uuid().map(|_| ()),
-        );
-    }
-
     // §2A — Space Travel 2 Classic SPP/RFCOMM. Only the observed variants are
     // implemented; everything else fails closed with an exact field name.
     {
@@ -1107,12 +1103,6 @@ fn unverified_cells_fail_closed_with_exact_field_names() {
 /// reachable through at least one codec probe.
 const REQUIRED_UNVERIFIED_FIELDS: &[&str] = &[
     field::GAIA_RFCOMM_UUID,
-    field::PRIMARY_GATT_SERVICE_UUID,
-    field::TX_CHARACTERISTIC_UUID,
-    field::RX_CHARACTERISTIC_UUID,
-    field::GAIA_BLE_SERVICE_UUID,
-    field::GAIA_COMMAND_CHARACTERISTIC_UUID,
-    field::GAIA_RESPONSE_CHARACTERISTIC_UUID,
     field::FLAGS_TYPE,
     field::SEQ,
     field::PAYLOAD_LEN,
@@ -1121,7 +1111,6 @@ const REQUIRED_UNVERIFIED_FIELDS: &[&str] = &[
     field::COMMAND_ID,
     field::TX_PAYLOAD,
     field::RX_PAYLOAD_RULES,
-    field::HEADER,
     field::CMD_ID,
     field::LEN,
     field::CHECKSUM,
@@ -1177,8 +1166,11 @@ fn every_documented_unverified_field_is_probed() {
 /// Each entry is a `[VERIFIED]` / `[VERIFIED_PREFIX]` cell in
 /// `PROTOCOL_VECTORS.md`. Adding a byte fixture for a `[VERIFY]` cell requires
 /// capturing hardware evidence first and updating the vector document.
-const ALLOWED_VERIFIED_BYTE_VECTORS: &[&str] =
-    &["CCCD notify-enable bytes", "9ECA0000 service prefix bytes"];
+const ALLOWED_VERIFIED_BYTE_VECTORS: &[&str] = &[
+    "CCCD notify-enable bytes",
+    "9ECA0000 service prefix bytes",
+    "9ECA0000 frame header",
+];
 
 fn collect_rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
     let Ok(entries) = fs::read_dir(dir) else {
@@ -1803,6 +1795,127 @@ fn space_travel2_rfcomm_multipoint_golden_vectors() {
 // Property tests (edelweiss fallback, always on)
 // ---------------------------------------------------------------------------
 
+#[test]
+fn vector_6_gaia_v3_ga2_and_pudding_golden_vectors() {
+    let ga2 = GaiaV3BleCodec::new();
+    let pudding = GaiaV3BleCodec::with_anc_path(GaiaAncPath::AncV2);
+
+    // BASIC.GET_SUPPORTED_FEATURES TX + dual-format RX parsing.
+    assert_eq!(
+        spaced_hex(&ga2.encode_query_supported_features()),
+        "00 1D 00 01"
+    );
+    let pudding_features_rx =
+        hex("00 1D 01 01 00 00 02 01 01 05 01 0D 01 0E 01 0F 01 10 01 13 01 14 01 16 01 20 01");
+    let pdu = GaiaV3BleCodec::decode_pdu(&pudding_features_rx).unwrap();
+    let feats = GaiaV3BleCodec::parse_supported_features(pdu.payload);
+    assert!(feats.contains(&constants::GAIA_FEAT_BATTERY));
+    assert!(feats.contains(&constants::GAIA_FEAT_GAIN));
+    assert!(feats.contains(&constants::GAIA_FEAT_LED));
+    assert!(feats.contains(&constants::GAIA_FEAT_ANC_V2));
+    assert!(!feats.contains(&constants::GAIA_FEAT_AUDIO_CURATION));
+
+    // 32-bit bitmap format (GA2): bit 8 (AudioCuration) + bit 13 (Battery).
+    let bitmap_payload = ((1u32 << 8) | (1u32 << 13)).to_be_bytes();
+    let bitmap_feats = GaiaV3BleCodec::parse_supported_features(&bitmap_payload);
+    assert_eq!(bitmap_feats, vec![8, 13]);
+
+    // GA2 AudioCuration asymmetric SET (1-based inverted) vs GET (0-based).
+    assert_eq!(
+        spaced_hex(&ga2.encode_set_anc_mode(AncMode::Transparency).unwrap()),
+        "00 1D 10 04 04"
+    );
+    assert_eq!(
+        spaced_hex(&ga2.encode_set_anc_mode(AncMode::WindReduction).unwrap()),
+        "00 1D 10 04 03"
+    );
+    assert_eq!(
+        ga2.decode_frame(&hex("00 1D 11 03 02")).unwrap(),
+        Some(ProtocolEvent::AncMode(AncMode::Transparency))
+    );
+    assert_eq!(
+        ga2.decode_frame(&hex("00 1D 11 03 03")).unwrap(),
+        Some(ProtocolEvent::AncMode(AncMode::WindReduction))
+    );
+
+    // Pudding ANC V2 (5 modes) query/set/decode.
+    assert_eq!(spaced_hex(&pudding.encode_query_anc_mode()), "00 1D 40 03");
+    assert_eq!(
+        spaced_hex(&pudding.encode_set_anc_mode(AncMode::AncOn).unwrap()),
+        "00 1D 40 04 01"
+    );
+    assert_eq!(
+        spaced_hex(&pudding.encode_set_anc_v2_mode(AncV2Mode::Adaptive)),
+        "00 1D 40 04 04"
+    );
+    assert_eq!(
+        pudding.decode_frame(&hex("00 1D 41 03 04")).unwrap(),
+        Some(ProtocolEvent::AncMode(AncMode::AncOn))
+    );
+    assert_eq!(
+        pudding.decode_frame(&hex("00 1D 41 04 02")).unwrap(),
+        Some(ProtocolEvent::AncMode(AncMode::Transparency))
+    );
+
+    // 3-way battery query and decode (Left 100%, Right 100%, Case 94%).
+    assert_eq!(
+        spaced_hex(&ga2.encode_query_battery().unwrap()),
+        "00 1D 1A 01 01 02"
+    );
+    assert_eq!(
+        spaced_hex(&pudding.encode_query_battery_with_case()),
+        "00 1D 1A 01 01 02 03"
+    );
+    assert_eq!(
+        pudding
+            .decode_frame(&hex("00 1D 1B 01 01 64 02 64 03 5E"))
+            .unwrap(),
+        Some(ProtocolEvent::Battery(BatterySnapshot {
+            left: BudBattery::Percentage(100),
+            right: BudBattery::Percentage(100),
+            case: Some(BudBattery::Percentage(94)),
+        }))
+    );
+
+    // Gain (reversed: 02=Low, 01=Medium, 00=High) and Indicator LED.
+    assert_eq!(
+        spaced_hex(&ga2.encode_set_gain(GainLevel::Low).unwrap()),
+        "00 1D 1E 02 02"
+    );
+    assert_eq!(
+        spaced_hex(&ga2.encode_set_gain(GainLevel::High).unwrap()),
+        "00 1D 1E 02 00"
+    );
+    assert_eq!(
+        ga2.decode_frame(&hex("00 1D 1F 01 01")).unwrap(),
+        Some(ProtocolEvent::GainLevel(GainLevel::Medium))
+    );
+    assert_eq!(spaced_hex(&pudding.encode_set_led(false)), "00 1D 26 02 00");
+    assert_eq!(spaced_hex(&pudding.encode_set_led(true)), "00 1D 26 02 01");
+}
+
+#[test]
+fn vector_7_eca_9eca0000_framing_golden_vectors() {
+    let codec = eca();
+    assert_eq!(spaced_hex(&codec.encode_ping(1)), "A5 01 01 7F 01 00");
+    assert_eq!(
+        spaced_hex(&codec.encode_get_fw_version(2)),
+        "A5 01 01 04 02 00"
+    );
+    let rx = hex("A5 01 02 01 03 01 00");
+    let decoded = Moondrop9EcaCodec::decode_eca_frame(&rx).unwrap();
+    assert_eq!(decoded.frame_type, constants::ECA_FRAME_TYPE_RESPONSE);
+    assert_eq!(decoded.command_id, constants::ECA_CMD_GET_AUDIO_SOURCE);
+    assert_eq!(decoded.seq, 3);
+    assert_eq!(decoded.payload, &[0x00]);
+
+    // Reject payload > 14 bytes.
+    assert!(matches!(
+        Moondrop9EcaCodec::encode_eca_frame(1, 1, 1, &[0u8; 15]),
+        Err(ProtocolError::PayloadLengthMismatch { .. })
+    ));
+}
+
 proptest! {
     #[test]
     fn anc_wire_bytes_round_trip(byte in any::<u8>()) {
@@ -1842,7 +1955,10 @@ proptest! {
     ) {
         let _ = gaia_v4().decode_frame(&raw);
         let _ = gaia_v3().decode_frame(&raw);
+        let _ = GaiaV3BleCodec::with_anc_path(GaiaAncPath::AncV2).decode_frame(&raw);
+        let _ = GaiaV3BleCodec::parse_supported_features(&raw);
         let _ = eca().decode_frame(&raw);
+        let _ = Moondrop9EcaCodec::decode_eca_frame(&raw);
         let _ = st2_rf().decode_frame(&raw);
     }
 }

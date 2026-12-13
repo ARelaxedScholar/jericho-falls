@@ -19,7 +19,8 @@ use std::sync::{Arc, RwLock};
 use jericho_core::{
     AgentEndpointConfig, AncMode, BatterySnapshot, BudBattery, CalibrationQuizResult,
     CompositeEqResult, CryptoError, DeviceProfile, DeviceSession as CoreDeviceSession, FilterType,
-    GaiaV4RfcommCodec, GainLevel, LinkState, ListenerCalibrationProfile, Moondrop9EcaCodec,
+    GaiaV3BleCodec, GaiaV4RfcommCodec, GainLevel, LinkState, ListenerCalibrationProfile,
+    Moondrop9EcaCodec,
     PeqBand, PeqDelta, PeqParseError, PeqProfile, PeqStep, ProtocolCodec, ProtocolError,
     ProtocolEvent, RelayCredentials, SessionEffect, SessionInput, SessionState,
     SpaceTravel2RfcommCodec, Transport, TransportFingerprint, VoiceIntentDecision,
@@ -825,9 +826,8 @@ impl DeviceSession {
         let guard = self.inner.read().map_err(|_| JerichoError::LockPoisoned)?;
         let frame = match guard.profile() {
             DeviceProfile::SpaceTravel1 => GaiaV4RfcommCodec::new().encode_query_battery()?,
-            DeviceProfile::SpaceTravel2 | DeviceProfile::GoldenAges2 => {
-                Moondrop9EcaCodec::new().encode_query_battery()?
-            }
+            DeviceProfile::SpaceTravel2 => Moondrop9EcaCodec::new().encode_query_battery()?,
+            DeviceProfile::GoldenAges2 => GaiaV3BleCodec::new().encode_query_battery()?,
             DeviceProfile::SpaceTravel2Rfcomm => {
                 SpaceTravel2RfcommCodec::new().encode_query_battery()?
             }
@@ -841,9 +841,10 @@ impl DeviceSession {
         let core_mode: AncMode = mode.into();
         let frame = match guard.profile() {
             DeviceProfile::SpaceTravel1 => GaiaV4RfcommCodec::new().encode_set_anc_mode(core_mode)?,
-            DeviceProfile::SpaceTravel2 | DeviceProfile::GoldenAges2 => {
+            DeviceProfile::SpaceTravel2 => {
                 Moondrop9EcaCodec::new().encode_set_anc_mode(core_mode)?
             }
+            DeviceProfile::GoldenAges2 => GaiaV3BleCodec::new().encode_set_anc_mode(core_mode)?,
             DeviceProfile::SpaceTravel2Rfcomm => {
                 SpaceTravel2RfcommCodec::new().encode_set_anc_mode(core_mode)?
             }
@@ -884,9 +885,8 @@ impl DeviceSession {
         let core_level: GainLevel = level.into();
         let frame = match guard.profile() {
             DeviceProfile::SpaceTravel1 => GaiaV4RfcommCodec::new().encode_set_gain(core_level)?,
-            DeviceProfile::SpaceTravel2 | DeviceProfile::GoldenAges2 => {
-                Moondrop9EcaCodec::new().encode_set_gain(core_level)?
-            }
+            DeviceProfile::SpaceTravel2 => Moondrop9EcaCodec::new().encode_set_gain(core_level)?,
+            DeviceProfile::GoldenAges2 => GaiaV3BleCodec::new().encode_set_gain(core_level)?,
             DeviceProfile::SpaceTravel2Rfcomm => {
                 SpaceTravel2RfcommCodec::new().encode_set_gain(core_level)?
             }
@@ -899,9 +899,8 @@ impl DeviceSession {
         let guard = self.inner.read().map_err(|_| JerichoError::LockPoisoned)?;
         let frame = match guard.profile() {
             DeviceProfile::SpaceTravel2Rfcomm => SpaceTravel2RfcommCodec::new().encode_query_gain()?,
-            DeviceProfile::SpaceTravel1
-            | DeviceProfile::SpaceTravel2
-            | DeviceProfile::GoldenAges2 => {
+            DeviceProfile::GoldenAges2 => GaiaV3BleCodec::new().encode_query_gain(),
+            DeviceProfile::SpaceTravel1 | DeviceProfile::SpaceTravel2 => {
                 return Err(ProtocolError::unverified(jericho_core::constants::field::COMMAND_ID).into());
             }
         };

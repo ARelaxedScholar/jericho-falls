@@ -22,6 +22,23 @@ pub const MODEL_ID_SPACE_TRAVEL_2_RFCOMM: &str = "moondrop_space_travel_2_rfcomm
 /// Golden Ages 2 model id — §1.2 `[VERIFIED]`.
 pub const MODEL_ID_GOLDEN_AGES_2: &str = "moondrop_golden_ages_2";
 
+/// Moondrop Pudding (`MD-TWS-056`) model id — §1.5 `[VERIFIED]`.
+pub const MODEL_ID_PUDDING: &str = "moondrop_pudding";
+
+/// Bluetrum `9ECA0000` full GATT service & characteristic UUIDs — §1.2 `[VERIFIED]`.
+pub const ECA_SERVICE_UUID: &str = "9eca0000-7f3a-4f32-9a38-a91b2c6e0100";
+pub const ECA_COMMAND_CHAR_UUID: &str = "9eca0001-7f3a-4f32-9a38-a91b2c6e0100";
+pub const ECA_RESPONSE_CHAR_UUID: &str = "9eca0002-7f3a-4f32-9a38-a91b2c6e0100";
+pub const ECA_NOTIFICATION_CHAR_UUID: &str = "9eca0003-7f3a-4f32-9a38-a91b2c6e0100";
+pub const ECA_CAPABILITY_CHAR_UUID: &str = "9eca0004-7f3a-4f32-9a38-a91b2c6e0100";
+pub const ECA_FW_INFO_CHAR_UUID: &str = "9eca0005-7f3a-4f32-9a38-a91b2c6e0100";
+
+/// Qualcomm GAIA over BLE GATT UUIDs — §1.3 `[VERIFIED]`.
+pub const GAIA_BLE_SERVICE_UUID: &str = "00001100-d102-11e1-9b23-00025b00a5a5";
+pub const GAIA_BLE_COMMAND_CHAR_UUID: &str = "00001101-d102-11e1-9b23-00025b00a5a5";
+pub const GAIA_BLE_RESPONSE_CHAR_UUID: &str = "00001102-d102-11e1-9b23-00025b00a5a5";
+pub const GAIA_BLE_DATA_CHAR_UUID: &str = "00001103-d102-11e1-9b23-00025b00a5a5";
+
 /// Classic Bluetooth RFCOMM channel for the Gen-1 SPP service — §1.1 `[VERIFIED]`.
 pub const RFCOMM_CHANNEL: u8 = 16;
 
@@ -270,8 +287,92 @@ pub const ST2_RF_MULTIPOINT_OFF: u8 = 0x00;
 /// Multipoint enabled wire byte — §2A.3 `[VERIFIED]`.
 pub const ST2_RF_MULTIPOINT_ON: u8 = 0x01;
 
-/// Bluetrum BLE frame minimum length: `HDR_0 HDR_1 CMD_ID LEN` — §3.1.
-pub const ECA_MIN_FRAME_LEN: usize = 4;
+/// Bluetrum BLE frame minimum length: `MAGIC VER TYPE CMD SEQ LEN` — §3.1 `[VERIFIED]`.
+pub const ECA_MIN_FRAME_LEN: usize = 6;
+
+/// Bluetrum `9ECA0000` fixed frame magic (`0xA5`) and version (`0x01`) — §3.1 `[VERIFIED]`.
+pub const ECA_FRAME_MAGIC: u8 = 0xA5;
+pub const ECA_FRAME_VERSION: u8 = 0x01;
+pub const ECA_FRAME_HEADER: [u8; 2] = [0xA5, 0x01]; // verified-vector: 9ECA0000 frame header
+pub const ECA_MAX_PAYLOAD_LEN: usize = 14;
+pub const ECA_FRAME_TYPE_COMMAND: u8 = 1;
+pub const ECA_FRAME_TYPE_RESPONSE: u8 = 2;
+pub const ECA_FRAME_TYPE_NOTIFICATION: u8 = 3;
+
+/// Bluetrum `9ECA0000` verified command IDs — §3.1 `[VERIFIED]`.
+pub const ECA_CMD_GET_AUDIO_SOURCE: u8 = 1;
+pub const ECA_CMD_SET_AUDIO_SOURCE: u8 = 2;
+pub const ECA_CMD_GET_CAPABILITY: u8 = 3;
+pub const ECA_CMD_GET_FW_VERSION: u8 = 4;
+pub const ECA_CMD_GET_DEVICE_VOLUME: u8 = 5;
+pub const ECA_CMD_SET_DEVICE_VOLUME: u8 = 6;
+pub const ECA_CMD_GET_PRESET_EQ: u8 = 7;
+pub const ECA_CMD_SET_PRESET_EQ: u8 = 8;
+pub const ECA_CMD_GET_PEQ_CONFIG: u8 = 9;
+pub const ECA_CMD_SET_PEQ_PREGAIN: u8 = 10;
+pub const ECA_CMD_GET_PEQ_POINT: u8 = 11;
+pub const ECA_CMD_SET_PEQ_POINT: u8 = 12;
+pub const ECA_CMD_COMMIT_PEQ: u8 = 13;
+pub const ECA_CMD_GET_MIC_GAIN: u8 = 14;
+pub const ECA_CMD_SET_MIC_GAIN: u8 = 15;
+pub const ECA_CMD_PING: u8 = 127;
+
+// ---------------------------------------------------------------------------
+// Qualcomm GAIA V3/V4 Core PDU constants — §2B `[VERIFIED]`.
+// ---------------------------------------------------------------------------
+
+/// GAIA V3/V4 16-bit big-endian Qualcomm vendor id (`0x001D`) — §2B.1 `[VERIFIED]`.
+pub const GAIA_VENDOR_ID_U16: u16 = 0x001D;
+pub const GAIA_V3_HEADER_LEN: usize = 4;
+
+/// GAIA V3/V4 PDU type bits (`(type << 7)` inside `commandValue`) — §2B.1 `[VERIFIED]`.
+pub const GAIA_PDU_TYPE_COMMAND: u8 = 0;
+pub const GAIA_PDU_TYPE_NOTIFICATION: u8 = 1;
+pub const GAIA_PDU_TYPE_RESPONSE: u8 = 2;
+pub const GAIA_PDU_TYPE_ERROR: u8 = 3;
+
+/// GAIA V3/V4 feature IDs — §2B.2 `[VERIFIED]`.
+pub const GAIA_FEAT_BASIC: u8 = 0x00;
+pub const GAIA_FEAT_ANC_V1: u8 = 0x02;
+pub const GAIA_FEAT_AUDIO_CURATION: u8 = 0x08;
+pub const GAIA_FEAT_BATTERY: u8 = 0x0D;
+pub const GAIA_FEAT_GAIN: u8 = 0x0F;
+pub const GAIA_FEAT_LED: u8 = 0x13;
+pub const GAIA_FEAT_MULTIPOINT: u8 = 0x14;
+pub const GAIA_FEAT_ANC_V2: u8 = 0x20;
+
+/// GAIA V3/V4 command IDs — §2B.2 `[VERIFIED]`.
+pub const GAIA_CMD_BASIC_GET_SUPPORTED_FEATURES: u8 = 1;
+pub const GAIA_CMD_ANC_V1_GET_STATE: u8 = 1;
+pub const GAIA_CMD_ANC_V1_SET_STATE: u8 = 2;
+pub const GAIA_CMD_AC_GET_CURRENT_MODE: u8 = 3;
+pub const GAIA_CMD_AC_SET_MODE: u8 = 4;
+pub const GAIA_CMD_ANC_V2_GET_CURRENT_MODE: u8 = 3;
+pub const GAIA_CMD_ANC_V2_SET_CURRENT_MODE: u8 = 4;
+pub const GAIA_CMD_BATTERY_GET_LEVELS: u8 = 1;
+pub const GAIA_CMD_GAIN_GET: u8 = 1;
+pub const GAIA_CMD_GAIN_SET: u8 = 2;
+pub const GAIA_CMD_LED_GET: u8 = 1;
+pub const GAIA_CMD_LED_SET: u8 = 2;
+
+/// GAIA battery component IDs — §2B.2 `[VERIFIED]`.
+pub const GAIA_BATTERY_ID_LEFT: u8 = 1;
+pub const GAIA_BATTERY_ID_RIGHT: u8 = 2;
+pub const GAIA_BATTERY_ID_CASE: u8 = 3;
+
+/// GAIA ANC V2 mode bytes (Pudding `MD-TWS-056`) — §2B.2 `[VERIFIED]`.
+pub const GAIA_ANC_V2_OFF: u8 = 0;
+pub const GAIA_ANC_V2_ON: u8 = 1;
+pub const GAIA_ANC_V2_TRANSPARENCY: u8 = 2;
+pub const GAIA_ANC_V2_WIND: u8 = 3;
+pub const GAIA_ANC_V2_ADAPTIVE: u8 = 4;
+pub const GAIA_ANC_V2_LIVE: u8 = 5;
+
+/// Golden Ages 2 AudioCuration GET (0-based) mode bytes — §2B.2 `[VERIFIED]`.
+pub const GA2_AC_GET_OFF: u8 = 0;
+pub const GA2_AC_GET_ANC_ON: u8 = 1;
+pub const GA2_AC_GET_TRANSPARENCY: u8 = 2;
+pub const GA2_AC_GET_WIND: u8 = 3;
 
 /// Exact field names from `PROTOCOL_VECTORS.md` used by
 /// [`crate::ProtocolError::UnverifiedProtocolField`].

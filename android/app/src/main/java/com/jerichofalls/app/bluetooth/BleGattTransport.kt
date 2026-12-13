@@ -38,8 +38,16 @@ class BleGattTransport(
 ) : BluetoothTransport {
 
     companion object {
-        /** Verified Bluetrum `9ECA0000` service UUID prefix (`PROTOCOL_VECTORS.md` §1.2). */
+        /** Verified Qualcomm GAIA BLE service & characteristic UUIDs (`PROTOCOL_VECTORS.md` §1.3). */
+        val GAIA_BLE_SERVICE_UUID: UUID = UUID.fromString("00001100-d102-11e1-9b23-00025b00a5a5")
+        val GAIA_BLE_COMMAND_UUID: UUID = UUID.fromString("00001101-d102-11e1-9b23-00025b00a5a5")
+        val GAIA_BLE_RESPONSE_UUID: UUID = UUID.fromString("00001102-d102-11e1-9b23-00025b00a5a5")
+
+        /** Verified Bluetrum `9ECA0000` service & characteristic UUIDs (`PROTOCOL_VECTORS.md` §1.2). */
         const val MOONDROP_SERVICE_PREFIX = "9ECA0000"
+        val ECA_SERVICE_UUID: UUID = UUID.fromString("9eca0000-7f3a-4f32-9a38-a91b2c6e0100")
+        val ECA_COMMAND_UUID: UUID = UUID.fromString("9eca0001-7f3a-4f32-9a38-a91b2c6e0100")
+        val ECA_RESPONSE_UUID: UUID = UUID.fromString("9eca0002-7f3a-4f32-9a38-a91b2c6e0100")
 
         /** Verified standard CCCD UUID (`PROTOCOL_VECTORS.md` §1.2). */
         val CCCD_UUID: UUID = UUID.fromString("00002902-0000-1000-8000-00805F9B34FB")
@@ -254,18 +262,25 @@ class BleGattTransport(
             }
 
             val serviceUuids = gatt.services.map { it.uuid.toString().uppercase() }
-            val moondropService = gatt.services.firstOrNull {
-                it.uuid.toString().uppercase().startsWith(MOONDROP_SERVICE_PREFIX)
-            }
+            val gaiaService = gatt.getService(GAIA_BLE_SERVICE_UUID)
+            val moondropService = gatt.getService(ECA_SERVICE_UUID)
+                ?: gatt.services.firstOrNull {
+                    it.uuid.toString().uppercase().startsWith(MOONDROP_SERVICE_PREFIX)
+                }
 
-            if (moondropService != null) {
-                writeCharacteristic = moondropService.characteristics.firstOrNull { ch ->
-                    (ch.properties and BluetoothGattCharacteristic.PROPERTY_WRITE) != 0 ||
-                        (ch.properties and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE) != 0
-                }
-                val notifyChar = moondropService.characteristics.firstOrNull { ch ->
-                    (ch.properties and BluetoothGattCharacteristic.PROPERTY_NOTIFY) != 0
-                }
+            val controlService = gaiaService ?: moondropService
+            if (controlService != null) {
+                writeCharacteristic = controlService.getCharacteristic(GAIA_BLE_COMMAND_UUID)
+                    ?: controlService.getCharacteristic(ECA_COMMAND_UUID)
+                    ?: controlService.characteristics.firstOrNull { ch ->
+                        (ch.properties and BluetoothGattCharacteristic.PROPERTY_WRITE) != 0 ||
+                            (ch.properties and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE) != 0
+                    }
+                val notifyChar = controlService.getCharacteristic(GAIA_BLE_RESPONSE_UUID)
+                    ?: controlService.getCharacteristic(ECA_RESPONSE_UUID)
+                    ?: controlService.characteristics.firstOrNull { ch ->
+                        (ch.properties and BluetoothGattCharacteristic.PROPERTY_NOTIFY) != 0
+                    }
                 if (notifyChar != null) {
                     scope.launch {
                         opQueue.send(GattOp.EnableNotifications(notifyChar))

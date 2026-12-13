@@ -28,20 +28,35 @@
 | :--- | :--- | :--- |
 | **Model IDs** | `moondrop_space_travel_2`, `moondrop_golden_ages_2` | `[VERIFIED]` |
 | **Primary Transport** | BLE GATT | `[VERIFIED]` |
-| **Primary GATT Service UUID** | `9ECA0000-XXXX-XXXX-XXXX-XXXXXXXXXXXX` *(prefix `9ECA0000`)* | `[VERIFIED_PREFIX]` / `[VERIFY_FULL_UUID]` |
-| **TX Characteristic UUID (Write / WriteNoResp)** | `9ECA0001-XXXX-XXXX-XXXX-XXXXXXXXXXXX` *(confirm via GATT dump)* | `[VERIFY]` |
-| **RX Characteristic UUID (Notify)** | `9ECA0002-XXXX-XXXX-XXXX-XXXXXXXXXXXX` *(confirm via GATT dump)* | `[VERIFY]` |
+| **Primary GATT Service UUID** | `9eca0000-7f3a-4f32-9a38-a91b2c6e0100` *(prefix `9ECA0000`, `FxxkMoondrop/ADAPTATION.md`)* | `[VERIFIED]` |
+| **TX Characteristic UUID (Command, Write)** | `9eca0001-7f3a-4f32-9a38-a91b2c6e0100` | `[VERIFIED]` |
+| **RX Characteristic UUID (Response, Notify)** | `9eca0002-7f3a-4f32-9a38-a91b2c6e0100` | `[VERIFIED]` |
+| **Notification Characteristic UUID (Notify)** | `9eca0003-7f3a-4f32-9a38-a91b2c6e0100` | `[VERIFIED]` |
+| **Capability Characteristic UUID (Read)** | `9eca0004-7f3a-4f32-9a38-a91b2c6e0100` | `[VERIFIED]` |
+| **Firmware Info Characteristic UUID (Read)** | `9eca0005-7f3a-4f32-9a38-a91b2c6e0100` | `[VERIFIED]` |
 | **Client Characteristic Config (CCCD)** | `00002902-0000-1000-8000-00805F9B34FB` (`0x01, 0x00` enable notify) | `[VERIFIED]` |
-| **Codec Target** | `Moondrop9EcaCodec` | `[VERIFIED]` |
+| **Codec Target** | `Moondrop9EcaCodec` (coexists with `GaiaV3BleCodec` on same GATT link) | `[VERIFIED]` |
 
-### 1.3 Qualcomm GAIA over BLE GATT (Other Qualcomm Moondrop Models)
+### 1.3 Qualcomm GAIA over BLE GATT (Golden Ages 2, Space Travel 2 BLE, U.C.T.S, Qualcomm Models)
 | Field | Value | Status |
 | :--- | :--- | :--- |
 | **Primary Transport** | BLE GATT | `[VERIFIED]` |
-| **GAIA BLE Service UUID** | `00001100-D102-11E1-9B23-00025B00A5A5` *(confirm via GATT dump)* | `[VERIFY]` |
-| **GAIA Command Characteristic (Write)** | `00001101-D102-11E1-9B23-00025B00A5A5` | `[VERIFY]` |
-| **GAIA Response Characteristic (Notify)** | `00001102-D102-11E1-9B23-00025B00A5A5` | `[VERIFY]` |
+| **GAIA BLE Service UUID** | `00001100-d102-11e1-9b23-00025b00a5a5` *(`FxxkMoondrop/ADAPTATION.md`)* | `[VERIFIED]` |
+| **GAIA Command Characteristic (Write)** | `00001101-d102-11e1-9b23-00025b00a5a5` | `[VERIFIED]` |
+| **GAIA Response Characteristic (Notify)** | `00001102-d102-11e1-9b23-00025b00a5a5` | `[VERIFIED]` |
+| **GAIA Data Characteristic (Notify)** | `00001103-d102-11e1-9b23-00025b00a5a5` | `[VERIFIED]` |
 | **Codec Target** | `GaiaV3BleCodec` | `[VERIFIED]` |
+
+### 1.5 Moondrop Pudding (`MD-TWS-056`) — Classic SPP/RFCOMM GAIA V4
+| Field | Value | Status |
+| :--- | :--- | :--- |
+| **Model ID** | `moondrop_pudding` | `[VERIFIED]` |
+| **Primary Transport** | Classic Bluetooth RFCOMM / SPP (`PuddingPods/PUDDING_ADAPTATION.md`) | `[VERIFIED]` |
+| **Classic SPP Service UUID** | `00001101-0000-1000-8000-00805F9B34FB` | `[VERIFIED]` |
+| **ANC Path** | Qualcomm ANC V2 (`feature = 0x20`, `cmd = 3/4`), 5 modes (`00`=Off, `01`=Base ANC, `02`=Transparency, `03`=Wind, `04`=Adaptive) | `[VERIFIED]` |
+| **Battery** | 3-way GAIA Battery (`feature = 0x0D`, `cmd = 1`): `1`=Left, `2`=Right, `3`=Case | `[VERIFIED]` |
+| **Gain & Indicator LED** | Gain `00 1D 1E 01/02` (`2`=Low, `1`=Med, `0`=High); LED `00 1D 26 01/02` (`0`=Off, `1`=On) | `[VERIFIED]` |
+| **Codec Target** | `GaiaV3BleCodec` (shared 4-byte GAIA V3/V4 PDU `[00 1D cmd_hi cmd_lo payload]`) | `[VERIFIED]` |
 
 > **Classic variant of the same hardware:** the BT8932F-based Space Travel 2 also
 > exposes a Classic SPP/RFCOMM control path. It is a **separate profile and
@@ -244,24 +259,53 @@ and the BLE UUIDs remain open.
 
 ---
 
+## 2B. Protocol D: Qualcomm GAIA V3/V4 Core PDU (`GaiaV3BleCodec`)
+
+Applies to **Golden Ages 2 (BLE)**, **Space Travel 2 (BLE)**, **U.C.T.S (BLE)**, and **Moondrop Pudding (`MD-TWS-056`, RFCOMM PDU)** per clean-room protocol docs (`FxxkMoondrop/ADAPTATION.md` and `PuddingPods/PUDDING_ADAPTATION.md`).
+
+### 2B.1 Packet Format `[VERIFIED]`
+```text
+Byte:   0      1      2           3           4..N
+      +------+------+-----------+-----------+-----------+
+Hex:  | 0x00 | 0x1D | CMD_VAL_H | CMD_VAL_L |  PAYLOAD  |
+      +------+------+-----------+-----------+-----------+
+```
+- `vendor_id = 0x001D` (big-endian `u16`).
+- `command_value = ((feature_id as u16) << 9) | ((pdu_type as u16) << 7) | (command_id as u16)` (big-endian `u16`).
+- `pdu_type`: `0 = Command`, `1 = Notification`, `2 = Response`, `3 = Error`.
+
+### 2B.2 Verified Feature IDs & Commands
+| Feature | ID | Commands | Notes | Status |
+| :--- | :---: | :--- | :--- | :--- |
+| **BASIC** | `0x00` | `1 = GET_SUPPORTED_FEATURES` | Dual-format RX: odd-length `[has_more, feat, ver, ...]` pair list (Pudding) OR 4-byte-multiple 32-bit feature bitmap (GA2) | `[VERIFIED]` |
+| **ANC V1** | `0x02` | `1 = GET_ANC_STATE`, `2 = SET_ANC_STATE` | Legacy ANC path | `[VERIFIED]` |
+| **AudioCuration (AC)** | `0x08` | `3 = GET_CURRENT_MODE`, `4 = SET_MODE` | **GA2 asymmetry:** SET `Off=1, AncOn=2, Wind=3, Transparency=4`; GET `0=Off, 1=AncOn, 2=Transparency, 3=Wind` (0-based!) | `[VERIFIED]` |
+| **Battery** | `0x0D` | `1 = GET_BATTERY_LEVELS` | TX `[1, 2]` or `[1, 2, 3]`; RX pairs `[id, pct]` (`1=Left`, `2=Right`, `3=Case`) | `[VERIFIED]` |
+| **Gain** | `0x0F` | `1 = GET_GAIN`, `2 = SET_GAIN` | `00 1D 1E 01` / `00 1D 1E 02 <v>`; `2=Low, 1=Medium, 0=High` (reversed) | `[VERIFIED]` |
+| **Indicator LED** | `0x13` | `1 = GET_LED`, `2 = SET_LED` | `00 1D 26 01` / `00 1D 26 02 <v>`; `0=Off, 1=On` | `[VERIFIED]` |
+| **ANC V2** | `0x20` | `3 = GET_CURRENT_MODE`, `4 = SET_CURRENT_MODE` | `00 1D 40 03/04`; `0=Off, 1=AncOn (Base), 2=Transparency, 3=Wind, 4=Adaptive, 5=Live` | `[VERIFIED]` |
+
+---
+
 ## 3. Protocol B: Bluetrum `9ECA0000` BLE GATT (`Moondrop9EcaCodec`)
 
-Applies to **Space Travel 2 (`BT8932F`)** and **Golden Ages 2 (GA2)**.
+Applies to **Space Travel 2 (`BT8932F`)**, **Golden Ages 2 (GA2)**, **NEKOCAKE**, and other Bluetrum Moondrop devices (coexists with `GaiaV3BleCodec` on the same GATT link).
 
-### 3.1 BLE Packet Framing
+### 3.1 BLE Packet Framing (`FxxkMoondrop/ADAPTATION.md`)
 ```text
-Byte:   0       1       2       3       4..N        N+1
-      +-------+-------+-------+-------+-----------+----------+
-Hex:  | HDR_0 | HDR_1 |CMD_ID |  LEN  |  PAYLOAD  | CHECKSUM |
-      +-------+-------+-------+-------+-----------+----------+
+Byte:   0      1      2          3          4     5           6..N
+      +------+------+----------+----------+-----+-----------+--------------------+
+Hex:  | 0xA5 | 0x01 | FRAME_TY | CMD_ID   | SEQ | PAYLOAD_L | PAYLOAD (<= 14 B)  |
+      +------+------+----------+----------+-----+-----------+--------------------+
 ```
 | Byte Offset | Field | Value / Encoding | Status |
 | :--- | :--- | :--- | :--- |
-| `0..1` | `HEADER` | Frame magic bytes (e.g., `0xFF, 0x55` or `0xAA, 0x__`) | `[VERIFY]` |
-| `2` | `CMD_ID` | Command / register identifier | `[VERIFY]` |
-| `3` | `LEN` | Payload byte length | `[VERIFY]` |
-| `4..N` | `PAYLOAD` | Command payload | `[VERIFY]` |
-| `N+1` | `CHECKSUM` | Sum / XOR / CRC8 over frame bytes | `[VERIFY]` |
+| `0..1` | `HEADER` | `[0xA5, 0x01]` (fixed magic `0xA5`, version `0x01`) | `[VERIFIED]` |
+| `2` | `FRAME_TYPE` | `1 = Command`, `2 = Response`, `3 = Notification` | `[VERIFIED]` |
+| `3` | `CMD_ID` | Command identifier (`1..=15`, `127 = Ping`) | `[VERIFIED]` |
+| `4` | `SEQ` | Rolling sequence byte matching request and response | `[VERIFIED]` |
+| `5` | `LEN` | Payload byte length (`<= 14` bytes; no trailing checksum) | `[VERIFIED]` |
+| `6..N` | `PAYLOAD` | Command payload (`LEN` bytes) | `[VERIFIED]` |
 
 ### 3.2 Hardware-Verified ANC Opcode Map (`Space Travel 2` & `Golden Ages 2`)
 > **CRITICAL QUIRK:** `WindReduction` (`0x03`) and `Transparency` (`0x04`) are **inverted** relative to nominal defaults (`1=Off, 2=ANC, 3=Transparency, 4=Wind`). Always write the full ANC state vector when updating a slot so adjacent modes do not swap.
@@ -400,6 +444,26 @@ Once captured from real hardware, paste raw space-separated uppercase hex frames
   - Stock EQ frames (`0A 03`, `0B 03`, `0A 81`; see §2A.4) → `UnverifiedProtocolField("Stock EQ preset selection (ST2 RFCOMM)")`.
   - `1F 01` read-back `00` / `02` → `UnverifiedProtocolField("Gain read-back value (ST2 RFCOMM)")`; only the observed `01` (`Medium`) read-back decodes, and other bytes remain `UnknownWireValue` on `"GainLevel"`.
   - `WindReduction` write, game-mode write, and custom-PEQ write → `UnverifiedProtocolField`.
+
+### Vector 6: GAIA V3/V4 Core PDU (`GaiaV3BleCodec` — Golden Ages 2 & Pudding)
+- **Status:** `[VERIFIED]` (`FxxkMoondrop/ADAPTATION.md` & `PuddingPods/PUDDING_ADAPTATION.md`).
+- **BASIC Supported Features Query TX:** `00 1D 00 01`
+- **BASIC Supported Features RX (Pudding 23-byte pair list):** `00 1D 01 01 00 00 02 01 01 05 01 0D 01 0E 01 0F 01 10 01 13 01 14 01 16 01 20 01`
+- **ANC V2 Query TX (Pudding):** `00 1D 40 03`
+- **ANC V2 Response RX (Adaptive = `04`):** `00 1D 41 03 04` (or `00 1D C0 03 04` when `type=2` RESPONSE bit is in bit 7)
+- **ANC V2 Set TX (Base ANC = `01`):** `00 1D 40 04 01`
+- **AudioCuration Set TX (GA2 Transparency = `04`):** `00 1D 10 04 04`
+- **AudioCuration Get RX (GA2 0-based Transparency = `02`):** `00 1D 11 03 02`
+- **Battery Query TX (L/R):** `00 1D 1A 01 01 02`
+- **Battery Response RX (L 100%, R 100%, Case 94%):** `00 1D 1B 01 01 64 02 64 03 5E`
+- **Gain Set TX (Low = `02`, Medium = `01`, High = `00`):** `00 1D 1E 02 02`, `00 1D 1E 02 01`, `00 1D 1E 02 00`
+- **Indicator LED Set TX (Off = `00`, On = `01`):** `00 1D 26 02 00`, `00 1D 26 02 01`
+
+### Vector 7: Bluetrum `9ECA0000` Private Protocol (`Moondrop9EcaCodec`)
+- **Status:** `[VERIFIED]` framing & command IDs (`FxxkMoondrop/ADAPTATION.md`).
+- **PING Command TX (`seq=1`):** `A5 01 01 7F 01 00`
+- **GET_FW_VERSION Command TX (`seq=2`):** `A5 01 01 04 02 00`
+- **GET_AUDIO_SOURCE Response RX (`seq=3`, Bluetooth=`0x00`):** `A5 01 02 01 03 01 00`
 
 ---
 
