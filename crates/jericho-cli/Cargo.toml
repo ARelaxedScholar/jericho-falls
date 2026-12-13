@@ -1,0 +1,23 @@
+[package]
+name = "jericho-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Cross-platform desktop CLI and Protocol Lab sniffer for Jericho Falls."
+
+[[bin]]
+name = "jericho"
+path = "src/main.rs"
+
+[dependencies]
+clap.workspace = true
+jericho-core.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc.workspace = true
+
+[lints]
+workspace = true

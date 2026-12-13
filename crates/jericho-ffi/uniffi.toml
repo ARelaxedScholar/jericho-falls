@@ -1,0 +1,7 @@
+[bindings.kotlin]
+package_name = "com.jerichofalls.core"
+cdylib_name = "jericho_ffi"
+
+[bindings.swift]
+module_name = "JerichoCore"
+cdylib_name = "jericho_ffi"

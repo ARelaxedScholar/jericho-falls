@@ -1,0 +1,43 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/jericho-core",
+    "crates/jericho-ffi",
+    "crates/jericho-cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "MIT OR Apache-2.0"
+
+[workspace.dependencies]
+jericho-core = { path = "crates/jericho-core", version = "0.1.0" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+proptest = "1"
+edelweiss = "0.3"
+clap = { version = "4.6", features = ["derive"] }
+uniffi = "0.33"
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "macros", "io-util", "time"] }
+libc = "0.2"
+
+# Fail-closed lint gate. `jericho-core` mirrors this list in
+# `src/lib.rs` via `#![cfg_attr(not(test), deny(...))]`; its integration-test
+# crates opt back out of the inherited lints at the top of each file so test
+# code may unwrap while library code cannot.
+[workspace.lints.clippy]
+indexing_slicing = "deny"
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+
+# SPEC 3.3 — release size budget (enforces the < 5 MB base APK / .so ceiling).
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = "symbols"

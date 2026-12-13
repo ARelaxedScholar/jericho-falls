@@ -1,0 +1,111 @@
+//! Device profiles and transport routing.
+//!
+//! `DeviceSession::new_from_fingerprint` (Milestone 1) routes strictly by
+//! discovered service UUIDs and Classic SDP records — never by advertised
+//! device name alone. This module holds the Milestone 0 fingerprint data that
+//! routing will consume.
+//!
+//! The Space Travel 2 Classic SPP/RFCOMM profile is the exception: it is only
+//! selected explicitly, because the generic SPP UUID is shared by many devices.
+
+use serde::{Deserialize, Serialize};
+
+use crate::codec::{GaiaV4RfcommCodec, Moondrop9EcaCodec, SpaceTravel2RfcommCodec};
+use crate::constants;
+
+/// Primary control transport.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Transport {
+    /// Classic Bluetooth RFCOMM / SPP.
+    ClassicRfcomm,
+    /// BLE GATT.
+    BleGatt,
+}
+
+/// Supported device profile.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum DeviceProfile {
+    /// Space Travel (Gen 1) — Classic RFCOMM, GAIA V4.
+    SpaceTravel1,
+    /// Space Travel 2 — BLE GATT, Bluetrum `9ECA0000`.
+    SpaceTravel2,
+    /// Space Travel 2 — Classic SPP/RFCOMM, explicitly selected only.
+    ///
+    /// This is the same BT8932F hardware as [`Self::SpaceTravel2`], but it uses
+    /// the distinct 8-byte `0x1D` vendor envelope in `PROTOCOL_VECTORS.md` §2A.
+    /// It must only be chosen by an explicit user/platform selection; a generic
+    /// SPP UUID or an advertised name is not sufficient to identify the model.
+    SpaceTravel2Rfcomm,
+    /// Golden Ages 2 — BLE GATT, Bluetrum `9ECA0000`.
+    GoldenAges2,
+}
+
+impl DeviceProfile {
+    /// Every profile locked in `PROTOCOL_VECTORS.md` §1.
+    pub const ALL: [Self; 4] = [
+        Self::SpaceTravel1,
+        Self::SpaceTravel2,
+        Self::SpaceTravel2Rfcomm,
+        Self::GoldenAges2,
+    ];
+
+    /// Model id — §1.1 / §1.2 / §1.4 `[VERIFIED]`.
+    #[must_use]
+    pub const fn model_id(self) -> &'static str {
+        match self {
+            Self::SpaceTravel1 => constants::MODEL_ID_SPACE_TRAVEL_1,
+            Self::SpaceTravel2 => constants::MODEL_ID_SPACE_TRAVEL_2,
+            Self::SpaceTravel2Rfcomm => constants::MODEL_ID_SPACE_TRAVEL_2_RFCOMM,
+            Self::GoldenAges2 => constants::MODEL_ID_GOLDEN_AGES_2,
+        }
+    }
+
+    /// Primary transport — §1.1 / §1.2 / §1.4 `[VERIFIED]`.
+    #[must_use]
+    pub const fn transport(self) -> Transport {
+        match self {
+            Self::SpaceTravel1 | Self::SpaceTravel2Rfcomm => Transport::ClassicRfcomm,
+            Self::SpaceTravel2 | Self::GoldenAges2 => Transport::BleGatt,
+        }
+    }
+
+    /// Codec protocol id — §1.1 / §1.2 / §1.4 `[VERIFIED]` codec targets.
+    #[must_use]
+    pub const fn protocol_id(self) -> &'static str {
+        match self {
+            Self::SpaceTravel1 => GaiaV4RfcommCodec::PROTOCOL_ID,
+            Self::SpaceTravel2Rfcomm => SpaceTravel2RfcommCodec::PROTOCOL_ID,
+            Self::SpaceTravel2 | Self::GoldenAges2 => Moondrop9EcaCodec::PROTOCOL_ID,
+        }
+    }
+
+    /// Hardware PEQ band cap.
+    ///
+    /// §4.2 locks five bands for Space Travel Gen 1. Space Travel 2 / Golden
+    /// Ages 2 band count is still `[VERIFY]`, hence `None`; the Classic RFCOMM
+    /// path has no verified PEQ packing at all.
+    #[must_use]
+    pub const fn peq_band_count(self) -> Option<u8> {
+        match self {
+            Self::SpaceTravel1 => Some(constants::PEQ_BAND_COUNT),
+            Self::SpaceTravel2 | Self::SpaceTravel2Rfcomm | Self::GoldenAges2 => None,
+        }
+    }
+
+    /// Whether the profile needs Classic RFCOMM.
+    #[must_use]
+    pub const fn requires_classic_rfcomm(self) -> bool {
+        matches!(self.transport(), Transport::ClassicRfcomm)
+    }
+
+    /// Serializable fingerprint summary for shells, logs, and diagnostics.
+    #[must_use]
+    pub fn fingerprint_json(self) -> serde_json::Value {
+        serde_json::json!({
+            "model_id": self.model_id(),
+            "transport": self.transport(),
+            "protocol_id": self.protocol_id(),
+            "peq_band_count": self.peq_band_count(),
+        })
+    }
+}

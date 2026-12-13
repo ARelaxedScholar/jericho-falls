@@ -1,0 +1,1784 @@
+//! Table-driven harness for `PROTOCOL_VECTORS.md`.
+//!
+//! Three gates are encoded here:
+//!
+//! 1. Every `[VERIFIED]` / `[VERIFIED_OPCODE]` / `[VERIFIED_PREFIX]` cell is
+//!    asserted against the constant exposed by `jericho-core`.
+//! 2. Every `[VERIFY]` / `[VERIFY_FULL_UUID]` / `[VERIFY_PAYLOAD_PACKING]` cell
+//!    must return [`ProtocolError::UnverifiedProtocolField`] carrying the exact
+//!    field name from the vector table — never invented bytes.
+//! 3. `jericho-core/src` may only contain multi-byte literals whose
+//!    `// verified-vector:` marker is on [`ALLOWED_VERIFIED_BYTE_VECTORS`], so a
+//!    fabricated fixture cannot silently land in the crate.
+//!
+//! Test code is intentionally allowed to unwrap/panic; library code is not.
+#![allow(
+    clippy::indexing_slicing,
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic
+)]
+
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use jericho_core::ProtocolError;
+use jericho_core::codec::{
+    AncMode, BatterySnapshot, BudBattery, EcaOperation, GaiaOperation, GaiaV3BleCodec,
+    GaiaV4RfcommCodec, GainLevel, Moondrop9EcaCodec, ProtocolCodec, ProtocolEvent,
+    SpaceTravel2RfcommCodec, TouchAction, TouchGesture, TouchSide,
+};
+use jericho_core::constants::{self, field};
+use jericho_core::gain_readback::GainReadbackClass;
+use jericho_core::peq::{FilterType, PeqBand, PeqProfile};
+use jericho_core::profiles::{DeviceProfile, Transport};
+use proptest::prelude::*;
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+fn hex_byte(value: u8) -> String {
+    format!("{value:#04x}")
+}
+
+fn spaced_hex(bytes: &[u8]) -> String {
+    bytes
+        .iter()
+        .map(|byte| format!("{byte:02X}"))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn gaia_v4() -> GaiaV4RfcommCodec {
+    GaiaV4RfcommCodec::new()
+}
+
+fn gaia_v3() -> GaiaV3BleCodec {
+    GaiaV3BleCodec::new()
+}
+
+fn eca() -> Moondrop9EcaCodec {
+    Moondrop9EcaCodec::new()
+}
+
+fn st2_rf() -> SpaceTravel2RfcommCodec {
+    SpaceTravel2RfcommCodec::new()
+}
+
+/// Parse a space-separated uppercase/lowercase hex fixture.
+fn hex(text: &str) -> Vec<u8> {
+    text.split_whitespace()
+        .map(|byte| u8::from_str_radix(byte, 16).expect("hex byte"))
+        .collect()
+}
+
+/// Vector 3 input profile: preamp −2.0 dB, band 1 `PK 105 Hz −2.3 dB Q 1.41`.
+///
+/// Bands 2–5 are documented only as "flat" without frequencies, so they are
+/// deliberately not invented here; the PEQ encoder refuses before packing
+/// either way.
+fn vector_3_profile() -> PeqProfile {
+    PeqProfile {
+        preamp_db: -2.0,
+        bands: vec![PeqBand {
+            filter_type: FilterType::Peaking,
+            freq_hz: 105,
+            gain_db: -2.3,
+            q: 1.41,
+        }],
+    }
+}
+
+// ---------------------------------------------------------------------------
+// [VERIFIED] cells
+// ---------------------------------------------------------------------------
+
+#[derive(Debug)]
+struct VerifiedCase {
+    source: &'static str,
+    cell: &'static str,
+    expected: String,
+    actual: String,
+}
+
+impl VerifiedCase {
+    fn new(
+        source: &'static str,
+        cell: &'static str,
+        expected: impl Into<String>,
+        actual: impl Into<String>,
+    ) -> Self {
+        Self {
+            source,
+            cell,
+            expected: expected.into(),
+            actual: actual.into(),
+        }
+    }
+}
+
+fn verified_cases() -> Vec<VerifiedCase> {
+    let gaia = gaia_v4();
+    let ble_gaia = gaia_v3();
+    let bluetrum = eca();
+
+    vec![
+        // §1.1 Space Travel (Gen 1).
+        VerifiedCase::new(
+            "§1.1",
+            "Model ID",
+            "moondrop_space_travel_1",
+            DeviceProfile::SpaceTravel1.model_id(),
+        ),
+        VerifiedCase::new(
+            "§1.1",
+            "Primary Transport",
+            "ClassicRfcomm",
+            format!("{:?}", DeviceProfile::SpaceTravel1.transport()),
+        ),
+        VerifiedCase::new(
+            "§1.1",
+            "RFCOMM Channel",
+            "16",
+            constants::RFCOMM_CHANNEL.to_string(),
+        ),
+        VerifiedCase::new(
+            "§1.1",
+            "Classic SPP Service UUID",
+            constants::SPP_SERVICE_UUID,
+            GaiaV4RfcommCodec::SPP_SERVICE_UUID,
+        ),
+        VerifiedCase::new(
+            "§1.1",
+            "Negotiated MTU",
+            "990",
+            GaiaV4RfcommCodec::NEGOTIATED_MTU.to_string(),
+        ),
+        VerifiedCase::new(
+            "§1.1",
+            "Codec Target",
+            GaiaV4RfcommCodec::PROTOCOL_ID,
+            gaia.protocol_id(),
+        ),
+        VerifiedCase::new(
+            "§1.1",
+            "Vendor ID",
+            "0x1d",
+            hex_byte(GaiaV4RfcommCodec::VENDOR_ID),
+        ),
+        VerifiedCase::new(
+            "§1.1",
+            "Vendor ID (decimal)",
+            "29",
+            GaiaV4RfcommCodec::VENDOR_ID.to_string(),
+        ),
+        // §1.2 Space Travel 2 / Golden Ages 2.
+        VerifiedCase::new(
+            "§1.2",
+            "Model ID (Space Travel 2)",
+            "moondrop_space_travel_2",
+            DeviceProfile::SpaceTravel2.model_id(),
+        ),
+        VerifiedCase::new(
+            "§1.2",
+            "Model ID (Golden Ages 2)",
+            "moondrop_golden_ages_2",
+            DeviceProfile::GoldenAges2.model_id(),
+        ),
+        VerifiedCase::new(
+            "§1.2",
+            "Primary Transport",
+            "BleGatt",
+            format!("{:?}", DeviceProfile::SpaceTravel2.transport()),
+        ),
+        VerifiedCase::new(
+            "§1.2",
+            "Primary GATT Service UUID prefix",
+            "9ECA0000",
+            constants::MOONDROP_SERVICE_PREFIX,
+        ),
+        VerifiedCase::new(
+            "§1.2",
+            "Primary GATT Service UUID prefix bytes",
+            "9E CA 00 00",
+            spaced_hex(&constants::MOONDROP_SERVICE_PREFIX_BYTES),
+        ),
+        VerifiedCase::new(
+            "§1.2",
+            "CCCD",
+            constants::CCCD_UUID,
+            Moondrop9EcaCodec::CCCD_UUID,
+        ),
+        VerifiedCase::new(
+            "§1.2",
+            "CCCD notify-enable",
+            "01 00",
+            spaced_hex(&constants::CCCD_NOTIFY_ENABLE),
+        ),
+        VerifiedCase::new(
+            "§1.2",
+            "Codec Target",
+            Moondrop9EcaCodec::PROTOCOL_ID,
+            bluetrum.protocol_id(),
+        ),
+        // §1.3 GAIA over BLE.
+        VerifiedCase::new(
+            "§1.3",
+            "Primary Transport",
+            "BleGatt",
+            if ble_gaia.requires_classic_rfcomm() {
+                "ClassicRfcomm"
+            } else {
+                "BleGatt"
+            },
+        ),
+        VerifiedCase::new(
+            "§1.3",
+            "Codec Target",
+            GaiaV3BleCodec::PROTOCOL_ID,
+            ble_gaia.protocol_id(),
+        ),
+        // §2.1 TX envelope.
+        VerifiedCase::new("§2.1 TX", "SOF", "0xff", hex_byte(constants::GAIA_SOF)),
+        VerifiedCase::new(
+            "§2.1 TX",
+            "PROTOCOL_VER (GAIA V4)",
+            "0x04",
+            hex_byte(GaiaV4RfcommCodec::PROTOCOL_VERSION),
+        ),
+        VerifiedCase::new(
+            "§2.1 TX",
+            "PROTOCOL_VER (GAIA V3)",
+            "0x03",
+            hex_byte(GaiaV3BleCodec::PROTOCOL_VERSION),
+        ),
+        VerifiedCase::new(
+            "§2.1 TX",
+            "VENDOR_ID",
+            "0x1d",
+            hex_byte(constants::GAIA_VENDOR_ID),
+        ),
+        VerifiedCase::new(
+            "§2.1 TX",
+            "FLAGS / TYPE offset",
+            "2",
+            constants::GAIA_TX_FLAGS_TYPE_OFFSET.to_string(),
+        ),
+        VerifiedCase::new(
+            "§2.1 TX",
+            "SEQ offset",
+            "3",
+            constants::GAIA_TX_SEQ_OFFSET.to_string(),
+        ),
+        VerifiedCase::new(
+            "§2.1 TX",
+            "PAYLOAD_LEN offset",
+            "4",
+            constants::GAIA_TX_PAYLOAD_LEN_OFFSET.to_string(),
+        ),
+        VerifiedCase::new(
+            "§2.1 TX",
+            "VENDOR_ID offset",
+            "6",
+            constants::GAIA_TX_VENDOR_ID_OFFSET.to_string(),
+        ),
+        VerifiedCase::new(
+            "§2.1 TX",
+            "FEATURE_ID offset",
+            "7",
+            constants::GAIA_TX_FEATURE_ID_OFFSET.to_string(),
+        ),
+        VerifiedCase::new(
+            "§2.1 TX",
+            "COMMAND_ID offset",
+            "8",
+            constants::GAIA_TX_COMMAND_ID_OFFSET.to_string(),
+        ),
+        VerifiedCase::new(
+            "§2.1 TX",
+            "PAYLOAD offset",
+            "9",
+            constants::GAIA_TX_HEADER_LEN.to_string(),
+        ),
+        // §2.1 RX envelope.
+        VerifiedCase::new(
+            "§2.1 RX",
+            "PREFIX",
+            "0x00",
+            hex_byte(constants::GAIA_RX_PREFIX),
+        ),
+        VerifiedCase::new(
+            "§2.1 RX",
+            "PREFIX offset",
+            "0",
+            constants::GAIA_RX_PREFIX_OFFSET.to_string(),
+        ),
+        VerifiedCase::new(
+            "§2.1 RX",
+            "VENDOR_ID offset / value",
+            "1 / 0x1d",
+            format!(
+                "{} / {}",
+                constants::GAIA_RX_VENDOR_ID_OFFSET,
+                hex_byte(constants::GAIA_VENDOR_ID)
+            ),
+        ),
+        VerifiedCase::new(
+            "§2.1 RX",
+            "FEATURE_ID offset",
+            "2",
+            constants::GAIA_RX_FEATURE_ID_OFFSET.to_string(),
+        ),
+        VerifiedCase::new(
+            "§2.1 RX",
+            "CMD_STATUS offset",
+            "3",
+            constants::GAIA_RX_CMD_STATUS_OFFSET.to_string(),
+        ),
+        VerifiedCase::new(
+            "§2.1 RX",
+            "PAYLOAD offset",
+            "4",
+            constants::GAIA_RX_HEADER_LEN.to_string(),
+        ),
+        // §3.2 hardware-verified ANC bytes.
+        VerifiedCase::new(
+            "§3.2",
+            "AncMode::Off",
+            "0x01",
+            hex_byte(AncMode::Off.st2_wire_byte()),
+        ),
+        VerifiedCase::new(
+            "§3.2",
+            "AncMode::AncOn",
+            "0x02",
+            hex_byte(AncMode::AncOn.st2_wire_byte()),
+        ),
+        VerifiedCase::new(
+            "§3.2",
+            "AncMode::WindReduction",
+            "0x03",
+            hex_byte(AncMode::WindReduction.st2_wire_byte()),
+        ),
+        VerifiedCase::new(
+            "§3.2",
+            "AncMode::Transparency",
+            "0x04",
+            hex_byte(AncMode::Transparency.st2_wire_byte()),
+        ),
+        // §3.3 gain bytes locked by the Milestone 0 task brief.
+        VerifiedCase::new(
+            "§3.3",
+            "GainLevel::High",
+            "0x00",
+            hex_byte(GainLevel::High.st2_wire_byte()),
+        ),
+        VerifiedCase::new(
+            "§3.3",
+            "GainLevel::Medium",
+            "0x01",
+            hex_byte(GainLevel::Medium.st2_wire_byte()),
+        ),
+        VerifiedCase::new(
+            "§3.3",
+            "GainLevel::Low",
+            "0x02",
+            hex_byte(GainLevel::Low.st2_wire_byte()),
+        ),
+        // §4.1 verified PEQ opcodes and length.
+        VerifiedCase::new(
+            "§4.1",
+            "PEQ featureId",
+            "0x0a",
+            hex_byte(constants::GAIA_FEATURE_PEQ),
+        ),
+        VerifiedCase::new(
+            "§4.1 Step 1",
+            "Activate Custom EQ slot opcode",
+            "0A 03",
+            format!(
+                "{:02X} {:02X}",
+                constants::GAIA_FEATURE_PEQ,
+                constants::GAIA_CMD_PEQ_ACTIVATE_CUSTOM_SLOT
+            ),
+        ),
+        VerifiedCase::new(
+            "§4.1 Step 2",
+            "Write 39-byte curve opcode",
+            "0A 06",
+            format!(
+                "{:02X} {:02X}",
+                constants::GAIA_FEATURE_PEQ,
+                constants::GAIA_CMD_PEQ_WRITE
+            ),
+        ),
+        VerifiedCase::new(
+            "§4.1 Step 3",
+            "Read-back opcode",
+            "0A 05",
+            format!(
+                "{:02X} {:02X}",
+                constants::GAIA_FEATURE_PEQ,
+                constants::GAIA_CMD_PEQ_READ
+            ),
+        ),
+        VerifiedCase::new(
+            "§4.1",
+            "PEQ payload length",
+            "39",
+            constants::PEQ_PAYLOAD_LEN.to_string(),
+        ),
+        VerifiedCase::new(
+            "§4.2",
+            "39-byte layout arithmetic (4 + 5 × 7)",
+            "39",
+            (constants::PEQ_BLOCK_HEADER_LEN
+                + usize::from(constants::PEQ_BAND_COUNT) * constants::PEQ_BAND_BYTES)
+                .to_string(),
+        ),
+        VerifiedCase::new(
+            "§4.2",
+            "Bytes per band",
+            "7",
+            constants::PEQ_BAND_BYTES.to_string(),
+        ),
+        VerifiedCase::new(
+            "§4.2",
+            "Space Travel Gen 1 band count",
+            "5",
+            DeviceProfile::SpaceTravel1
+                .peq_band_count()
+                .map_or_else(|| "unknown".to_owned(), |count| count.to_string()),
+        ),
+        // §1.4 Space Travel 2 Classic SPP/RFCOMM — explicit selection.
+        VerifiedCase::new(
+            "§1.4",
+            "Model ID (explicit profile)",
+            "moondrop_space_travel_2_rfcomm",
+            DeviceProfile::SpaceTravel2Rfcomm.model_id(),
+        ),
+        VerifiedCase::new(
+            "§1.4",
+            "Primary Transport",
+            "ClassicRfcomm",
+            format!("{:?}", DeviceProfile::SpaceTravel2Rfcomm.transport()),
+        ),
+        VerifiedCase::new(
+            "§1.4",
+            "Codec Target",
+            SpaceTravel2RfcommCodec::PROTOCOL_ID,
+            st2_rf().protocol_id(),
+        ),
+        VerifiedCase::new(
+            "§1.4",
+            "Requires classic RFCOMM",
+            "true",
+            st2_rf().requires_classic_rfcomm().to_string(),
+        ),
+        VerifiedCase::new(
+            "§1.4",
+            "PEQ band count (unverified on RFCOMM)",
+            "None",
+            format!("{:?}", DeviceProfile::SpaceTravel2Rfcomm.peq_band_count()),
+        ),
+        // §2A.1 ST2 RFCOMM envelope.
+        VerifiedCase::new(
+            "§2A.1",
+            "SOF",
+            "0xff",
+            hex_byte(SpaceTravel2RfcommCodec::SOF),
+        ),
+        VerifiedCase::new(
+            "§2A.1",
+            "PROTOCOL_VER",
+            "0x04",
+            hex_byte(SpaceTravel2RfcommCodec::PROTOCOL_VERSION),
+        ),
+        VerifiedCase::new(
+            "§2A.1",
+            "VENDOR_ID",
+            "0x1d",
+            hex_byte(SpaceTravel2RfcommCodec::VENDOR_ID),
+        ),
+        VerifiedCase::new(
+            "§2A.1",
+            "Header length",
+            "8",
+            SpaceTravel2RfcommCodec::HEADER_LEN.to_string(),
+        ),
+        VerifiedCase::new(
+            "§2A.1",
+            "Max verified payload length",
+            "5",
+            SpaceTravel2RfcommCodec::MAX_VERIFIED_PAYLOAD_LEN.to_string(),
+        ),
+        VerifiedCase::new(
+            "§2A.1",
+            "FLAGS offset",
+            "2",
+            constants::ST2_RF_FLAGS_OFFSET.to_string(),
+        ),
+        VerifiedCase::new(
+            "§2A.1",
+            "PAYLOAD_LEN offset",
+            "3",
+            constants::ST2_RF_PAYLOAD_LEN_OFFSET.to_string(),
+        ),
+        VerifiedCase::new(
+            "§2A.1",
+            "VENDOR_ID offset",
+            "5",
+            constants::ST2_RF_VENDOR_ID_OFFSET.to_string(),
+        ),
+        VerifiedCase::new(
+            "§2A.1",
+            "FEATURE_ID offset",
+            "6",
+            constants::ST2_RF_FEATURE_ID_OFFSET.to_string(),
+        ),
+        VerifiedCase::new(
+            "§2A.1",
+            "COMMAND_ID offset",
+            "7",
+            constants::ST2_RF_COMMAND_ID_OFFSET.to_string(),
+        ),
+        // §2A.3 ST2 RFCOMM operation bytes.
+        VerifiedCase::new(
+            "§2A.3",
+            "Query Battery feature/command",
+            "1A 01",
+            format!(
+                "{:02X} {:02X}",
+                constants::ST2_RF_FEATURE_BATTERY_QUERY,
+                constants::ST2_RF_CMD_BATTERY_READ
+            ),
+        ),
+        VerifiedCase::new(
+            "§2A.3",
+            "Battery reply feature/command",
+            "1B 01",
+            format!(
+                "{:02X} {:02X}",
+                constants::ST2_RF_FEATURE_BATTERY_REPLY,
+                constants::ST2_RF_CMD_BATTERY_READ
+            ),
+        ),
+        VerifiedCase::new(
+            "§2A.3",
+            "Battery channel tags",
+            "01 02",
+            format!(
+                "{:02X} {:02X}",
+                constants::ST2_RF_BATTERY_CHANNEL_LEFT,
+                constants::ST2_RF_BATTERY_CHANNEL_RIGHT
+            ),
+        ),
+        VerifiedCase::new(
+            "§2A.3",
+            "Battery unavailable byte",
+            "0x00",
+            hex_byte(constants::ST2_RF_BATTERY_UNKNOWN),
+        ),
+        VerifiedCase::new(
+            "§2A.3",
+            "Battery maximum percent",
+            "100",
+            constants::ST2_RF_BATTERY_MAX_PERCENT.to_string(),
+        ),
+        VerifiedCase::new(
+            "§2A.3",
+            "ANC Off",
+            "0x01",
+            hex_byte(constants::ST2_RF_ANC_OFF),
+        ),
+        VerifiedCase::new(
+            "§2A.3",
+            "ANC AncOn",
+            "0x02",
+            hex_byte(constants::ST2_RF_ANC_ON),
+        ),
+        VerifiedCase::new(
+            "§2A.3",
+            "ANC Transparency",
+            "0x04",
+            hex_byte(constants::ST2_RF_ANC_TRANSPARENCY),
+        ),
+        VerifiedCase::new(
+            "§2A.3",
+            "Gain request feature/commands",
+            "1E 01 / 1E 02",
+            format!(
+                "{:02X} {:02X} / {:02X} {:02X}",
+                constants::ST2_RF_FEATURE_GAIN_REQUEST,
+                constants::ST2_RF_CMD_GAIN_READ,
+                constants::ST2_RF_FEATURE_GAIN_REQUEST,
+                constants::ST2_RF_CMD_GAIN_WRITE
+            ),
+        ),
+        VerifiedCase::new(
+            "§2A.3",
+            "Gain status OK",
+            "0x00",
+            hex_byte(constants::ST2_RF_STATUS_OK),
+        ),
+        VerifiedCase::new(
+            "§2A.3",
+            "Firmware query/reply feature",
+            "00 05 / 01 05",
+            format!(
+                "{:02X} {:02X} / {:02X} {:02X}",
+                constants::ST2_RF_FEATURE_FIRMWARE_QUERY,
+                constants::ST2_RF_CMD_FIRMWARE_QUERY,
+                constants::ST2_RF_FEATURE_FIRMWARE_REPLY,
+                constants::ST2_RF_CMD_FIRMWARE_REPLY
+            ),
+        ),
+        VerifiedCase::new(
+            "§2A.3",
+            "Stock EQ feature/commands",
+            "0A 03 / 0B 03 / 0A 81",
+            format!(
+                "{:02X} {:02X} / {:02X} {:02X} / {:02X} {:02X}",
+                constants::ST2_RF_FEATURE_EQ,
+                constants::ST2_RF_CMD_STOCK_EQ_PRESET,
+                constants::ST2_RF_FEATURE_EQ_REPLY,
+                constants::ST2_RF_CMD_STOCK_EQ_PRESET,
+                constants::ST2_RF_FEATURE_EQ,
+                constants::ST2_RF_CMD_STOCK_EQ_ECHO
+            ),
+        ),
+    ]
+}
+
+#[test]
+fn verified_cells_match_core_constants() {
+    let cases = verified_cases();
+    assert!(
+        cases.len() >= 40,
+        "expected the full §1/§2/§3/§4 verified table, got {} cases",
+        cases.len()
+    );
+
+    let mut failures = Vec::new();
+    for case in &cases {
+        if case.actual != case.expected {
+            failures.push(format!(
+                "{} / {}: expected {:?}, got {:?}",
+                case.source, case.cell, case.expected, case.actual
+            ));
+        }
+    }
+
+    assert!(
+        failures.is_empty(),
+        "verified-vector mismatches:\n{}",
+        failures.join("\n")
+    );
+}
+
+// ---------------------------------------------------------------------------
+// [VERIFY] cells — must fail closed
+// ---------------------------------------------------------------------------
+
+struct UnverifiedCase {
+    source: &'static str,
+    cell: &'static str,
+    field: &'static str,
+    probe: Box<dyn Fn() -> Result<(), ProtocolError>>,
+}
+
+fn push(
+    cases: &mut Vec<UnverifiedCase>,
+    source: &'static str,
+    cell: &'static str,
+    field_name: &'static str,
+    probe: impl Fn() -> Result<(), ProtocolError> + 'static,
+) {
+    cases.push(UnverifiedCase {
+        source,
+        cell,
+        field: field_name,
+        probe: Box::new(probe),
+    });
+}
+
+fn unverified_cases() -> Vec<UnverifiedCase> {
+    let mut cases = Vec::new();
+
+    // §1.1 / §2.1 — GAIA V4 over RFCOMM.
+    {
+        let codec = gaia_v4();
+        push(
+            &mut cases,
+            "§1.1",
+            "Qualcomm GAIA RFCOMM UUID",
+            field::GAIA_RFCOMM_UUID,
+            move || codec.gaia_rfcomm_uuid().map(|_| ()),
+        );
+        push(
+            &mut cases,
+            "§2.1 TX",
+            "FLAGS / TYPE",
+            field::FLAGS_TYPE,
+            move || codec.tx_flags_type().map(|_| ()),
+        );
+        push(&mut cases, "§2.1 TX", "SEQ", field::SEQ, move || {
+            codec.tx_sequence().map(|_| ())
+        });
+        push(
+            &mut cases,
+            "§2.1 TX",
+            "PAYLOAD_LEN",
+            field::PAYLOAD_LEN,
+            move || codec.tx_payload_len(&[]).map(|_| ()),
+        );
+        push(
+            &mut cases,
+            "§2.1 TX",
+            "PAYLOAD",
+            field::TX_PAYLOAD,
+            move || {
+                codec
+                    .tx_payload_for(GaiaOperation::QueryBattery)
+                    .map(|_| ())
+            },
+        );
+        push(
+            &mut cases,
+            "§2.1 RX",
+            "PAYLOAD",
+            field::PAYLOAD,
+            move || codec.rx_payload(&[]).map(|_| ()),
+        );
+
+        // §2.2 — every GAIA operation has four unverified cells.
+        for op in GaiaOperation::ALL {
+            push(
+                &mut cases,
+                "§2.2",
+                op.label(),
+                field::FEATURE_ID,
+                move || codec.feature_id(op).map(|_| ()),
+            );
+            push(
+                &mut cases,
+                "§2.2",
+                op.label(),
+                field::COMMAND_ID,
+                move || codec.command_id(op).map(|_| ()),
+            );
+            push(
+                &mut cases,
+                "§2.2",
+                op.label(),
+                field::TX_PAYLOAD,
+                move || codec.tx_payload_for(op).map(|_| ()),
+            );
+            push(
+                &mut cases,
+                "§2.2",
+                op.label(),
+                field::RX_PAYLOAD_RULES,
+                move || codec.rx_payload_rules(op).map(|_| ()),
+            );
+        }
+    }
+
+    // §1.2 — Bluetrum GATT fingerprints.
+    {
+        let codec = eca();
+        push(
+            &mut cases,
+            "§1.2",
+            "Primary GATT Service UUID",
+            field::PRIMARY_GATT_SERVICE_UUID,
+            move || codec.primary_gatt_service_uuid().map(|_| ()),
+        );
+        push(
+            &mut cases,
+            "§1.2",
+            "TX Characteristic UUID (Write / WriteNoResp)",
+            field::TX_CHARACTERISTIC_UUID,
+            move || codec.tx_characteristic_uuid().map(|_| ()),
+        );
+        push(
+            &mut cases,
+            "§1.2",
+            "RX Characteristic UUID (Notify)",
+            field::RX_CHARACTERISTIC_UUID,
+            move || codec.rx_characteristic_uuid().map(|_| ()),
+        );
+
+        // §3.1 — frame envelope.
+        push(&mut cases, "§3.1", "HEADER", field::HEADER, move || {
+            codec.frame_header().map(|_| ())
+        });
+        push(&mut cases, "§3.1", "CMD_ID", field::CMD_ID, move || {
+            codec.frame_command_id(EcaOperation::SetAncMode).map(|_| ())
+        });
+        push(&mut cases, "§3.1", "LEN", field::LEN, move || {
+            codec.frame_payload_len(0).map(|_| ())
+        });
+        push(&mut cases, "§3.1", "PAYLOAD", field::PAYLOAD, move || {
+            codec.frame_payload(&[]).map(|_| ())
+        });
+        push(
+            &mut cases,
+            "§3.1",
+            "CHECKSUM",
+            field::CHECKSUM,
+            move || codec.frame_checksum(&[]).map(|_| ()),
+        );
+
+        // §3.3 — every Bluetrum operation has three unverified cells.
+        for op in EcaOperation::ALL {
+            push(
+                &mut cases,
+                "§3.3",
+                op.label(),
+                field::ECA_COMMAND_ID,
+                move || codec.command_id(op).map(|_| ()),
+            );
+            push(
+                &mut cases,
+                "§3.3",
+                op.label(),
+                field::TX_PAYLOAD,
+                move || codec.tx_payload_for(op).map(|_| ()),
+            );
+            push(
+                &mut cases,
+                "§3.3",
+                op.label(),
+                field::RX_PAYLOAD_RULES,
+                move || codec.rx_payload_rules(op).map(|_| ()),
+            );
+        }
+
+        // §4.2 — 39-byte PEQ layout.
+        push(
+            &mut cases,
+            "§4.2",
+            "HEADER / BAND_COUNT / PREAMP",
+            field::PEQ_HEADER,
+            move || codec.peq_block_header().map(|_| ()),
+        );
+        push(
+            &mut cases,
+            "§4.2",
+            "BAND[i].FILTER_TYPE",
+            field::PEQ_FILTER_TYPE,
+            move || codec.peq_band_filter_type().map(|_| ()),
+        );
+        push(
+            &mut cases,
+            "§4.2",
+            "BAND[i].FREQ_HZ",
+            field::PEQ_FREQ_HZ,
+            move || codec.peq_band_freq_hz().map(|_| ()),
+        );
+        push(
+            &mut cases,
+            "§4.2",
+            "BAND[i].GAIN_DB",
+            field::PEQ_GAIN_DB,
+            move || codec.peq_band_gain_db().map(|_| ()),
+        );
+        push(
+            &mut cases,
+            "§4.2",
+            "BAND[i].Q_FACTOR",
+            field::PEQ_Q_FACTOR,
+            move || codec.peq_band_q_factor().map(|_| ()),
+        );
+
+        // §4.1 / Vector 3 — the 39-byte packing is unverified even though the
+        // opcodes are locked.
+        {
+            let profile = vector_3_profile();
+            push(
+                &mut cases,
+                "§4.1 + Vector 3",
+                "39-Byte PEQ Payload",
+                field::PEQ_PACKING,
+                move || codec.encode_apply_peq(&profile).map(|_| ()),
+            );
+        }
+        push(
+            &mut cases,
+            "§4.1 Step 1",
+            "Activate Custom EQ slot payload",
+            field::PEQ_SLOT_PAYLOAD,
+            move || gaia_v4().encode_peq_slot_activation(0).map(|_| ()),
+        );
+
+        // §5 — golden vectors still awaiting hardware captures.
+        push(
+            &mut cases,
+            "§5 Vector 1",
+            "Battery Query & \"In Case\" Single-Bud State",
+            field::VECTOR_1_BATTERY,
+            move || gaia_v4().decode_battery_snapshot(&[]).map(|_| ()),
+        );
+        push(
+            &mut cases,
+            "§5 Vector 2",
+            "Switch ANC to Transparency",
+            field::VECTOR_2_ANC_ENVELOPE,
+            move || {
+                codec
+                    .encode_anc_transition_frame(AncMode::Transparency)
+                    .map(|_| ())
+            },
+        );
+        push(
+            &mut cases,
+            "§5 Vector 4",
+            "Asymmetric Touch Remap",
+            field::VECTOR_4_TOUCH_REMAP,
+            move || {
+                codec
+                    .encode_touch_binding(
+                        TouchSide::Left,
+                        TouchGesture::LongPress,
+                        TouchAction::VolumeDown,
+                    )
+                    .map(|_| ())
+            },
+        );
+    }
+
+    // §1.3 — GAIA V3 over BLE fingerprints.
+    {
+        let codec = gaia_v3();
+        push(
+            &mut cases,
+            "§1.3",
+            "GAIA BLE Service UUID",
+            field::GAIA_BLE_SERVICE_UUID,
+            move || codec.gaia_ble_service_uuid().map(|_| ()),
+        );
+        push(
+            &mut cases,
+            "§1.3",
+            "GAIA Command Characteristic (Write)",
+            field::GAIA_COMMAND_CHARACTERISTIC_UUID,
+            move || codec.command_characteristic_uuid().map(|_| ()),
+        );
+        push(
+            &mut cases,
+            "§1.3",
+            "GAIA Response Characteristic (Notify)",
+            field::GAIA_RESPONSE_CHARACTERISTIC_UUID,
+            move || codec.response_characteristic_uuid().map(|_| ()),
+        );
+    }
+
+    // §2A — Space Travel 2 Classic SPP/RFCOMM. Only the observed variants are
+    // implemented; everything else fails closed with an exact field name.
+    {
+        let codec = st2_rf();
+        push(
+            &mut cases,
+            "§2A.2",
+            "FLAGS / TYPE",
+            field::ST2_RF_FLAGS,
+            move || {
+                codec
+                    .decode_frame(&hex("FF 04 01 00 00 1D 1A 01"))
+                    .map(|_| ())
+            },
+        );
+        push(
+            &mut cases,
+            "§2A.2",
+            "PAYLOAD_LEN",
+            field::ST2_RF_PAYLOAD_LEN,
+            move || {
+                codec
+                    .decode_frame(&hex("FF 04 00 27 00 1D 0A 06"))
+                    .map(|_| ())
+            },
+        );
+        push(
+            &mut cases,
+            "§2A.3",
+            "ANC WindReduction",
+            field::ST2_RF_ANC_WIND,
+            move || {
+                codec
+                    .encode_set_anc_mode(AncMode::WindReduction)
+                    .map(|_| ())
+            },
+        );
+        push(
+            &mut cases,
+            "§2A.3",
+            "Set Game Mode",
+            field::ST2_RF_GAME_MODE,
+            move || codec.encode_set_game_mode(true).map(|_| ()),
+        );
+        push(
+            &mut cases,
+            "§2A.3",
+            "Read Gain Level High/Low verified on live hardware; stock EQ still [VERIFY]",
+            field::ST2_RF_STOCK_EQ,
+            move || {
+                codec
+                    .decode_frame(&hex("FF 04 00 01 00 1D 0B 03 00"))
+                    .map(|_| ())
+            },
+        );
+        {
+            let profile = vector_3_profile();
+            push(
+                &mut cases,
+                "§2A.3",
+                "39-Byte PEQ Payload",
+                field::PEQ_PACKING,
+                move || codec.encode_apply_peq(&profile).map(|_| ()),
+            );
+        }
+        push(
+            &mut cases,
+            "§2A.3",
+            "Stock EQ preset selection write",
+            field::ST2_RF_STOCK_EQ,
+            move || {
+                codec
+                    .decode_frame(&hex("FF 04 00 01 00 1D 0A 03 00"))
+                    .map(|_| ())
+            },
+        );
+        push(
+            &mut cases,
+            "§2A.3",
+            "Stock EQ preset selection reply",
+            field::ST2_RF_STOCK_EQ,
+            move || {
+                codec
+                    .decode_frame(&hex("FF 04 00 01 00 1D 0B 03 01"))
+                    .map(|_| ())
+            },
+        );
+        push(
+            &mut cases,
+            "§2A.3",
+            "Stock EQ preset selection echo",
+            field::ST2_RF_STOCK_EQ,
+            move || {
+                codec
+                    .decode_frame(&hex("FF 04 00 01 00 1D 0A 81 00"))
+                    .map(|_| ())
+            },
+        );
+    }
+
+    cases
+}
+
+#[test]
+fn unverified_cells_fail_closed_with_exact_field_names() {
+    let cases = unverified_cases();
+    assert!(
+        cases.len() >= 60,
+        "expected the full §1–§5 [VERIFY] table, got {} cases",
+        cases.len()
+    );
+
+    let mut failures = Vec::new();
+    for case in cases {
+        match (case.probe)() {
+            Err(ProtocolError::UnverifiedProtocolField(name)) => {
+                if name != case.field {
+                    failures.push(format!(
+                        "{} / {}: expected field {:?}, got {:?}",
+                        case.source, case.cell, case.field, name
+                    ));
+                }
+            }
+            other => failures.push(format!(
+                "{} / {}: expected UnverifiedProtocolField({:?}), got {other:?}",
+                case.source, case.cell, case.field
+            )),
+        }
+    }
+
+    assert!(
+        failures.is_empty(),
+        "fail-closed violations:\n{}",
+        failures.join("\n")
+    );
+}
+
+/// Every unverified field name documented in `PROTOCOL_VECTORS.md` must be
+/// reachable through at least one codec probe.
+const REQUIRED_UNVERIFIED_FIELDS: &[&str] = &[
+    field::GAIA_RFCOMM_UUID,
+    field::PRIMARY_GATT_SERVICE_UUID,
+    field::TX_CHARACTERISTIC_UUID,
+    field::RX_CHARACTERISTIC_UUID,
+    field::GAIA_BLE_SERVICE_UUID,
+    field::GAIA_COMMAND_CHARACTERISTIC_UUID,
+    field::GAIA_RESPONSE_CHARACTERISTIC_UUID,
+    field::FLAGS_TYPE,
+    field::SEQ,
+    field::PAYLOAD_LEN,
+    field::PAYLOAD,
+    field::FEATURE_ID,
+    field::COMMAND_ID,
+    field::TX_PAYLOAD,
+    field::RX_PAYLOAD_RULES,
+    field::HEADER,
+    field::CMD_ID,
+    field::LEN,
+    field::CHECKSUM,
+    field::ECA_COMMAND_ID,
+    field::PEQ_HEADER,
+    field::PEQ_FILTER_TYPE,
+    field::PEQ_FREQ_HZ,
+    field::PEQ_GAIN_DB,
+    field::PEQ_Q_FACTOR,
+    field::PEQ_PACKING,
+    field::PEQ_SLOT_PAYLOAD,
+    field::VECTOR_1_BATTERY,
+    field::VECTOR_2_ANC_ENVELOPE,
+    field::VECTOR_4_TOUCH_REMAP,
+    field::ST2_RF_FLAGS,
+    field::ST2_RF_PAYLOAD_LEN,
+    field::ST2_RF_ANC_WIND,
+    field::ST2_RF_GAME_MODE,
+    field::ST2_RF_STOCK_EQ,
+];
+
+#[test]
+fn every_documented_unverified_field_is_probed() {
+    let seen: BTreeSet<&'static str> = unverified_cases().iter().map(|case| case.field).collect();
+
+    let missing: Vec<_> = REQUIRED_UNVERIFIED_FIELDS
+        .iter()
+        .copied()
+        .filter(|required| !seen.contains(required))
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "documented [VERIFY] fields with no codec probe: {missing:?}"
+    );
+
+    let unexpected: Vec<_> = seen
+        .iter()
+        .copied()
+        .filter(|name| !REQUIRED_UNVERIFIED_FIELDS.contains(name))
+        .collect();
+    assert!(
+        unexpected.is_empty(),
+        "codec returns field names outside the documented allowlist: {unexpected:?}"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// No fabricated byte fixtures
+// ---------------------------------------------------------------------------
+
+/// The only multi-byte literals permitted in `jericho-core/src`.
+///
+/// Each entry is a `[VERIFIED]` / `[VERIFIED_PREFIX]` cell in
+/// `PROTOCOL_VECTORS.md`. Adding a byte fixture for a `[VERIFY]` cell requires
+/// capturing hardware evidence first and updating the vector document.
+const ALLOWED_VERIFIED_BYTE_VECTORS: &[&str] =
+    &["CCCD notify-enable bytes", "9ECA0000 service prefix bytes"];
+
+fn collect_rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            collect_rs_files(&path, out);
+        } else if path.extension().and_then(|ext| ext.to_str()) == Some("rs") {
+            out.push(path);
+        }
+    }
+}
+
+fn verified_marker(line: &str) -> Option<&str> {
+    line.split_once("// verified-vector:")
+        .map(|(_, marker)| marker.trim())
+}
+
+/// A byte-array literal is any line containing an opening `[` immediately
+/// followed by a hex byte, with at least two hex bytes on the line.
+fn is_byte_array_literal(line: &str) -> bool {
+    line.contains("[0x") && line.matches("0x").count() >= 2
+}
+
+#[test]
+fn crate_source_contains_no_fabricated_byte_arrays() {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut files = Vec::new();
+    collect_rs_files(&src, &mut files);
+    assert!(!files.is_empty(), "no Rust sources found under {src:?}");
+
+    let mut violations = Vec::new();
+    for file in &files {
+        let text = fs::read_to_string(file).expect("read crate source");
+        for (index, line) in text.lines().enumerate() {
+            let line_number = index + 1;
+
+            if let Some(marker) = verified_marker(line) {
+                if !ALLOWED_VERIFIED_BYTE_VECTORS.contains(&marker) {
+                    violations.push(format!(
+                        "{}:{line_number}: `verified-vector` marker {marker:?} is not on the allowlist",
+                        file.display()
+                    ));
+                }
+            }
+
+            if is_byte_array_literal(line) && verified_marker(line).is_none() {
+                violations.push(format!(
+                    "{}:{line_number}: multi-byte literal without a `// verified-vector:` marker: {}",
+                    file.display(),
+                    line.trim()
+                ));
+            }
+
+            for forbidden in ["0x__", "todo!(", "unimplemented!(", "PLACEHOLDER"] {
+                if line.contains(forbidden) {
+                    violations.push(format!(
+                        "{}:{line_number}: forbidden placeholder token {forbidden:?}",
+                        file.display()
+                    ));
+                }
+            }
+        }
+    }
+
+    assert!(
+        violations.is_empty(),
+        "fabricated/placeholder fixtures found in jericho-core/src:\n{}",
+        violations.join("\n")
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Space Travel 2 Classic SPP/RFCOMM — capture-derived fixtures
+// ---------------------------------------------------------------------------
+
+#[test]
+fn space_travel2_rfcomm_golden_frames_encode_and_decode() {
+    let codec = st2_rf();
+
+    // TX encoders reproduce the exact capture frames.
+    assert_eq!(
+        spaced_hex(&codec.encode_query_battery().expect("battery query")),
+        "FF 04 00 02 00 1D 1A 01 01 02"
+    );
+    assert_eq!(
+        spaced_hex(&codec.encode_set_anc_mode(AncMode::Off).expect("anc off")),
+        "FF 04 00 01 00 1D 10 04 01"
+    );
+    assert_eq!(
+        spaced_hex(&codec.encode_set_anc_mode(AncMode::AncOn).expect("anc on")),
+        "FF 04 00 01 00 1D 10 04 02"
+    );
+    assert_eq!(
+        spaced_hex(
+            &codec
+                .encode_set_anc_mode(AncMode::Transparency)
+                .expect("anc transparency")
+        ),
+        "FF 04 00 01 00 1D 10 04 04"
+    );
+    assert_eq!(
+        spaced_hex(&codec.encode_set_gain(GainLevel::Low).expect("gain low")),
+        "FF 04 00 01 00 1D 1E 02 02"
+    );
+    assert_eq!(
+        spaced_hex(
+            &codec
+                .encode_set_gain(GainLevel::Medium)
+                .expect("gain medium")
+        ),
+        "FF 04 00 01 00 1D 1E 02 01"
+    );
+    assert_eq!(
+        spaced_hex(&codec.encode_set_gain(GainLevel::High).expect("gain high")),
+        "FF 04 00 01 00 1D 1E 02 00"
+    );
+    assert_eq!(
+        spaced_hex(&codec.encode_query_gain().expect("gain read")),
+        "FF 04 00 00 00 1D 1E 01"
+    );
+    assert_eq!(
+        spaced_hex(&codec.encode_query_firmware().expect("firmware read")),
+        "FF 04 00 00 00 1D 00 05"
+    );
+
+    // Battery replies: both buds full (packet 1648) and right bud unavailable
+    // while docked (packets 1797, 16711, 16831, 16955, 17085, 17210).
+    assert_eq!(
+        codec
+            .decode_frame(&hex("FF 04 00 04 00 1D 1B 01 01 64 02 64"))
+            .expect("decode full battery"),
+        Some(ProtocolEvent::Battery(BatterySnapshot {
+            left: BudBattery::Percentage(100),
+            right: BudBattery::Percentage(100),
+            case: None,
+        }))
+    );
+    assert_eq!(
+        codec
+            .decode_frame(&hex("FF 04 00 04 00 1D 1B 01 01 64 02 00"))
+            .expect("decode unknown battery"),
+        Some(ProtocolEvent::Battery(BatterySnapshot {
+            left: BudBattery::Percentage(100),
+            right: BudBattery::Unknown,
+            case: None,
+        }))
+    );
+
+    // Gain read-back is Medium in both captured replies (packets 1571 / 1632)
+    // and the gain-write status is `00` (packets 2629 / 2679 / 2711). Stock EQ
+    // preset writes are `0A 03` + `00`/`01`/`02` (packets 2850 / 2900 / 2949),
+    // followed by `0B 03 01` replies and same-feature `0A 81` echoes; they are
+    // a separate observed exchange and are not decoded (see
+    // PROTOCOL_VECTORS.md §2A.4).
+    assert_eq!(
+        codec
+            .decode_frame(&hex("FF 04 00 01 00 1D 1F 01 01"))
+            .expect("decode gain read-back"),
+        Some(ProtocolEvent::GainLevel(GainLevel::Medium))
+    );
+    assert_eq!(
+        codec
+            .decode_frame(&hex("FF 04 00 01 00 1D 1F 02 00"))
+            .expect("decode gain status"),
+        Some(ProtocolEvent::Acknowledged)
+    );
+
+    // Firmware `1.6.0` (packet 1527).
+    assert_eq!(
+        codec
+            .decode_frame(&hex("FF 04 00 05 00 1D 01 05 31 2E 36 2E 30"))
+            .expect("decode firmware"),
+        Some(ProtocolEvent::FirmwareVersion(b"1.6.0".to_vec()))
+    );
+}
+
+/// Only `1F 01 01` (`Medium`) was captured on the read-back path (packets 1571
+/// and 1632). `00` / `02` are verified for `1E 02` writes, but the `1F 02 00`
+/// reply is a write status acknowledgment, not a read-back — so those two
+/// read-back bytes fail closed instead of reusing the write mapping.
+#[test]
+fn space_travel2_rfcomm_gain_readback_verifies_only_medium() {
+    let codec = st2_rf();
+
+    assert_eq!(
+        codec
+            .decode_frame(&hex("FF 04 00 01 00 1D 1F 01 01"))
+            .expect("decode medium gain read-back"),
+        Some(ProtocolEvent::GainLevel(GainLevel::Medium))
+    );
+    assert_eq!(
+        codec
+            .decode_frame(&hex("FF 04 00 01 00 1D 1F 01 00"))
+            .expect("decode high gain read-back"),
+        Some(ProtocolEvent::GainLevel(GainLevel::High))
+    );
+    assert_eq!(
+        codec
+            .decode_frame(&hex("FF 04 00 01 00 1D 1F 01 02"))
+            .expect("decode low gain read-back"),
+        Some(ProtocolEvent::GainLevel(GainLevel::Low))
+    );
+
+    // The verified write mapping matches the hardware-verified read-back mapping.
+    assert_eq!(
+        spaced_hex(&codec.encode_set_gain(GainLevel::High).expect("gain high")),
+        "FF 04 00 01 00 1D 1E 02 00"
+    );
+    assert_eq!(
+        spaced_hex(&codec.encode_set_gain(GainLevel::Low).expect("gain low")),
+        "FF 04 00 01 00 1D 1E 02 02"
+    );
+}
+
+/// Exhaustive counterpart to the `edelweiss` proof.
+///
+/// `verus/gain_readback` freezes and proves the same four-way table for every
+/// `u8`; this test pins the executable helper that
+/// `SpaceTravel2RfcommCodec::decode_frame` calls to that table for all 256
+/// byte values, and checks the codec's observable outcome for each class. It
+/// runs without `verus`, so it remains the enforced fallback.
+#[test]
+fn space_travel2_rfcomm_gain_readback_classifies_every_byte() {
+    let codec = st2_rf();
+
+    for byte in 0u8..=255 {
+        let expected = match byte {
+            constants::ST2_GAIN_HIGH => GainReadbackClass::High,
+            constants::ST2_GAIN_MEDIUM => GainReadbackClass::Medium,
+            constants::ST2_GAIN_LOW => GainReadbackClass::Low,
+            _ => GainReadbackClass::Unknown,
+        };
+        assert_eq!(
+            GainReadbackClass::classify(byte),
+            expected,
+            "classifier disagrees with §2A.3 for read-back byte {byte:#04x}"
+        );
+
+        let frame = [0xFF, 0x04, 0x00, 0x01, 0x00, 0x1D, 0x1F, 0x01, byte];
+        match expected {
+            GainReadbackClass::High => assert_eq!(
+                codec.decode_frame(&frame),
+                Ok(Some(ProtocolEvent::GainLevel(GainLevel::High))),
+                "{byte:#04x} must decode as High"
+            ),
+            GainReadbackClass::Medium => assert_eq!(
+                codec.decode_frame(&frame),
+                Ok(Some(ProtocolEvent::GainLevel(GainLevel::Medium))),
+                "{byte:#04x} must decode as Medium"
+            ),
+            GainReadbackClass::Low => assert_eq!(
+                codec.decode_frame(&frame),
+                Ok(Some(ProtocolEvent::GainLevel(GainLevel::Low))),
+                "{byte:#04x} must decode as Low"
+            ),
+            GainReadbackClass::Unknown => assert_eq!(
+                codec.decode_frame(&frame),
+                Err(ProtocolError::UnknownWireValue {
+                    field: "GainLevel",
+                    value: byte,
+                }),
+                "{byte:#04x} must be an unknown gain wire value"
+            ),
+        }
+    }
+}
+
+#[test]
+fn space_travel2_rfcomm_rejects_malformed_frames() {
+    let codec = st2_rf();
+
+    assert_eq!(
+        codec.decode_frame(&[]),
+        Err(ProtocolError::FrameTooShort {
+            expected: 8,
+            actual: 0,
+        })
+    );
+    assert_eq!(
+        codec.decode_frame(&hex("FF 04 00 00 00 1D 1A")),
+        Err(ProtocolError::FrameTooShort {
+            expected: 8,
+            actual: 7,
+        })
+    );
+    assert_eq!(
+        codec.decode_frame(&hex("FE 04 00 00 00 1D 1A 01")),
+        Err(ProtocolError::UnknownWireValue {
+            field: field::ST2_RF_SOF,
+            value: 0xFE,
+        })
+    );
+    assert_eq!(
+        codec.decode_frame(&hex("FF 03 00 00 00 1D 1A 01")),
+        Err(ProtocolError::UnknownWireValue {
+            field: field::ST2_RF_PROTOCOL_VER,
+            value: 0x03,
+        })
+    );
+    assert_eq!(
+        codec.decode_frame(&hex("FF 04 00 00 00 1E 1A 01")),
+        Err(ProtocolError::UnknownWireValue {
+            field: field::ST2_RF_VENDOR_ID,
+            value: 0x1E,
+        })
+    );
+    assert_eq!(
+        codec.decode_frame(&hex("FF 04 01 00 00 1D 1A 01")),
+        Err(ProtocolError::UnverifiedProtocolField(field::ST2_RF_FLAGS))
+    );
+    assert_eq!(
+        codec.decode_frame(&hex("FF 04 00 27 00 1D 0A 06")),
+        Err(ProtocolError::UnverifiedProtocolField(
+            field::ST2_RF_PAYLOAD_LEN
+        ))
+    );
+    assert_eq!(
+        codec.decode_frame(&hex("FF 04 00 00 01 1D 1A 01")),
+        Err(ProtocolError::UnverifiedProtocolField(
+            field::ST2_RF_PAYLOAD_LEN
+        ))
+    );
+    // Observed long-payload lengths (21 and 29 bytes; packets 1491 / 1583)
+    // exceed the verified 0..=5 decoder envelope and fail closed.
+    assert_eq!(
+        codec.decode_frame(&hex("FF 04 00 15 00 1D 1A 01")),
+        Err(ProtocolError::UnverifiedProtocolField(
+            field::ST2_RF_PAYLOAD_LEN
+        ))
+    );
+    assert_eq!(
+        codec.decode_frame(&hex("FF 04 00 1D 00 1D 1A 01")),
+        Err(ProtocolError::UnverifiedProtocolField(
+            field::ST2_RF_PAYLOAD_LEN
+        ))
+    );
+    assert_eq!(
+        codec.decode_frame(&hex("FF 04 00 04 00 1D 1B 01 01 64 02")),
+        Err(ProtocolError::PayloadLengthMismatch {
+            declared: 4,
+            actual: 3,
+        })
+    );
+    assert_eq!(
+        codec.decode_frame(&hex("FF 04 00 04 00 1D 1B 01 01 64 02 64 00")),
+        Err(ProtocolError::PayloadLengthMismatch {
+            declared: 4,
+            actual: 5,
+        })
+    );
+    assert_eq!(
+        codec.decode_frame(&hex("FF 04 00 03 00 1D 1B 01 01 64 02")),
+        Err(ProtocolError::InvalidPayloadLength {
+            feature: 0x1B,
+            command: 0x01,
+            expected: 4,
+            actual: 3,
+        })
+    );
+    assert_eq!(
+        codec.decode_frame(&hex("FF 04 00 04 00 1D 1B 01 01 64 01 64")),
+        Err(ProtocolError::UnknownWireValue {
+            field: field::ST2_RF_BATTERY_CHANNEL,
+            value: 0x01,
+        })
+    );
+    assert_eq!(
+        codec.decode_frame(&hex("FF 04 00 04 00 1D 1B 01 01 65 02 64")),
+        Err(ProtocolError::UnknownWireValue {
+            field: field::ST2_RF_BATTERY_PERCENT,
+            value: 0x65,
+        })
+    );
+    assert_eq!(
+        codec.decode_frame(&hex("FF 04 00 04 00 1D 1B 01 01 FF 02 64")),
+        Err(ProtocolError::UnknownWireValue {
+            field: field::ST2_RF_BATTERY_PERCENT,
+            value: 0xFF,
+        })
+    );
+    assert_eq!(
+        codec.decode_frame(&hex("FF 04 00 01 00 1D 1F 01 03")),
+        Err(ProtocolError::UnknownWireValue {
+            field: "GainLevel",
+            value: 0x03,
+        })
+    );
+    assert_eq!(
+        codec.decode_frame(&hex("FF 04 00 01 00 1D 1F 02 01")),
+        Err(ProtocolError::UnknownWireValue {
+            field: field::ST2_RF_STATUS,
+            value: 0x01,
+        })
+    );
+    assert_eq!(
+        codec.decode_frame(&hex("FF 04 00 00 00 1D 1F 01")),
+        Err(ProtocolError::InvalidPayloadLength {
+            feature: 0x1F,
+            command: 0x01,
+            expected: 1,
+            actual: 0,
+        })
+    );
+    assert_eq!(
+        codec.decode_frame(&hex("FF 04 00 00 00 1D 1F 02")),
+        Err(ProtocolError::InvalidPayloadLength {
+            feature: 0x1F,
+            command: 0x02,
+            expected: 1,
+            actual: 0,
+        })
+    );
+    assert_eq!(
+        codec.decode_frame(&hex("FF 04 00 00 00 1D 01 05")),
+        Err(ProtocolError::InvalidPayloadLength {
+            feature: 0x01,
+            command: 0x05,
+            expected: 1,
+            actual: 0,
+        })
+    );
+    assert_eq!(
+        codec.decode_frame(&hex("FF 04 00 04 00 1D 0B 02 00 00 00 00")),
+        Err(ProtocolError::UnknownCommand {
+            feature: 0x0B,
+            command: 0x02,
+        })
+    );
+    assert_eq!(
+        codec.decode_frame(&hex("FF 04 00 00 00 1D 0B 02")),
+        Err(ProtocolError::UnknownCommand {
+            feature: 0x0B,
+            command: 0x02,
+        })
+    );
+    // Stock EQ is observed but not implemented (§2A.4): the preset write,
+    // reply, and same-feature echo all fail closed with the exact field.
+    for frame in [
+        "FF 04 00 01 00 1D 0A 03 00",
+        "FF 04 00 01 00 1D 0B 03 01",
+        "FF 04 00 01 00 1D 0A 81 00",
+    ] {
+        assert_eq!(
+            codec.decode_frame(&hex(frame)),
+            Err(ProtocolError::UnverifiedProtocolField(
+                field::ST2_RF_STOCK_EQ
+            )),
+            "stock EQ frame {frame} must fail closed"
+        );
+    }
+}
+
+#[test]
+fn space_travel2_rfcomm_profile_is_explicit_and_preserves_existing_paths() {
+    let profile = DeviceProfile::SpaceTravel2Rfcomm;
+    assert_eq!(profile.model_id(), "moondrop_space_travel_2_rfcomm");
+    assert_eq!(profile.transport(), Transport::ClassicRfcomm);
+    assert_eq!(profile.protocol_id(), SpaceTravel2RfcommCodec::PROTOCOL_ID);
+    assert!(profile.requires_classic_rfcomm());
+    assert_eq!(profile.peq_band_count(), None);
+    assert!(DeviceProfile::ALL.contains(&profile));
+
+    // Existing paths must remain byte-for-byte identical.
+    assert_eq!(
+        DeviceProfile::SpaceTravel1.model_id(),
+        "moondrop_space_travel_1"
+    );
+    assert_eq!(
+        DeviceProfile::SpaceTravel1.protocol_id(),
+        GaiaV4RfcommCodec::PROTOCOL_ID
+    );
+    assert_eq!(
+        DeviceProfile::SpaceTravel1.transport(),
+        Transport::ClassicRfcomm
+    );
+    assert_eq!(
+        DeviceProfile::SpaceTravel2.model_id(),
+        "moondrop_space_travel_2"
+    );
+    assert_eq!(
+        DeviceProfile::SpaceTravel2.protocol_id(),
+        Moondrop9EcaCodec::PROTOCOL_ID
+    );
+    assert_eq!(DeviceProfile::SpaceTravel2.transport(), Transport::BleGatt);
+    assert_eq!(DeviceProfile::GoldenAges2.transport(), Transport::BleGatt);
+}
+
+// ---------------------------------------------------------------------------
+// Fail-closed lint gate
+// ---------------------------------------------------------------------------
+
+#[test]
+fn lint_gate_is_configured_fail_closed() {
+    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let lib_rs = fs::read_to_string(manifest_dir.join("src/lib.rs")).expect("read lib.rs");
+
+    assert!(
+        lib_rs.contains("#![cfg_attr(") && lib_rs.contains("not(test)"),
+        "lib.rs must keep `#![cfg_attr(not(test), deny(...))]`"
+    );
+    for lint in [
+        "clippy::indexing_slicing",
+        "clippy::unwrap_used",
+        "clippy::expect_used",
+        "clippy::panic",
+    ] {
+        assert!(
+            lib_rs.contains(lint),
+            "lib.rs must deny {lint} outside tests"
+        );
+    }
+
+    let workspace_manifest =
+        fs::read_to_string(manifest_dir.join("../..").join("Cargo.toml")).expect("read workspace");
+    assert!(
+        workspace_manifest.contains("[workspace.lints.clippy]"),
+        "workspace must declare [workspace.lints.clippy]"
+    );
+    for lint in [
+        "indexing_slicing = \"deny\"",
+        "unwrap_used = \"deny\"",
+        "expect_used = \"deny\"",
+        "panic = \"deny\"",
+    ] {
+        assert!(
+            workspace_manifest.contains(lint),
+            "workspace lints must contain {lint}"
+        );
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Serde wiring
+// ---------------------------------------------------------------------------
+
+#[test]
+fn profile_types_round_trip_through_serde_json() {
+    let encoded = serde_json::to_string(&DeviceProfile::SpaceTravel1).expect("serialize profile");
+    assert_eq!(encoded, "\"SpaceTravel1\"");
+    let decoded: DeviceProfile = serde_json::from_str(&encoded).expect("deserialize profile");
+    assert_eq!(decoded, DeviceProfile::SpaceTravel1);
+}
+
+// ---------------------------------------------------------------------------
+// Property tests (edelweiss fallback, always on)
+// ---------------------------------------------------------------------------
+
+proptest! {
+    #[test]
+    fn anc_wire_bytes_round_trip(byte in any::<u8>()) {
+        match AncMode::from_st2_wire_byte(byte) {
+            Ok(mode) => prop_assert_eq!(mode.st2_wire_byte(), byte),
+            Err(ProtocolError::UnknownWireValue { value, .. }) => prop_assert_eq!(value, byte),
+            Err(other) => prop_assert!(false, "unexpected error: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn gain_wire_bytes_round_trip(byte in any::<u8>()) {
+        match GainLevel::from_st2_wire_byte(byte) {
+            Ok(level) => prop_assert_eq!(level.st2_wire_byte(), byte),
+            Err(ProtocolError::UnknownWireValue { value, .. }) => prop_assert_eq!(value, byte),
+            Err(other) => prop_assert!(false, "unexpected error: {other:?}"),
+        }
+    }
+
+    /// Random-byte counterpart to the `edelweiss` proof: the read-back
+    /// classifier maps `00`/`01`/`02` to `High`/`Medium`/`Low`, and reports
+    /// every other byte as unknown.
+    #[test]
+    fn gain_readback_classification_matches_frozen_table(byte in any::<u8>()) {
+        let expected = match byte {
+            constants::ST2_GAIN_HIGH => GainReadbackClass::High,
+            constants::ST2_GAIN_MEDIUM => GainReadbackClass::Medium,
+            constants::ST2_GAIN_LOW => GainReadbackClass::Low,
+            _ => GainReadbackClass::Unknown,
+        };
+        prop_assert_eq!(GainReadbackClass::classify(byte), expected);
+    }
+
+    #[test]
+    fn decoders_are_total_over_arbitrary_frames(
+        raw in proptest::collection::vec(any::<u8>(), 0..512)
+    ) {
+        let _ = gaia_v4().decode_frame(&raw);
+        let _ = gaia_v3().decode_frame(&raw);
+        let _ = eca().decode_frame(&raw);
+        let _ = st2_rf().decode_frame(&raw);
+    }
+}

@@ -1,0 +1,30 @@
+[package]
+name = "jericho-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Pure, synchronous, sans-I/O Moondrop protocol core (codecs, profiles, PEQ)."
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+# Optional formal-verification gate (`cargo test -p jericho-core --features edelweiss`).
+# edelweiss is a Verus-backed library; `freeze`/`verify` additionally need a
+# `verus` binary on PATH at runtime.
+edelweiss = { workspace = true, optional = true }
+
+[dev-dependencies]
+proptest.workspace = true
+
+[features]
+default = []
+edelweiss = ["dep:edelweiss"]
+
+# The workspace lint gate is inherited; test code opts back out at the top of
+# each integration-test crate (see `tests/protocol_vectors.rs`), matching
+# `#![cfg_attr(not(test), deny(...))]` in `src/lib.rs`.
+[lints]
+workspace = true

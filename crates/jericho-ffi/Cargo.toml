@@ -1,0 +1,28 @@
+[package]
+name = "jericho-ffi"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "UniFFI bridge (cdylib + staticlib) from jericho-core to Kotlin and Swift."
+
+[lib]
+name = "jericho_ffi"
+crate-type = ["cdylib", "staticlib", "rlib"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+required-features = ["bindgen-cli"]
+
+[dependencies]
+jericho-core.workspace = true
+thiserror.workspace = true
+uniffi = { workspace = true }
+
+[features]
+default = []
+bindgen-cli = ["uniffi/cli"]
+
+[lints]
+workspace = true

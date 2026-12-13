@@ -1,0 +1,330 @@
+package com.jerichofalls.app.bluetooth
+
+import android.annotation.SuppressLint
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothGatt
+import android.bluetooth.BluetoothGattCallback
+import android.bluetooth.BluetoothGattCharacteristic
+import android.bluetooth.BluetoothGattDescriptor
+import android.bluetooth.BluetoothProfile
+import android.content.Context
+import android.os.Build
+import com.jerichofalls.core.FfiTransport
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import java.util.UUID
+
+/**
+ * BLE GATT transport with a strictly serialized command queue (`SPEC.md` §3.1,
+ * Milestone 3), MTU negotiation, `9ECA0000` prefix service discovery, and
+ * raw disconnect-status forwarding for stale-LE-address self-healing.
+ *
+ * No unverified (`[VERIFY]`) characteristic UUIDs are hardcoded here: write and
+ * notify characteristics are discovered dynamically under services matching the
+ * verified `9ECA0000` prefix (`PROTOCOL_VECTORS.md` §1.2).
+ */
+class BleGattTransport(
+    private val context: Context,
+    private val adapter: BluetoothAdapter,
+    private val scope: CoroutineScope,
+) : BluetoothTransport {
+
+    companion object {
+        /** Verified Bluetrum `9ECA0000` service UUID prefix (`PROTOCOL_VECTORS.md` §1.2). */
+        const val MOONDROP_SERVICE_PREFIX = "9ECA0000"
+
+        /** Verified standard CCCD UUID (`PROTOCOL_VECTORS.md` §1.2). */
+        val CCCD_UUID: UUID = UUID.fromString("00002902-0000-1000-8000-00805F9B34FB")
+
+        private const val REQUESTED_MTU = 517
+        private const val OP_TIMEOUT_MS = 5_000L
+    }
+
+    override val kind: FfiTransport = FfiTransport.BLE_GATT
+
+    private val _events = MutableSharedFlow<TransportEvent>(extraBufferCapacity = 64)
+    override val events: SharedFlow<TransportEvent> = _events.asSharedFlow()
+
+    private sealed interface GattOp {
+        val result: CompletableDeferred<Result<Unit>>
+
+        data class WriteCharacteristic(
+            val payload: ByteArray,
+            override val result: CompletableDeferred<Result<Unit>> = CompletableDeferred(),
+        ) : GattOp
+
+        data class EnableNotifications(
+            val characteristic: BluetoothGattCharacteristic,
+            override val result: CompletableDeferred<Result<Unit>> = CompletableDeferred(),
+        ) : GattOp
+    }
+
+    private val opQueue = Channel<GattOp>(capacity = Channel.UNLIMITED)
+    @Volatile
+    private var activeOpResult: CompletableDeferred<Result<Unit>>? = null
+
+    @Volatile
+    private var gatt: BluetoothGatt? = null
+    @Volatile
+    private var writeCharacteristic: BluetoothGattCharacteristic? = null
+
+    init {
+        scope.launch(Dispatchers.IO) {
+            for (op in opQueue) {
+                executeSerializedOp(op)
+            }
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    override suspend fun connect(address: String) = withContext(Dispatchers.IO) {
+        disconnect()
+        _events.emit(TransportEvent.Connecting(kind))
+
+        val device = try {
+            adapter.getRemoteDevice(address)
+        } catch (_: IllegalArgumentException) {
+            _events.emit(TransportEvent.Disconnected(kind, status = -1))
+            return@withContext
+        }
+
+        gatt = device.connectGatt(
+            context,
+            false,
+            gattCallback,
+            android.bluetooth.BluetoothDevice.TRANSPORT_LE,
+        )
+    }
+
+    override suspend fun send(frame: ByteArray): Result<Unit> {
+        val op = GattOp.WriteCharacteristic(frame)
+        opQueue.send(op)
+        return op.result.await()
+    }
+
+    @SuppressLint("MissingPermission")
+    override suspend fun disconnect() = withContext(Dispatchers.IO) {
+        val active = gatt
+        gatt = null
+        writeCharacteristic = null
+        activeOpResult?.complete(Result.failure(IllegalStateException("GATT disconnected")))
+        activeOpResult = null
+        if (active != null) {
+            runCatching { active.disconnect() }
+            runCatching { active.close() }
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private suspend fun executeSerializedOp(op: GattOp) {
+        val activeGatt = gatt
+        if (activeGatt == null) {
+            op.result.complete(Result.failure(IllegalStateException("BLE GATT not connected")))
+            return
+        }
+
+        val pending = CompletableDeferred<Result<Unit>>()
+        activeOpResult = pending
+
+        val started = when (op) {
+            is GattOp.WriteCharacteristic -> {
+                val ch = writeCharacteristic
+                if (ch == null) {
+                    activeOpResult = null
+                    op.result.complete(
+                        Result.failure(IllegalStateException("No verified writable GATT characteristic discovered")),
+                    )
+                    return
+                }
+                writeCharacteristicCompat(activeGatt, ch, op.payload)
+            }
+            is GattOp.EnableNotifications -> {
+                activeGatt.setCharacteristicNotification(op.characteristic, true)
+                val cccd = op.characteristic.getDescriptor(CCCD_UUID)
+                if (cccd == null) {
+                    activeOpResult = null
+                    op.result.complete(Result.success(Unit))
+                    return
+                }
+                writeDescriptorCompat(
+                    activeGatt,
+                    cccd,
+                    BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE,
+                )
+            }
+        }
+
+        if (!started) {
+            activeOpResult = null
+            op.result.complete(Result.failure(IllegalStateException("Android GATT operation rejected")))
+            return
+        }
+
+        val outcome = try {
+            withTimeout(OP_TIMEOUT_MS) { pending.await() }
+        } catch (t: Throwable) {
+            Result.failure(t)
+        } finally {
+            if (activeOpResult === pending) {
+                activeOpResult = null
+            }
+        }
+        op.result.complete(outcome)
+    }
+
+    @SuppressLint("MissingPermission")
+    @Suppress("DEPRECATION")
+    private fun writeCharacteristicCompat(
+        activeGatt: BluetoothGatt,
+        ch: BluetoothGattCharacteristic,
+        payload: ByteArray,
+    ): Boolean {
+        val writeType = if (ch.properties and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE != 0) {
+            BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+        } else {
+            BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+        }
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            activeGatt.writeCharacteristic(ch, payload, writeType) == android.bluetooth.BluetoothStatusCodes.SUCCESS
+        } else {
+            ch.writeType = writeType
+            ch.value = payload
+            activeGatt.writeCharacteristic(ch)
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    @Suppress("DEPRECATION")
+    private fun writeDescriptorCompat(
+        activeGatt: BluetoothGatt,
+        descriptor: BluetoothGattDescriptor,
+        value: ByteArray,
+    ): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            activeGatt.writeDescriptor(descriptor, value) == android.bluetooth.BluetoothStatusCodes.SUCCESS
+        } else {
+            descriptor.value = value
+            activeGatt.writeDescriptor(descriptor)
+        }
+    }
+
+    private val gattCallback = object : BluetoothGattCallback() {
+        @SuppressLint("MissingPermission")
+        override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
+            when (newState) {
+                BluetoothProfile.STATE_CONNECTED -> {
+                    _events.tryEmit(TransportEvent.Connected(kind))
+                    if (!gatt.requestMtu(REQUESTED_MTU)) {
+                        gatt.discoverServices()
+                    }
+                }
+                BluetoothProfile.STATE_DISCONNECTED -> {
+                    writeCharacteristic = null
+                    activeOpResult?.complete(
+                        Result.failure(IllegalStateException("GATT disconnected (status=$status)")),
+                    )
+                    activeOpResult = null
+                    runCatching { gatt.close() }
+                    if (this@BleGattTransport.gatt === gatt) {
+                        this@BleGattTransport.gatt = null
+                    }
+                    // Forward exact status (e.g. status == 0 for clean pre-handshake disconnect).
+                    _events.tryEmit(TransportEvent.Disconnected(kind, status = status))
+                }
+            }
+        }
+
+        @SuppressLint("MissingPermission")
+        override fun onMtuChanged(gatt: BluetoothGatt, mtu: Int, status: Int) {
+            gatt.discoverServices()
+        }
+
+        override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) {
+            if (status != BluetoothGatt.GATT_SUCCESS) {
+                _events.tryEmit(TransportEvent.Disconnected(kind, status = status))
+                return
+            }
+
+            val serviceUuids = gatt.services.map { it.uuid.toString().uppercase() }
+            val moondropService = gatt.services.firstOrNull {
+                it.uuid.toString().uppercase().startsWith(MOONDROP_SERVICE_PREFIX)
+            }
+
+            if (moondropService != null) {
+                writeCharacteristic = moondropService.characteristics.firstOrNull { ch ->
+                    (ch.properties and BluetoothGattCharacteristic.PROPERTY_WRITE) != 0 ||
+                        (ch.properties and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE) != 0
+                }
+                val notifyChar = moondropService.characteristics.firstOrNull { ch ->
+                    (ch.properties and BluetoothGattCharacteristic.PROPERTY_NOTIFY) != 0
+                }
+                if (notifyChar != null) {
+                    scope.launch {
+                        opQueue.send(GattOp.EnableNotifications(notifyChar))
+                    }
+                }
+            }
+
+            _events.tryEmit(
+                TransportEvent.HandshakeReady(
+                    transport = kind,
+                    discoveredServiceUuids = serviceUuids,
+                ),
+            )
+        }
+
+        override fun onCharacteristicWrite(
+            gatt: BluetoothGatt,
+            characteristic: BluetoothGattCharacteristic,
+            status: Int,
+        ) {
+            val outcome = if (status == BluetoothGatt.GATT_SUCCESS) {
+                Result.success(Unit)
+            } else {
+                Result.failure(IllegalStateException("GATT characteristic write failed: $status"))
+            }
+            activeOpResult?.complete(outcome)
+        }
+
+        override fun onDescriptorWrite(
+            gatt: BluetoothGatt,
+            descriptor: BluetoothGattDescriptor,
+            status: Int,
+        ) {
+            val outcome = if (status == BluetoothGatt.GATT_SUCCESS) {
+                Result.success(Unit)
+            } else {
+                Result.failure(IllegalStateException("GATT descriptor write failed: $status"))
+            }
+            activeOpResult?.complete(outcome)
+        }
+
+        override fun onCharacteristicChanged(
+            gatt: BluetoothGatt,
+            characteristic: BluetoothGattCharacteristic,
+            value: ByteArray,
+        ) {
+            _events.tryEmit(TransportEvent.FrameReceived(kind, value))
+        }
+
+        @Deprecated("Deprecated in API 33")
+        @Suppress("DEPRECATION")
+        override fun onCharacteristicChanged(
+            gatt: BluetoothGatt,
+            characteristic: BluetoothGattCharacteristic,
+        ) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                val payload = characteristic.value ?: return
+                _events.tryEmit(TransportEvent.FrameReceived(kind, payload.copyOf()))
+            }
+        }
+    }
+}

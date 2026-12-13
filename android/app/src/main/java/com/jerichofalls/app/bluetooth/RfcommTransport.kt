@@ -1,0 +1,150 @@
+package com.jerichofalls.app.bluetooth
+
+import android.annotation.SuppressLint
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothSocket
+import com.jerichofalls.core.FfiTransport
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import java.io.IOException
+import java.util.UUID
+
+/**
+ * Classic Bluetooth RFCOMM / SPP transport for Space Travel (Gen 1, channel 16)
+ * and Space Travel 2 Classic SPP (channel 1, explicit selection only).
+ *
+ * Uses the verified standard SPP UUID (`PROTOCOL_VECTORS.md` §1.1) and falls
+ * back to an explicit channel socket only when requested by the caller.
+ */
+class RfcommTransport(
+    private val adapter: BluetoothAdapter,
+    private val scope: CoroutineScope,
+    private val explicitChannel: Int? = null,
+) : BluetoothTransport {
+
+    companion object {
+        /** Verified standard Bluetooth SPP UUID (`PROTOCOL_VECTORS.md` §1.1). */
+        val SPP_UUID: UUID = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB")
+        const val GAIA_RFCOMM_CHANNEL_16 = 16
+        const val ST2_RFCOMM_CHANNEL_1 = 1
+        private const val READ_BUFFER_BYTES = 1024
+    }
+
+    override val kind: FfiTransport = FfiTransport.CLASSIC_RFCOMM
+
+    private val _events = MutableSharedFlow<TransportEvent>(extraBufferCapacity = 64)
+    override val events: SharedFlow<TransportEvent> = _events.asSharedFlow()
+
+    private val writeMutex = Mutex()
+    @Volatile
+    private var socket: BluetoothSocket? = null
+    private var readJob: Job? = null
+
+    @SuppressLint("MissingPermission")
+    override suspend fun connect(address: String) = withContext(Dispatchers.IO) {
+        disconnect()
+        _events.emit(TransportEvent.Connecting(kind))
+
+        val device: BluetoothDevice = try {
+            adapter.getRemoteDevice(address)
+        } catch (_: IllegalArgumentException) {
+            _events.emit(TransportEvent.Disconnected(kind, status = -1))
+            return@withContext
+        }
+
+        val sock = try {
+            createSocket(device, explicitChannel)
+        } catch (_: Exception) {
+            _events.emit(TransportEvent.Disconnected(kind, status = -1))
+            return@withContext
+        }
+
+        try {
+            sock.connect()
+            socket = sock
+            _events.emit(TransportEvent.Connected(kind))
+            _events.emit(
+                TransportEvent.HandshakeReady(
+                    transport = kind,
+                    hasGaiaRfcommChannel16 = (explicitChannel == GAIA_RFCOMM_CHANNEL_16),
+                ),
+            )
+            startReaderLoop(sock)
+        } catch (_: IOException) {
+            runCatching { sock.close() }
+            socket = null
+            _events.emit(TransportEvent.Disconnected(kind, status = -1))
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun createSocket(device: BluetoothDevice, channel: Int?): BluetoothSocket {
+        if (channel != null) {
+            val method = device.javaClass.getMethod("createRfcommSocket", Int::class.javaPrimitiveType)
+            return method.invoke(device, channel) as BluetoothSocket
+        }
+        return device.createRfcommSocketToServiceRecord(SPP_UUID)
+    }
+
+    private fun startReaderLoop(sock: BluetoothSocket) {
+        readJob?.cancel()
+        readJob = scope.launch(Dispatchers.IO) {
+            val input = sock.inputStream
+            val buffer = ByteArray(READ_BUFFER_BYTES)
+            try {
+                while (isActive) {
+                    val read = input.read(buffer)
+                    if (read <= 0) {
+                        break
+                    }
+                    _events.emit(
+                        TransportEvent.FrameReceived(
+                            transport = kind,
+                            payload = buffer.copyOf(read),
+                        ),
+                    )
+                }
+                _events.emit(TransportEvent.Disconnected(kind, status = 0))
+            } catch (_: IOException) {
+                _events.emit(TransportEvent.Disconnected(kind, status = -1))
+            } finally {
+                runCatching { sock.close() }
+                if (socket === sock) {
+                    socket = null
+                }
+            }
+        }
+    }
+
+    override suspend fun send(frame: ByteArray): Result<Unit> = withContext(Dispatchers.IO) {
+        writeMutex.withLock {
+            val active = socket ?: return@withLock Result.failure(
+                IllegalStateException("RFCOMM transport is not connected"),
+            )
+            runCatching {
+                active.outputStream.write(frame)
+                active.outputStream.flush()
+            }
+        }
+    }
+
+    override suspend fun disconnect() = withContext(Dispatchers.IO) {
+        readJob?.cancel()
+        readJob = null
+        val active = socket
+        socket = null
+        if (active != null) {
+            runCatching { active.close() }
+        }
+    }
+}

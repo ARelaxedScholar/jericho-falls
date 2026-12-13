@@ -1,0 +1,831 @@
+//! UniFFI 0.33 bridge crate (`cdylib` + `staticlib`) exporting `jericho-core`
+//! to Kotlin (`com.jerichofalls.core`) and Swift (`JerichoCore`).
+//!
+//! All protocol logic, DSP math, and state transitions execute inside the
+//! pure, synchronous, sans-I/O `jericho-core` crate; this crate only adapts
+//! types across the FFI boundary and wraps [`jericho_core::DeviceSession`] in
+//! a thread-safe `RwLock`.
+
+#![warn(missing_debug_implementations)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing
+)]
+
+use std::sync::{Arc, RwLock};
+
+use jericho_core::{
+    AncMode, BudBattery, CalibrationQuizResult, CompositeEqResult, DeviceProfile,
+    DeviceSession as CoreDeviceSession, FilterType, GainLevel, LinkState,
+    ListenerCalibrationProfile, PeqBand, PeqDelta, PeqParseError, PeqProfile, PeqStep,
+    ProtocolError, SessionEffect, SessionInput, SessionState, Transport, TransportFingerprint,
+};
+use thiserror::Error;
+
+uniffi::setup_scaffolding!();
+
+/// Length of the linked `jericho-core` version string, in bytes.
+///
+/// Retained as a lightweight C ABI smoke-test anchor for platform shells.
+#[unsafe(no_mangle)]
+pub extern "C" fn jericho_core_version_len() -> usize {
+    jericho_core::VERSION.len()
+}
+
+/// Core version string exposed over UniFFI.
+#[uniffi::export]
+pub fn jericho_core_version() -> String {
+    jericho_core::VERSION.to_owned()
+}
+
+/// Unified FFI error surface for protocol, parsing, and lock errors.
+#[derive(Debug, Clone, PartialEq, Eq, Error, uniffi::Error)]
+pub enum JerichoError {
+    /// A protocol field marked `[VERIFY]` in `PROTOCOL_VECTORS.md` was requested.
+    #[error("unverified protocol field: {field}")]
+    UnverifiedProtocolField { field: String },
+    /// Wire frame decoding or validation failed.
+    #[error("protocol error: {message}")]
+    Protocol { message: String },
+    /// AutoEq `.txt` parsing failed.
+    #[error("AutoEq parse error: {message}")]
+    Parse { message: String },
+    /// No verified device profile matched the supplied transport fingerprint.
+    #[error("unrecognized transport fingerprint")]
+    UnknownFingerprint,
+    /// Internal session lock was poisoned.
+    #[error("session state lock poisoned")]
+    LockPoisoned,
+}
+
+impl From<ProtocolError> for JerichoError {
+    fn from(value: ProtocolError) -> Self {
+        match value {
+            ProtocolError::UnverifiedProtocolField(field) => Self::UnverifiedProtocolField {
+                field: field.to_owned(),
+            },
+            other => Self::Protocol {
+                message: other.to_string(),
+            },
+        }
+    }
+}
+
+impl From<PeqParseError> for JerichoError {
+    fn from(value: PeqParseError) -> Self {
+        Self::Parse {
+            message: value.to_string(),
+        }
+    }
+}
+
+/// Primary control transport kind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum FfiTransport {
+    ClassicRfcomm,
+    BleGatt,
+}
+
+impl From<Transport> for FfiTransport {
+    fn from(v: Transport) -> Self {
+        match v {
+            Transport::ClassicRfcomm => Self::ClassicRfcomm,
+            Transport::BleGatt => Self::BleGatt,
+        }
+    }
+}
+
+impl From<FfiTransport> for Transport {
+    fn from(v: FfiTransport) -> Self {
+        match v {
+            FfiTransport::ClassicRfcomm => Self::ClassicRfcomm,
+            FfiTransport::BleGatt => Self::BleGatt,
+        }
+    }
+}
+
+/// Supported device profile.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum FfiDeviceProfile {
+    SpaceTravel1,
+    SpaceTravel2,
+    SpaceTravel2Rfcomm,
+    GoldenAges2,
+}
+
+impl From<DeviceProfile> for FfiDeviceProfile {
+    fn from(v: DeviceProfile) -> Self {
+        match v {
+            DeviceProfile::SpaceTravel1 => Self::SpaceTravel1,
+            DeviceProfile::SpaceTravel2 => Self::SpaceTravel2,
+            DeviceProfile::SpaceTravel2Rfcomm => Self::SpaceTravel2Rfcomm,
+            DeviceProfile::GoldenAges2 => Self::GoldenAges2,
+        }
+    }
+}
+
+impl From<FfiDeviceProfile> for DeviceProfile {
+    fn from(v: FfiDeviceProfile) -> Self {
+        match v {
+            FfiDeviceProfile::SpaceTravel1 => Self::SpaceTravel1,
+            FfiDeviceProfile::SpaceTravel2 => Self::SpaceTravel2,
+            FfiDeviceProfile::SpaceTravel2Rfcomm => Self::SpaceTravel2Rfcomm,
+            FfiDeviceProfile::GoldenAges2 => Self::GoldenAges2,
+        }
+    }
+}
+
+/// Transport link lifecycle state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum FfiLinkState {
+    Disconnected,
+    Connecting,
+    ConnectedUnverified,
+    Verified,
+}
+
+impl From<LinkState> for FfiLinkState {
+    fn from(v: LinkState) -> Self {
+        match v {
+            LinkState::Disconnected => Self::Disconnected,
+            LinkState::Connecting => Self::Connecting,
+            LinkState::ConnectedUnverified => Self::ConnectedUnverified,
+            LinkState::Verified => Self::Verified,
+        }
+    }
+}
+
+/// Single-bud or case battery state (preserves `InCase` and `Unknown`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum FfiBudBattery {
+    Percentage { percent: u8 },
+    InCase,
+    Unknown,
+}
+
+impl From<BudBattery> for FfiBudBattery {
+    fn from(v: BudBattery) -> Self {
+        match v {
+            BudBattery::Percentage(percent) => Self::Percentage { percent },
+            BudBattery::InCase => Self::InCase,
+            BudBattery::Unknown => Self::Unknown,
+        }
+    }
+}
+
+impl From<FfiBudBattery> for BudBattery {
+    fn from(v: FfiBudBattery) -> Self {
+        match v {
+            FfiBudBattery::Percentage { percent } => Self::Percentage(percent),
+            FfiBudBattery::InCase => Self::InCase,
+            FfiBudBattery::Unknown => Self::Unknown,
+        }
+    }
+}
+
+/// ANC mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum FfiAncMode {
+    Off,
+    AncOn,
+    WindReduction,
+    Transparency,
+}
+
+impl From<AncMode> for FfiAncMode {
+    fn from(v: AncMode) -> Self {
+        match v {
+            AncMode::Off => Self::Off,
+            AncMode::AncOn => Self::AncOn,
+            AncMode::WindReduction => Self::WindReduction,
+            AncMode::Transparency => Self::Transparency,
+        }
+    }
+}
+
+impl From<FfiAncMode> for AncMode {
+    fn from(v: FfiAncMode) -> Self {
+        match v {
+            FfiAncMode::Off => Self::Off,
+            FfiAncMode::AncOn => Self::AncOn,
+            FfiAncMode::WindReduction => Self::WindReduction,
+            FfiAncMode::Transparency => Self::Transparency,
+        }
+    }
+}
+
+/// Software gain level.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum FfiGainLevel {
+    Low,
+    Medium,
+    High,
+}
+
+impl From<GainLevel> for FfiGainLevel {
+    fn from(v: GainLevel) -> Self {
+        match v {
+            GainLevel::Low => Self::Low,
+            GainLevel::Medium => Self::Medium,
+            GainLevel::High => Self::High,
+        }
+    }
+}
+
+impl From<FfiGainLevel> for GainLevel {
+    fn from(v: FfiGainLevel) -> Self {
+        match v {
+            FfiGainLevel::Low => Self::Low,
+            FfiGainLevel::Medium => Self::Medium,
+            FfiGainLevel::High => Self::High,
+        }
+    }
+}
+
+/// Biquad filter shape.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum FfiFilterType {
+    Peaking,
+    LowShelf,
+    HighShelf,
+}
+
+impl From<FilterType> for FfiFilterType {
+    fn from(v: FilterType) -> Self {
+        match v {
+            FilterType::Peaking => Self::Peaking,
+            FilterType::LowShelf => Self::LowShelf,
+            FilterType::HighShelf => Self::HighShelf,
+        }
+    }
+}
+
+impl From<FfiFilterType> for FilterType {
+    fn from(v: FfiFilterType) -> Self {
+        match v {
+            FfiFilterType::Peaking => Self::Peaking,
+            FfiFilterType::LowShelf => Self::LowShelf,
+            FfiFilterType::HighShelf => Self::HighShelf,
+        }
+    }
+}
+
+/// Single parametric EQ band.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct FfiPeqBand {
+    pub filter_type: FfiFilterType,
+    pub freq_hz: u16,
+    pub gain_db: f32,
+    pub q: f32,
+}
+
+impl From<PeqBand> for FfiPeqBand {
+    fn from(v: PeqBand) -> Self {
+        Self {
+            filter_type: v.filter_type.into(),
+            freq_hz: v.freq_hz,
+            gain_db: v.gain_db,
+            q: v.q,
+        }
+    }
+}
+
+impl From<FfiPeqBand> for PeqBand {
+    fn from(v: FfiPeqBand) -> Self {
+        Self {
+            filter_type: v.filter_type.into(),
+            freq_hz: v.freq_hz,
+            gain_db: v.gain_db,
+            q: v.q,
+        }
+    }
+}
+
+/// Full parametric EQ profile.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct FfiPeqProfile {
+    pub preamp_db: f32,
+    pub bands: Vec<FfiPeqBand>,
+}
+
+impl From<PeqProfile> for FfiPeqProfile {
+    fn from(v: PeqProfile) -> Self {
+        Self {
+            preamp_db: v.preamp_db,
+            bands: v.bands.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+impl From<FfiPeqProfile> for PeqProfile {
+    fn from(v: FfiPeqProfile) -> Self {
+        Self {
+            preamp_db: v.preamp_db,
+            bands: v.bands.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+/// Relative Layer 1 PEQ delta.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct FfiPeqDelta {
+    pub preamp_delta_db: f32,
+    pub bands: Vec<FfiPeqBand>,
+}
+
+impl From<FfiPeqDelta> for PeqDelta {
+    fn from(v: FfiPeqDelta) -> Self {
+        Self {
+            preamp_delta_db: v.preamp_delta_db,
+            bands: v.bands.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+/// Interactive 60-second Ear Calibration Quiz result.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct FfiCalibrationQuizResult {
+    pub low_bass_centering_trim: f32,
+    pub threshold_match_60_hz_db: f32,
+    pub threshold_match_250_hz_db: f32,
+    pub threshold_match_1000_hz_db: f32,
+    pub threshold_match_4000_hz_db: f32,
+    pub threshold_match_8000_hz_db: f32,
+    pub threshold_match_12000_hz_db: f32,
+}
+
+impl From<FfiCalibrationQuizResult> for CalibrationQuizResult {
+    fn from(v: FfiCalibrationQuizResult) -> Self {
+        Self {
+            low_bass_centering_trim: v.low_bass_centering_trim,
+            threshold_match_60_hz_db: v.threshold_match_60_hz_db,
+            threshold_match_250_hz_db: v.threshold_match_250_hz_db,
+            threshold_match_1000_hz_db: v.threshold_match_1000_hz_db,
+            threshold_match_4000_hz_db: v.threshold_match_4000_hz_db,
+            threshold_match_8000_hz_db: v.threshold_match_8000_hz_db,
+            threshold_match_12000_hz_db: v.threshold_match_12000_hz_db,
+        }
+    }
+}
+
+/// Synthesized Layer 0 listener calibration profile.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct FfiListenerCalibrationProfile {
+    pub profile_id: String,
+    pub listener_name: String,
+    pub left_right_balance_trim_db: f32,
+    pub bands: Vec<FfiPeqBand>,
+}
+
+impl From<ListenerCalibrationProfile> for FfiListenerCalibrationProfile {
+    fn from(v: ListenerCalibrationProfile) -> Self {
+        Self {
+            profile_id: v.profile_id,
+            listener_name: v.listener_name,
+            left_right_balance_trim_db: v.left_right_balance_trim_db,
+            bands: v.bands.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+impl From<FfiListenerCalibrationProfile> for ListenerCalibrationProfile {
+    fn from(v: FfiListenerCalibrationProfile) -> Self {
+        Self {
+            profile_id: v.profile_id,
+            listener_name: v.listener_name,
+            left_right_balance_trim_db: v.left_right_balance_trim_db,
+            bands: v.bands.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+/// Composed 3-layer EQ output (target curve + optional fitted hardware curve).
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct FfiCompositeEqResult {
+    pub target: FfiPeqProfile,
+    pub left_right_balance_db: f32,
+    pub fitted_hardware: Option<FfiPeqProfile>,
+}
+
+impl From<CompositeEqResult> for FfiCompositeEqResult {
+    fn from(v: CompositeEqResult) -> Self {
+        Self {
+            target: v.target.into(),
+            left_right_balance_db: v.left_right_balance_db,
+            fitted_hardware: v.fitted_hardware.map(Into::into),
+        }
+    }
+}
+
+/// Ordered hardware PEQ write-pipeline step.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum FfiPeqStep {
+    ActivateCustomSlot,
+    WritePeqCurve,
+    ReadBackVerify,
+}
+
+impl From<PeqStep> for FfiPeqStep {
+    fn from(v: PeqStep) -> Self {
+        match v {
+            PeqStep::ActivateCustomSlot => Self::ActivateCustomSlot,
+            PeqStep::WritePeqCurve => Self::WritePeqCurve,
+            PeqStep::ReadBackVerify => Self::ReadBackVerify,
+        }
+    }
+}
+
+/// Discovered service/SDP fingerprint for automatic profile routing.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiTransportFingerprint {
+    pub ble_service_uuids: Vec<String>,
+    pub has_gaia_rfcomm_channel_16: bool,
+    pub ble_candidate_count: u8,
+}
+
+impl From<FfiTransportFingerprint> for TransportFingerprint {
+    fn from(v: FfiTransportFingerprint) -> Self {
+        Self {
+            ble_service_uuids: v.ble_service_uuids,
+            has_gaia_rfcomm_channel_16: v.has_gaia_rfcomm_channel_16,
+            ble_candidate_count: v.ble_candidate_count,
+        }
+    }
+}
+
+/// Immutable snapshot of [`DeviceSession`] state.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiSessionState {
+    pub primary_transport: FfiTransport,
+    pub classic_state: FfiLinkState,
+    pub ble_state: FfiLinkState,
+    pub ble_candidate_count: u8,
+    pub active_ble_candidate: u8,
+    pub peq_band_cap: u8,
+    pub spatial_audio_enabled: bool,
+    pub head_tracking_angle_deg: u8,
+    pub left_battery: FfiBudBattery,
+    pub right_battery: FfiBudBattery,
+    pub case_battery: Option<FfiBudBattery>,
+}
+
+impl From<&SessionState> for FfiSessionState {
+    fn from(s: &SessionState) -> Self {
+        Self {
+            primary_transport: s.primary_transport.into(),
+            classic_state: s.classic_state.into(),
+            ble_state: s.ble_state.into(),
+            ble_candidate_count: s.ble_candidate_count,
+            active_ble_candidate: s.active_ble_candidate,
+            peq_band_cap: s.peq_band_cap,
+            spatial_audio_enabled: s.spatial_audio_enabled,
+            head_tracking_angle_deg: s.head_tracking_angle_deg,
+            left_battery: s.left_battery.into(),
+            right_battery: s.right_battery.into(),
+            case_battery: s.case_battery.map(Into::into),
+        }
+    }
+}
+
+/// Input event fed into [`DeviceSession::step`].
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum FfiSessionInput {
+    TransportConnecting {
+        transport: FfiTransport,
+    },
+    TransportConnected {
+        transport: FfiTransport,
+    },
+    HandshakeVerified {
+        transport: FfiTransport,
+    },
+    TransportDisconnected {
+        transport: FfiTransport,
+        status: u8,
+    },
+    ApplyPeq {
+        band_count: u8,
+    },
+    SetSpatialAudio {
+        enabled: bool,
+        angle_override: Option<u8>,
+    },
+    BatteryUpdated {
+        left: FfiBudBattery,
+        right: FfiBudBattery,
+        case_battery: Option<FfiBudBattery>,
+    },
+}
+
+impl From<FfiSessionInput> for SessionInput {
+    fn from(v: FfiSessionInput) -> Self {
+        match v {
+            FfiSessionInput::TransportConnecting { transport } => Self::TransportConnecting {
+                transport: transport.into(),
+            },
+            FfiSessionInput::TransportConnected { transport } => Self::TransportConnected {
+                transport: transport.into(),
+            },
+            FfiSessionInput::HandshakeVerified { transport } => Self::HandshakeVerified {
+                transport: transport.into(),
+            },
+            FfiSessionInput::TransportDisconnected { transport, status } => {
+                Self::TransportDisconnected {
+                    transport: transport.into(),
+                    status,
+                }
+            }
+            FfiSessionInput::ApplyPeq { band_count } => Self::ApplyPeq { band_count },
+            FfiSessionInput::SetSpatialAudio {
+                enabled,
+                angle_override,
+            } => Self::SetSpatialAudio {
+                enabled,
+                angle_override,
+            },
+            FfiSessionInput::BatteryUpdated {
+                left,
+                right,
+                case_battery,
+            } => Self::BatteryUpdated {
+                left: left.into(),
+                right: right.into(),
+                case: case_battery.map(Into::into),
+            },
+        }
+    }
+}
+
+/// Effect emitted by [`DeviceSession`] to the platform shell.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum FfiSessionEffect {
+    EmitPeqStep { step: FfiPeqStep },
+    ConnectBleCandidate { candidate_index: u8 },
+    SessionLost,
+    EmitSpatialConfig { enabled: bool, angle_deg: u8 },
+}
+
+impl From<SessionEffect> for FfiSessionEffect {
+    fn from(v: SessionEffect) -> Self {
+        match v {
+            SessionEffect::EmitPeqStep(step) => Self::EmitPeqStep { step: step.into() },
+            SessionEffect::ConnectBleCandidate(candidate_index) => {
+                Self::ConnectBleCandidate { candidate_index }
+            }
+            SessionEffect::SessionLost => Self::SessionLost,
+            SessionEffect::EmitSpatialConfig { enabled, angle_deg } => {
+                Self::EmitSpatialConfig { enabled, angle_deg }
+            }
+        }
+    }
+}
+
+/// Result of composing and applying the 3-layer EQ stack to hardware.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct FfiApplyEqResult {
+    pub composite: FfiCompositeEqResult,
+    pub effects: Vec<FfiSessionEffect>,
+}
+
+/// Thread-safe UniFFI handle around [`jericho_core::DeviceSession`].
+#[derive(Debug, uniffi::Object)]
+pub struct DeviceSession {
+    inner: RwLock<CoreDeviceSession>,
+}
+
+#[uniffi::export]
+impl DeviceSession {
+    /// Construct a session for an explicitly chosen device profile.
+    #[uniffi::constructor]
+    pub fn new(profile: FfiDeviceProfile, ble_candidate_count: u8) -> Arc<Self> {
+        Arc::new(Self {
+            inner: RwLock::new(CoreDeviceSession::new(profile.into(), ble_candidate_count)),
+        })
+    }
+
+    /// Construct a session by routing a discovered transport fingerprint.
+    #[uniffi::constructor]
+    pub fn new_from_fingerprint(
+        fingerprint: FfiTransportFingerprint,
+    ) -> Result<Arc<Self>, JerichoError> {
+        let fp: TransportFingerprint = fingerprint.into();
+        CoreDeviceSession::new_from_fingerprint(&fp)
+            .map(|session| {
+                Arc::new(Self {
+                    inner: RwLock::new(session),
+                })
+            })
+            .ok_or(JerichoError::UnknownFingerprint)
+    }
+
+    /// Active device profile.
+    pub fn profile(&self) -> Result<FfiDeviceProfile, JerichoError> {
+        let guard = self.inner.read().map_err(|_| JerichoError::LockPoisoned)?;
+        Ok(guard.profile().into())
+    }
+
+    /// Immutable snapshot of the current session state.
+    pub fn current_state(&self) -> Result<FfiSessionState, JerichoError> {
+        let guard = self.inner.read().map_err(|_| JerichoError::LockPoisoned)?;
+        Ok(guard.state().into())
+    }
+
+    /// Advance the verified state machine by one input event.
+    pub fn step(&self, input: FfiSessionInput) -> Result<Vec<FfiSessionEffect>, JerichoError> {
+        let mut guard = self.inner.write().map_err(|_| JerichoError::LockPoisoned)?;
+        Ok(guard
+            .step(input.into())
+            .into_iter()
+            .map(Into::into)
+            .collect())
+    }
+
+    /// Decode an incoming raw frame and apply any resulting state transition.
+    pub fn on_frame_received(&self, raw: Vec<u8>) -> Result<Vec<FfiSessionEffect>, JerichoError> {
+        let mut guard = self.inner.write().map_err(|_| JerichoError::LockPoisoned)?;
+        let (_event, effects) = guard.on_frame_received(&raw)?;
+        Ok(effects.into_iter().map(Into::into).collect())
+    }
+
+    /// Set, replace, or clear the active Layer 0 listener calibration.
+    pub fn set_active_listener_calibration(
+        &self,
+        profile: Option<FfiListenerCalibrationProfile>,
+    ) -> Result<FfiCompositeEqResult, JerichoError> {
+        let mut guard = self.inner.write().map_err(|_| JerichoError::LockPoisoned)?;
+        Ok(guard
+            .compositor_mut()
+            .set_active_listener_calibration(profile.map(Into::into))
+            .into())
+    }
+
+    /// Clear the active Layer 0 listener calibration.
+    pub fn revert_listener_calibration(&self) -> Result<FfiCompositeEqResult, JerichoError> {
+        let mut guard = self.inner.write().map_err(|_| JerichoError::LockPoisoned)?;
+        Ok(guard.compositor_mut().revert_listener_calibration().into())
+    }
+
+    /// Apply a relative Layer 1 PEQ delta and push the previous state onto the undo stack.
+    pub fn apply_peq_delta(&self, delta: FfiPeqDelta) -> Result<FfiCompositeEqResult, JerichoError> {
+        let mut guard = self.inner.write().map_err(|_| JerichoError::LockPoisoned)?;
+        Ok(guard
+            .compositor_mut()
+            .apply_peq_delta(delta.into())
+            .into())
+    }
+
+    /// Undo one Layer 1 PEQ step, returning `None` if the undo stack is empty.
+    pub fn undo_peq_step(&self) -> Result<Option<FfiCompositeEqResult>, JerichoError> {
+        let mut guard = self.inner.write().map_err(|_| JerichoError::LockPoisoned)?;
+        Ok(guard.compositor_mut().undo_peq_step().map(Into::into))
+    }
+
+    /// Update Layer 2 ISO 226 equal-loudness compensation.
+    pub fn set_iso226_compensation(
+        &self,
+        estimated_spl_db: f32,
+        reference_spl_db: f32,
+    ) -> Result<FfiCompositeEqResult, JerichoError> {
+        let mut guard = self.inner.write().map_err(|_| JerichoError::LockPoisoned)?;
+        Ok(guard
+            .compositor_mut()
+            .set_iso226_compensation(estimated_spl_db, reference_spl_db)
+            .into())
+    }
+
+    /// Refit the 3-layer composite EQ to the device's verified hardware band cap
+    /// and emit the ordered 3-step PEQ write pipeline (`0A 03` -> `0A 06` -> `0A 05`).
+    pub fn apply_composite_eq(&self) -> Result<FfiApplyEqResult, JerichoError> {
+        let mut guard = self.inner.write().map_err(|_| JerichoError::LockPoisoned)?;
+        let (composite, effects) = guard.apply_composite_eq()?;
+        Ok(FfiApplyEqResult {
+            composite: composite.into(),
+            effects: effects.into_iter().map(Into::into).collect(),
+        })
+    }
+
+    /// Export a sanitized JSON trace for Protocol Lab diagnostics.
+    pub fn export_sanitized_trace(&self) -> Result<String, JerichoError> {
+        let guard = self.inner.read().map_err(|_| JerichoError::LockPoisoned)?;
+        Ok(guard.export_sanitized_trace())
+    }
+}
+
+/// Route a discovered service/SDP fingerprint to a [`FfiDeviceProfile`].
+#[uniffi::export]
+pub fn route_from_fingerprint(fingerprint: FfiTransportFingerprint) -> Option<FfiDeviceProfile> {
+    let fp: TransportFingerprint = fingerprint.into();
+    jericho_core::route_from_fingerprint(&fp).map(Into::into)
+}
+
+/// Fit N virtual PEQ layers onto at most `max_hardware_bands` peaking filters.
+#[uniffi::export]
+pub fn fit_composite_to_hardware_bands(
+    virtual_layers: Vec<FfiPeqProfile>,
+    max_hardware_bands: u8,
+) -> FfiPeqProfile {
+    let layers: Vec<PeqProfile> = virtual_layers.into_iter().map(Into::into).collect();
+    jericho_core::fit_composite_to_hardware_bands(&layers, max_hardware_bands).into()
+}
+
+/// Synthesize a reusable Layer 0 listener calibration profile from quiz answers.
+#[uniffi::export]
+pub fn synthesize_listener_calibration(
+    profile_id: String,
+    listener_name: String,
+    quiz_responses: FfiCalibrationQuizResult,
+) -> FfiListenerCalibrationProfile {
+    jericho_core::synthesize_listener_calibration(
+        profile_id,
+        listener_name,
+        quiz_responses.into(),
+    )
+    .into()
+}
+
+/// Compute ISO 226:2023 equal-loudness compensation bands.
+#[uniffi::export]
+pub fn compute_iso226_compensation_bands(
+    estimated_spl_db: f32,
+    reference_spl_db: f32,
+) -> Vec<FfiPeqBand> {
+    jericho_core::compute_iso226_compensation_bands(estimated_spl_db, reference_spl_db)
+        .into_iter()
+        .map(Into::into)
+        .collect()
+}
+
+/// Compute composite PEQ frequency response in dB at the requested frequencies.
+#[uniffi::export]
+pub fn compute_peq_response_db(profile: FfiPeqProfile, frequencies_hz: Vec<f64>) -> Vec<f64> {
+    let core_profile: PeqProfile = profile.into();
+    jericho_core::compute_peq_response_db(&core_profile, &frequencies_hz)
+}
+
+/// Parse an AutoEq `.txt` profile.
+#[uniffi::export]
+pub fn parse_autoeq_txt(raw_text: String) -> Result<FfiPeqProfile, JerichoError> {
+    Ok(jericho_core::parse_autoeq_txt(&raw_text)?.into())
+}
+
+/// Serialize a PEQ profile to AutoEq `.txt` format.
+#[uniffi::export]
+pub fn serialize_autoeq_txt(profile: FfiPeqProfile) -> String {
+    let core_profile: PeqProfile = profile.into();
+    jericho_core::serialize_autoeq_txt(&core_profile)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn linked_core_version_is_non_empty() {
+        assert!(jericho_core_version_len() > 0);
+        assert_eq!(jericho_core_version(), jericho_core::VERSION);
+    }
+
+    #[test]
+    fn ffi_device_session_runs_verified_peq_pipeline_and_exports_trace() {
+        let session = DeviceSession::new(FfiDeviceProfile::SpaceTravel1, 2);
+        let effects = session
+            .step(FfiSessionInput::HandshakeVerified {
+                transport: FfiTransport::ClassicRfcomm,
+            })
+            .expect("step");
+        assert!(effects.is_empty());
+
+        let applied = session.apply_composite_eq().expect("SpaceTravel1 5-band PEQ");
+        assert_eq!(
+            applied.effects,
+            vec![
+                FfiSessionEffect::EmitPeqStep {
+                    step: FfiPeqStep::ActivateCustomSlot
+                },
+                FfiSessionEffect::EmitPeqStep {
+                    step: FfiPeqStep::WritePeqCurve
+                },
+                FfiSessionEffect::EmitPeqStep {
+                    step: FfiPeqStep::ReadBackVerify
+                },
+            ]
+        );
+
+        let trace = session.export_sanitized_trace().expect("trace");
+        assert!(trace.contains("moondrop_space_travel_1"));
+        assert!(trace.contains("ActivateCustomSlot"));
+    }
+
+    #[test]
+    fn ffi_autoeq_and_refitter_round_trip() {
+        let raw = "Preamp: -2.0 dB\nFilter 1: ON PK Fc 100 Hz Gain 3.0 dB Q 1.0\n".to_owned();
+        let parsed = parse_autoeq_txt(raw).expect("parse");
+        assert_eq!(parsed.bands.len(), 1);
+        let fitted = fit_composite_to_hardware_bands(vec![parsed.clone()], 5);
+        assert!(fitted.bands.len() <= 5);
+        let serialized = serialize_autoeq_txt(parsed);
+        assert!(serialized.contains("Preamp: -2.0 dB"));
+    }
+}

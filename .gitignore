@@ -1,0 +1,12 @@
+/target
+/android/.gradle
+/android/build
+/android/app/build
+/android/local.properties
+*.apk
+*.aab
+*.so
+bugreport*.zip
+btsnoop*
+trace.json
+.DS_Store

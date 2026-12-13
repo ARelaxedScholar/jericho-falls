@@ -1,0 +1,27 @@
+name: Jericho Falls CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  rust-core-and-ffi:
+    name: Rust Tests, Clippy, Edelweiss Lockfiles & Size Check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - name: Run workspace unit & golden vector tests
+        run: cargo test --workspace
+      - name: Run Clippy fail-closed lint gate
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Run edelweiss lockfile & spec-binding gate
+        run: cargo test -p jericho-core --features edelweiss --test edelweiss_gate -- --nocapture
+      - name: Build release libjericho_ffi.so and check size budget (< 2 MB native .so)
+        run: |
+          cargo build -p jericho-ffi --release
+          SO_BYTES=$(stat -c%s target/release/libjericho_ffi.so)
+          echo "libjericho_ffi.so size: ${SO_BYTES} bytes"
+          test "${SO_BYTES}" -lt 2097152

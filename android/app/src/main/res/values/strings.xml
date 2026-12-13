@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- SPEC §1: Never prefix the title with "Moondrop" (Google Play Impersonation Policy) -->
+    <string name="app_name">Jericho Falls</string>
+    <string name="tile_anc_label">Earbuds ANC</string>
+</resources>
