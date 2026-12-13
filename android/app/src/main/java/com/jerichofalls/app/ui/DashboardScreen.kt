@@ -2,6 +2,7 @@ package com.jerichofalls.app.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,6 +25,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -47,6 +49,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.jerichofalls.app.data.CommunityPresets
+import com.jerichofalls.app.data.SavedPeqPreset
 import com.jerichofalls.core.DeviceSession
 import com.jerichofalls.core.FfiAncMode
 import com.jerichofalls.core.FfiBudBattery
@@ -83,6 +87,8 @@ fun DashboardScreen(
     connectionStatus: String,
     hasBtPermission: Boolean,
     bondedDevices: List<BondedDeviceItem>,
+    customPresets: List<SavedPeqPreset>,
+    activePresetId: String?,
     activeListener: FfiListenerCalibrationProfile?,
     onRequestPermissions: () -> Unit,
     onRefreshDevices: () -> Unit,
@@ -90,7 +96,7 @@ fun DashboardScreen(
     onQueryBattery: () -> Unit,
     onSetAnc: (FfiAncMode) -> Unit,
     onSetGain: (FfiGainLevel) -> Unit,
-    onStateChanged: () -> Unit,
+    onQuickSelectPreset: (SavedPeqPreset) -> Unit,
     onOpenCalibration: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -257,6 +263,41 @@ fun DashboardScreen(
             }
         }
 
+        // 1-Tap Quick EQ Preset Card (zero tab switching needed).
+        val quickPresets = remember(customPresets) { CommunityPresets.ALL + customPresets }
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(20.dp),
+            colors = CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            ),
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    text = "Quick EQ Preset",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Medium,
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    quickPresets.forEach { preset ->
+                        FilterChip(
+                            selected = activePresetId == preset.id,
+                            onClick = { onQuickSelectPreset(preset) },
+                            label = { Text(preset.name) },
+                        )
+                    }
+                }
+            }
+        }
+
         // Non-blocking Ear Calibration Invite / Active Listener Card.
         Card(
             modifier = Modifier.fillMaxWidth(),
@@ -289,54 +330,8 @@ fun DashboardScreen(
                 }
                 Spacer(modifier = Modifier.width(12.dp))
                 OutlinedButton(onClick = onOpenCalibration) {
-                    Text(if (activeListener == null) "Start" else "Edit")
+                    Text(if (activeListener == null) "Start" else "Switch")
                 }
-            }
-        }
-
-        // Spatial Audio Card (SPEC §2.5.5: 30° default).
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(20.dp),
-            colors = CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-            ),
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column {
-                    Text(
-                        text = "Spatial Audio",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Medium,
-                    )
-                    Text(
-                        text = if (sessionState.spatialAudioEnabled) {
-                            "Head tracking active (${sessionState.headTrackingAngleDeg}°)"
-                        } else {
-                            "Off"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Switch(
-                    checked = sessionState.spatialAudioEnabled,
-                    onCheckedChange = { enabled ->
-                        session.step(
-                            FfiSessionInput.SetSpatialAudio(
-                                enabled = enabled,
-                                angleOverride = null,
-                            ),
-                        )
-                        onStateChanged()
-                    },
-                )
             }
         }
     }

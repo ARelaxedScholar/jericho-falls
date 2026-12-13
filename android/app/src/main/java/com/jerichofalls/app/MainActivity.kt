@@ -119,11 +119,28 @@ private fun JerichoAppShell() {
         savedListeners.firstOrNull { it.profileId == activeListenerId }
     }
     var customPresets by remember { mutableStateOf(store.loadCustomPresets()) }
-    val initialPeq = remember { store.loadLastPeq() }
+    var lastPeqProfile by remember { mutableStateOf(store.loadLastPeq()) }
+    var activePresetId by remember { mutableStateOf<String?>(null) }
+
+    fun sendPeqFrames(frames: List<ByteArray>) {
+        val transport = rfcommTransport ?: return
+        scope.launch(Dispatchers.IO) {
+            for (frame in frames) {
+                transport.send(frame)
+                delay(100L)
+            }
+        }
+    }
+
+    fun pushCompositeIfConnected() {
+        if (!isConnected) return
+        runCatching { session.encodeApplyCompositeEq() }
+            .onSuccess { res -> sendPeqFrames(res.frames) }
+    }
 
     LaunchedEffect(Unit) {
         activeListener?.let { session.setActiveListenerCalibration(it) }
-        initialPeq?.let { session.setLayer1Profile(it) }
+        lastPeqProfile?.let { session.setLayer1Profile(it) }
     }
 
     val btAdapter = remember {
@@ -266,6 +283,8 @@ private fun JerichoAppShell() {
                 connectionStatus = connectionStatus,
                 hasBtPermission = hasBtPermission,
                 bondedDevices = allBondedDevices,
+                customPresets = customPresets,
+                activePresetId = activePresetId,
                 activeListener = activeListener,
                 onRequestPermissions = {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -300,32 +319,33 @@ private fun JerichoAppShell() {
                             scope.launch(Dispatchers.IO) { transport.send(frame) }
                         }
                 },
-                onStateChanged = { sessionState = session.currentState() },
+                onQuickSelectPreset = { preset ->
+                    activePresetId = preset.id
+                    lastPeqProfile = preset.profile
+                    store.saveLastPeq(preset.profile)
+                    session.setLayer1Profile(preset.profile)
+                    pushCompositeIfConnected()
+                },
                 onOpenCalibration = { selectedTabIndex = AppTab.Calibration.ordinal },
                 modifier = modifier,
             )
             AppTab.Eq -> PeqEditorScreen(
                 session = session,
                 activeListener = activeListener,
-                initialProfile = initialPeq,
+                initialProfile = lastPeqProfile,
                 customPresets = customPresets,
                 isConnected = isConnected,
-                onPersistPeq = { profile -> store.saveLastPeq(profile) },
+                onPersistPeq = { profile ->
+                    lastPeqProfile = profile
+                    store.saveLastPeq(profile)
+                },
                 onSaveCustomPreset = { preset: SavedPeqPreset ->
                     customPresets = store.saveCustomPreset(preset)
                 },
                 onDeleteCustomPreset = { id ->
                     customPresets = store.deleteCustomPreset(id)
                 },
-                onSendPeqFrames = { frames ->
-                    val transport = rfcommTransport ?: return@PeqEditorScreen
-                    scope.launch(Dispatchers.IO) {
-                        for (frame in frames) {
-                            transport.send(frame)
-                            delay(100L)
-                        }
-                    }
-                },
+                onSendPeqFrames = { frames -> sendPeqFrames(frames) },
                 modifier = modifier,
             )
             AppTab.Calibration -> CalibrationQuizScreen(
@@ -340,17 +360,20 @@ private fun JerichoAppShell() {
                     } else {
                         session.revertListenerCalibration()
                     }
+                    pushCompositeIfConnected()
                 },
                 onCalibrationSaved = { profile ->
                     savedListeners = store.saveListener(profile)
                     activeListenerId = profile.profileId
                     session.setActiveListenerCalibration(profile)
+                    pushCompositeIfConnected()
                 },
                 onDeleteListener = { profileId ->
                     savedListeners = store.deleteListener(profileId)
                     if (activeListenerId == profileId) {
                         activeListenerId = null
                         session.revertListenerCalibration()
+                        pushCompositeIfConnected()
                     }
                 },
                 modifier = modifier,

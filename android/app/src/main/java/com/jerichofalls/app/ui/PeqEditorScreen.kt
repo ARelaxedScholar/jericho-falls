@@ -82,16 +82,24 @@ private fun sliderToFreq(pos: Float): Int {
     return hz.roundToInt().coerceIn(20, 16000)
 }
 
-private fun formatHz(hz: Int): String =
+private fun formatHzCompact(hz: Int): String =
+    if (hz >= 1000) {
+        val khz = hz / 1000f
+        if (khz == khz.roundToInt().toFloat()) "${khz.roundToInt()}k" else "${"%.1f".format(khz)}k"
+    } else {
+        "${hz}"
+    }
+
+private fun formatHzFull(hz: Int): String =
     if (hz >= 1000) "${"%.1f".format(hz / 1000f)} kHz" else "$hz Hz"
 
 /**
- * Full 5-Band Parametric EQ Editor (`SPEC.md` §5.2):
- * - Direct Gain (`-12..+12 dB`), Frequency (`20 Hz..16 kHz`), and Q (`0.4..4.0`)
- *   sliders for all 5 hardware bands plus global Preamp.
- * - Instant **Reset Flat** button that zeros all bands and updates the curve.
- * - Live 64-point log-frequency curve canvas computed in Rust (`jericho-core`).
- * - Live 3-step hardware write (`0A 03 3F -> 0A 06 <39 bytes> -> 0A 05 00 04`).
+ * Lightspeed 5-Band Parametric EQ Editor (`SPEC.md` §5.2):
+ * - Instant Auto-Apply on slider release (`onValueChangeFinished`) so you hear
+ *   every tweak live on your Space Travel 2 with zero extra Apply tap.
+ * - Band markers plotted directly on the live 64-point log-frequency canvas.
+ * - Separate Preamp bar with 1-tap Auto-Headroom (prevents clipping).
+ * - Built-in + Custom Presets bar with save & delete.
  */
 @Composable
 fun PeqEditorScreen(
@@ -123,10 +131,13 @@ fun PeqEditorScreen(
         }
     }
 
-    var bands by remember { mutableStateOf(profileToEditableBands(initialProfile)) }
-    var preampDb by remember { mutableFloatStateOf(initialProfile?.preampDb?.coerceIn(-12f, 6f) ?: 0f) }
+    var bands by remember(initialProfile) { mutableStateOf(profileToEditableBands(initialProfile)) }
+    var preampDb by remember(initialProfile) {
+        mutableFloatStateOf(initialProfile?.preampDb?.coerceIn(-12f, 6f) ?: 0f)
+    }
     var selectedBandIndex by remember { mutableIntStateOf(0) }
     var activePresetId by remember { mutableStateOf<String?>(null) }
+    var liveAutoApply by remember { mutableStateOf(true) }
     var iso226Enabled by remember { mutableStateOf(false) }
     var showAutoEq by remember { mutableStateOf(false) }
     var showSaveDialog by remember { mutableStateOf(false) }
@@ -134,48 +145,47 @@ fun PeqEditorScreen(
     var autoeqInput by remember { mutableStateOf("") }
     var statusText by remember {
         mutableStateOf(
-            if (isConnected) "Pick a preset or edit any band below, then tap Apply"
-            else "Connect earbuds on Home to push PEQ live",
+            if (isConnected) "Live sync on · release any slider to hear it immediately"
+            else "Connect earbuds on Home to hear live changes",
         )
     }
 
     val allPresets = remember(customPresets) { CommunityPresets.ALL + customPresets }
-
-    val currentProfile = remember(preampDb, bands) {
-        FfiPeqProfile(
-            preampDb = preampDb,
-            bands = bands.map { b ->
-                FfiPeqBand(
-                    filterType = FfiFilterType.PEAKING,
-                    freqHz = b.freqHz.toUShort(),
-                    gainDb = b.gainDb,
-                    q = b.q,
-                )
-            },
-        )
+    val selectedCustomPreset = remember(activePresetId, customPresets) {
+        customPresets.firstOrNull { it.id == activePresetId }
     }
 
+    fun buildProfile(bList: List<EditableBand>, pre: Float): FfiPeqProfile = FfiPeqProfile(
+        preampDb = pre,
+        bands = bList.map { b ->
+            FfiPeqBand(
+                filterType = FfiFilterType.PEAKING,
+                freqHz = b.freqHz.toUShort(),
+                gainDb = b.gainDb,
+                q = b.q,
+            )
+        },
+    )
+
+    val currentProfile = remember(preampDb, bands) { buildProfile(bands, preampDb) }
+
     val logGrid = remember {
-        List(64) { idx ->
-            20.0 * (1000.0).pow(idx.toDouble() / 63.0)
-        }
+        List(64) { idx -> 20.0 * (1000.0).pow(idx.toDouble() / 63.0) }
     }
     val responseDb = remember(currentProfile) {
         computePeqResponseDb(currentProfile, logGrid)
     }
 
-    fun pushToCoreAndApply(profile: FfiPeqProfile, sendToHardware: Boolean) {
+    fun commitProfile(profile: FfiPeqProfile, forceSend: Boolean = false) {
         onPersistPeq(profile)
         session.setLayer1Profile(profile)
-        if (sendToHardware) {
+        if ((liveAutoApply || forceSend) && isConnected) {
             runCatching { session.encodeApplyCompositeEq() }
                 .onSuccess { res ->
                     onSendPeqFrames(res.frames)
-                    statusText = "Applied 5-band PEQ to Space Travel 2"
+                    statusText = "Synced live to Space Travel 2"
                 }
-                .onFailure { err ->
-                    statusText = "PEQ error: ${err.message}"
-                }
+                .onFailure { err -> statusText = "PEQ error: ${err.message}" }
         }
     }
 
@@ -185,47 +195,54 @@ fun PeqEditorScreen(
         modifier = modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+            .padding(horizontal = 20.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        // Header + Reset Flat action.
+        // Header + Reset Flat + Live Sync pill.
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = "5-Band Parametric EQ",
+                text = "Parametric EQ",
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.SemiBold,
             )
-            OutlinedButton(
-                onClick = {
-                    bands = defaultFlatBands()
-                    preampDb = 0f
-                    activePresetId = "builtin_flat"
-                    iso226Enabled = false
-                    val flat = FfiPeqProfile(0f, emptyList())
-                    onPersistPeq(flat)
-                    session.resetEqFlat()
-                    if (isConnected) {
-                        runCatching { session.encodeApplyCompositeEq() }
-                            .onSuccess { res ->
-                                onSendPeqFrames(res.frames)
-                                statusText = "Reset to Flat (0.0 dB) & applied to earbuds"
-                            }
-                            .onFailure { statusText = "Reset to Flat (0.0 dB)" }
-                    } else {
-                        statusText = "Reset to Flat (0.0 dB)"
-                    }
-                },
-            ) {
-                Text("Reset Flat")
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                FilterChip(
+                    selected = liveAutoApply,
+                    onClick = { liveAutoApply = !liveAutoApply },
+                    label = { Text(if (liveAutoApply) "Live" else "Manual") },
+                )
+                OutlinedButton(
+                    onClick = {
+                        val flatBands = defaultFlatBands()
+                        bands = flatBands
+                        preampDb = 0f
+                        activePresetId = "builtin_flat"
+                        iso226Enabled = false
+                        val flat = buildProfile(flatBands, 0f)
+                        onPersistPeq(flat)
+                        session.resetEqFlat()
+                        if (isConnected) {
+                            runCatching { session.encodeApplyCompositeEq() }
+                                .onSuccess { res ->
+                                    onSendPeqFrames(res.frames)
+                                    statusText = "Reset to Flat (0.0 dB) live"
+                                }
+                        } else {
+                            statusText = "Reset to Flat (0.0 dB)"
+                        }
+                    },
+                ) {
+                    Text("Flat")
+                }
             }
         }
 
-        // Curated Community & Custom Presets Bar.
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        // Presets Bar (Curated + Custom + Save/Delete).
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -233,11 +250,24 @@ fun PeqEditorScreen(
             ) {
                 Text(
                     text = "Presets",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Medium,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                TextButton(onClick = { showSaveDialog = true }) {
-                    Text("+ Save Current")
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (selectedCustomPreset != null) {
+                        TextButton(
+                            onClick = {
+                                onDeleteCustomPreset(selectedCustomPreset.id)
+                                activePresetId = null
+                                statusText = "Deleted \"${selectedCustomPreset.name}\""
+                            },
+                        ) {
+                            Text("Delete")
+                        }
+                    }
+                    TextButton(onClick = { showSaveDialog = true }) {
+                        Text("+ Save")
+                    }
                 }
             }
             Row(
@@ -251,14 +281,12 @@ fun PeqEditorScreen(
                         selected = activePresetId == preset.id,
                         onClick = {
                             activePresetId = preset.id
-                            bands = profileToEditableBands(preset.profile)
-                            preampDb = preset.profile.preampDb.coerceIn(-12f, 6f)
-                            pushToCoreAndApply(preset.profile, sendToHardware = isConnected)
-                            statusText = if (isConnected) {
-                                "${preset.name} (${preset.subtitle}) applied live"
-                            } else {
-                                "Loaded ${preset.name}: ${preset.subtitle}"
-                            }
+                            val nextBands = profileToEditableBands(preset.profile)
+                            val nextPre = preset.profile.preampDb.coerceIn(-12f, 6f)
+                            bands = nextBands
+                            preampDb = nextPre
+                            commitProfile(buildProfile(nextBands, nextPre), forceSend = true)
+                            statusText = "${preset.name} · ${preset.subtitle}"
                         },
                         label = { Text(preset.name) },
                     )
@@ -266,7 +294,7 @@ fun PeqEditorScreen(
             }
         }
 
-        // Live Log-Frequency Curve Canvas.
+        // Live Log-Frequency Curve Canvas with Band Dots.
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(20.dp),
@@ -274,35 +302,37 @@ fun PeqEditorScreen(
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             ),
         ) {
-            Column(modifier = Modifier.padding(16.dp)) {
+            Column(modifier = Modifier.padding(14.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Text(
                         text = "20 Hz – 20 kHz (±12 dB)",
-                        style = MaterialTheme.typography.labelMedium,
+                        style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Text(
-                        text = "Preamp: ${"%+.1f".format(preampDb)} dB",
-                        style = MaterialTheme.typography.labelMedium,
+                        text = statusText,
+                        style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary,
                     )
                 }
                 PeqCurveCanvas(
                     responseDb = responseDb,
+                    bands = bands,
+                    selectedBandIndex = selectedBandIndex,
                     lineColor = MaterialTheme.colorScheme.primary,
                     gridColor = MaterialTheme.colorScheme.outlineVariant,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(165.dp)
-                        .padding(top = 10.dp),
+                        .height(155.dp)
+                        .padding(top = 8.dp),
                 )
             }
         }
 
-        // 5-Band Selector Chips showing frequency & gain at a glance.
+        // 5-Band Selector Chips showing real Hz + Gain.
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -315,12 +345,12 @@ fun PeqEditorScreen(
                     label = {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Text(
-                                text = "B${idx + 1}",
+                                text = formatHzCompact(band.freqHz),
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
                             )
                             Text(
-                                text = "${"%+.1f".format(band.gainDb)}",
+                                text = "%+.1f".format(band.gainDb),
                                 style = MaterialTheme.typography.labelSmall,
                             )
                         }
@@ -329,7 +359,7 @@ fun PeqEditorScreen(
             }
         }
 
-        // Active Band Detailed Controls (Gain, Frequency, Q).
+        // Active Band Controls (Gain, Frequency, Q) with Instant Auto-Apply on release.
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(20.dp),
@@ -339,7 +369,7 @@ fun PeqEditorScreen(
         ) {
             Column(
                 modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -351,14 +381,17 @@ fun PeqEditorScreen(
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
                     )
-                    OutlinedButton(
+                    TextButton(
                         onClick = {
-                            bands = bands.toMutableList().also {
+                            val updated = bands.toMutableList().also {
                                 it[selectedBandIndex] = it[selectedBandIndex].copy(gainDb = 0f)
                             }
+                            bands = updated
+                            activePresetId = null
+                            commitProfile(buildProfile(updated, preampDb))
                         },
                     ) {
-                        Text("Zero Band")
+                        Text("Zero")
                     }
                 }
 
@@ -378,10 +411,12 @@ fun PeqEditorScreen(
                     value = activeBand.gainDb,
                     onValueChange = { raw ->
                         val snapped = (raw * 2f).roundToInt() / 2f
+                        activePresetId = null
                         bands = bands.toMutableList().also {
                             it[selectedBandIndex] = it[selectedBandIndex].copy(gainDb = snapped)
                         }
                     },
+                    onValueChangeFinished = { commitProfile(currentProfile) },
                     valueRange = -12f..12f,
                 )
 
@@ -392,7 +427,7 @@ fun PeqEditorScreen(
                 ) {
                     Text("Frequency", style = MaterialTheme.typography.labelLarge)
                     Text(
-                        text = formatHz(activeBand.freqHz),
+                        text = formatHzFull(activeBand.freqHz),
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.primary,
                     )
@@ -401,10 +436,12 @@ fun PeqEditorScreen(
                     value = freqToSlider(activeBand.freqHz),
                     onValueChange = { pos ->
                         val hz = sliderToFreq(pos)
+                        activePresetId = null
                         bands = bands.toMutableList().also {
                             it[selectedBandIndex] = it[selectedBandIndex].copy(freqHz = hz)
                         }
                     },
+                    onValueChangeFinished = { commitProfile(currentProfile) },
                     valueRange = 0f..1f,
                 )
 
@@ -424,50 +461,71 @@ fun PeqEditorScreen(
                     value = activeBand.q,
                     onValueChange = { raw ->
                         val snapped = (raw * 20f).roundToInt() / 20f
+                        activePresetId = null
                         bands = bands.toMutableList().also {
                             it[selectedBandIndex] = it[selectedBandIndex].copy(q = snapped)
                         }
                     },
+                    onValueChangeFinished = { commitProfile(currentProfile) },
                     valueRange = 0.4f..4.0f,
                 )
+            }
+        }
 
-                // Global Preamp slider (-12..+6 dB).
+        // Dedicated Preamp Card with 1-Tap Auto-Headroom.
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(20.dp),
+            colors = CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            ),
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("Global Preamp", style = MaterialTheme.typography.labelLarge)
                     Text(
-                        text = "${"%+.1f".format(preampDb)} dB",
-                        style = MaterialTheme.typography.labelLarge,
+                        text = "Preamp · ${"%+.1f".format(preampDb)} dB",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Medium,
                     )
+                    TextButton(
+                        onClick = {
+                            val maxBoost = bands.maxOfOrNull { it.gainDb }?.coerceAtLeast(0f) ?: 0f
+                            val autoPre = (-maxBoost).coerceIn(-12f, 0f)
+                            preampDb = (autoPre * 2f).roundToInt() / 2f
+                            commitProfile(buildProfile(bands, preampDb))
+                        },
+                    ) {
+                        Text("Auto Headroom")
+                    }
                 }
                 Slider(
                     value = preampDb,
-                    onValueChange = { raw ->
-                        preampDb = (raw * 2f).roundToInt() / 2f
-                    },
+                    onValueChange = { raw -> preampDb = (raw * 2f).roundToInt() / 2f },
+                    onValueChangeFinished = { commitProfile(currentProfile) },
                     valueRange = -12f..6f,
                 )
             }
         }
 
-        // Apply to Earbuds primary CTA.
-        Button(
-            onClick = { pushToCoreAndApply(currentProfile, sendToHardware = true) },
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(16.dp),
-        ) {
-            Text("Apply 5-Band PEQ to Earbuds")
+        // Manual Apply CTA when Live Sync is off.
+        if (!liveAutoApply) {
+            Button(
+                onClick = { commitProfile(currentProfile, forceSend = true) },
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+            ) {
+                Text("Apply 5-Band PEQ to Earbuds")
+            }
         }
 
-        Text(
-            text = statusText,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-
-        // ISO 226 Loudness Toggle.
+        // ISO 226 Loudness Toggle (auto-syncs immediately).
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(20.dp),
@@ -489,7 +547,7 @@ fun PeqEditorScreen(
                         fontWeight = FontWeight.Medium,
                     )
                     Text(
-                        text = "Adds subtle bass & treble when listening quietly.",
+                        text = "Compensates bass & treble when listening quietly.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -503,7 +561,7 @@ fun PeqEditorScreen(
                         } else {
                             session.setIso226Compensation(80.0f, 80.0f)
                         }
-                        statusText = if (enabled) "ISO 226 loudness enabled (tap Apply)" else "ISO 226 off"
+                        commitProfile(currentProfile)
                     },
                 )
             }
@@ -534,21 +592,13 @@ fun PeqEditorScreen(
                     onClick = {
                         runCatching { parseAutoeqTxt(autoeqInput) }
                             .onSuccess { parsed ->
-                                preampDb = parsed.preampDb.coerceIn(-12f, 6f)
-                                val mapped = defaultFlatBands().mapIndexed { i, fallback ->
-                                    val src = parsed.bands.getOrNull(i)
-                                    if (src != null) {
-                                        fallback.copy(
-                                            freqHz = src.freqHz.toInt().coerceIn(20, 16000),
-                                            gainDb = src.gainDb.coerceIn(-12f, 12f),
-                                            q = src.q.coerceIn(0.4f, 4.0f),
-                                        )
-                                    } else {
-                                        fallback
-                                    }
-                                }
-                                bands = mapped
-                                statusText = "Loaded ${parsed.bands.size} bands from AutoEq (tap Apply)"
+                                val nextPre = parsed.preampDb.coerceIn(-12f, 6f)
+                                val nextBands = profileToEditableBands(parsed)
+                                preampDb = nextPre
+                                bands = nextBands
+                                activePresetId = null
+                                commitProfile(buildProfile(nextBands, nextPre), forceSend = true)
+                                statusText = "Imported ${parsed.bands.size} AutoEq bands"
                             }
                             .onFailure { err -> statusText = "Parse error: ${err.message}" }
                     },
@@ -598,7 +648,7 @@ fun PeqEditorScreen(
                             onSaveCustomPreset(preset)
                             activePresetId = preset.id
                             newPresetName = ""
-                            statusText = "Saved preset \"$trimmed\""
+                            statusText = "Saved \"$trimmed\""
                         }
                         showSaveDialog = false
                     },
@@ -618,6 +668,8 @@ fun PeqEditorScreen(
 @Composable
 private fun PeqCurveCanvas(
     responseDb: List<Double>,
+    bands: List<EditableBand>,
+    selectedBandIndex: Int,
     lineColor: Color,
     gridColor: Color,
     modifier: Modifier = Modifier,
@@ -656,10 +708,7 @@ private fun PeqCurveCanvas(
         drawPath(
             path = fillPath,
             brush = Brush.verticalGradient(
-                colors = listOf(
-                    lineColor.copy(alpha = 0.25f),
-                    Color.Transparent,
-                ),
+                colors = listOf(lineColor.copy(alpha = 0.25f), Color.Transparent),
             ),
         )
         drawPath(
@@ -667,5 +716,26 @@ private fun PeqCurveCanvas(
             color = lineColor,
             style = Stroke(width = 3.5f, cap = StrokeCap.Round),
         )
+
+        // Plot each of the 5 band markers directly on the curve.
+        val logDenom = ln(20000.0 / 20.0)
+        bands.forEachIndexed { idx, band ->
+            val xFrac = (ln(band.freqHz.coerceIn(20, 20000) / 20.0) / logDenom).toFloat()
+            val x = size.width * xFrac.coerceIn(0f, 1f)
+            val y = midY - (band.gainDb.coerceIn(-12f, 12f) / 12f) * (size.height * 0.45f)
+            val isSelected = idx == selectedBandIndex
+            drawCircle(
+                color = if (isSelected) lineColor else lineColor.copy(alpha = 0.55f),
+                radius = if (isSelected) 9f else 5.5f,
+                center = Offset(x, y),
+            )
+            if (isSelected) {
+                drawCircle(
+                    color = Color.White,
+                    radius = 4f,
+                    center = Offset(x, y),
+                )
+            }
+        }
     }
 }

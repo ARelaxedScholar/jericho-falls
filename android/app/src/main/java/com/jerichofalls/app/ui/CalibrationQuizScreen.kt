@@ -101,6 +101,7 @@ fun CalibrationQuizScreen(
     val totalSteps = 7 // 0 = L/R, 1..5 = 5 frequencies, 6 = Summary
 
     var inWizard by remember { mutableStateOf(savedListeners.isEmpty()) }
+    var isPlayingTone by remember { mutableStateOf(false) }
     var stepIndex by remember { mutableIntStateOf(0) }
     var listenerName by remember { mutableStateOf("My Ears") }
     var lrTrim by remember { mutableFloatStateOf(0f) }
@@ -250,16 +251,22 @@ fun CalibrationQuizScreen(
                         )
 
                         Button(
+                            enabled = !isPlayingTone,
                             onClick = {
                                 val pan = lrTrim
+                                isPlayingTone = true
                                 scope.launch(Dispatchers.Default) {
-                                    playStereoTone(freqHz = 90.0, durationMs = 800, gainDb = 0f, panLR = pan)
+                                    try {
+                                        playStereoTone(freqHz = 90.0, durationMs = 800, gainDb = 0f, panLR = pan)
+                                    } finally {
+                                        isPlayingTone = false
+                                    }
                                 }
                             },
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(14.dp),
                         ) {
-                            Text("Play 90 Hz Bass Tone")
+                            Text(if (isPlayingTone) "Playing..." else "Play 90 Hz Bass Tone")
                         }
 
                         Row(
@@ -312,18 +319,24 @@ fun CalibrationQuizScreen(
 
                         // Primary A -> B comparison button.
                         Button(
+                            enabled = !isPlayingTone,
                             onClick = {
                                 val boost = currentGain
+                                isPlayingTone = true
                                 scope.launch(Dispatchers.Default) {
-                                    playStereoTone(freqHz = 1000.0, durationMs = 550, gainDb = 0f, panLR = 0f)
-                                    Thread.sleep(200L)
-                                    playStereoTone(freqHz = spec.freqHz, durationMs = 600, gainDb = boost, panLR = 0f)
+                                    try {
+                                        playStereoTone(freqHz = 1000.0, durationMs = 550, gainDb = 0f, panLR = 0f)
+                                        Thread.sleep(200L)
+                                        playStereoTone(freqHz = spec.freqHz, durationMs = 600, gainDb = boost, panLR = 0f)
+                                    } finally {
+                                        isPlayingTone = false
+                                    }
                                 }
                             },
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(14.dp),
                         ) {
-                            Text("Play A (1 kHz) -> B (${spec.freqHz.toInt()} Hz)")
+                            Text(if (isPlayingTone) "Playing A -> B..." else "Play A (1 kHz) -> B (${spec.freqHz.toInt()} Hz)")
                         }
 
                         Row(
