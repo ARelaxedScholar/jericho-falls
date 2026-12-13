@@ -339,6 +339,11 @@ fun MiniEqSparkline(
 ) {
     val lineColor = MaterialTheme.colorScheme.primary
     val zeroColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+    val freqGrid = androidx.compose.runtime.remember {
+        List(32) { idx ->
+            20.0 * Math.pow(1000.0, idx.toDouble() / 31.0)
+        }
+    }
 
     Canvas(modifier = modifier) {
         val w = size.width
@@ -347,7 +352,7 @@ fun MiniEqSparkline(
 
         drawLine(zeroColor, Offset(0f, midY), Offset(w, midY), strokeWidth = 1f)
 
-        val curve = profile?.let { runCatching { computePeqResponseDb(it) }.getOrNull() }
+        val curve = profile?.let { runCatching { computePeqResponseDb(it, freqGrid) }.getOrNull() }
         if (curve == null || curve.size < 2) {
             drawLine(lineColor, Offset(0f, midY), Offset(w, midY), strokeWidth = 2.4f, cap = StrokeCap.Round)
             return@Canvas
@@ -357,7 +362,7 @@ fun MiniEqSparkline(
         val maxDb = 12f
         val stepX = w / (curve.size - 1).coerceAtLeast(1)
         curve.forEachIndexed { i, db ->
-            val clamped = db.coerceIn(-maxDb, maxDb)
+            val clamped = db.toFloat().coerceIn(-maxDb, maxDb)
             val x = i * stepX
             val y = midY - (clamped / maxDb) * (h * 0.44f)
             if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
