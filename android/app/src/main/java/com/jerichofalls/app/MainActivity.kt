@@ -122,22 +122,6 @@ private fun JerichoAppShell() {
     var lastPeqProfile by remember { mutableStateOf(store.loadLastPeq()) }
     var activePresetId by remember { mutableStateOf<String?>(null) }
 
-    fun sendPeqFrames(frames: List<ByteArray>) {
-        val transport = rfcommTransport ?: return
-        scope.launch(Dispatchers.IO) {
-            for (frame in frames) {
-                transport.send(frame)
-                delay(100L)
-            }
-        }
-    }
-
-    fun pushCompositeIfConnected() {
-        if (!isConnected) return
-        runCatching { session.encodeApplyCompositeEq() }
-            .onSuccess { res -> sendPeqFrames(res.frames) }
-    }
-
     LaunchedEffect(Unit) {
         activeListener?.let { session.setActiveListenerCalibration(it) }
         lastPeqProfile?.let { session.setLayer1Profile(it) }
@@ -161,6 +145,22 @@ private fun JerichoAppShell() {
         activeDeviceName = device.name
         connectionStatus = "Connecting to ${device.name}..."
         scope.launch(Dispatchers.IO) { transport.connect(device.address) }
+    }
+
+    fun sendPeqFrames(frames: List<ByteArray>) {
+        val transport = rfcommTransport ?: return
+        scope.launch(Dispatchers.IO) {
+            for (frame in frames) {
+                transport.send(frame)
+                delay(100L)
+            }
+        }
+    }
+
+    fun pushCompositeIfConnected() {
+        if (!isConnected) return
+        runCatching { session.encodeApplyCompositeEq() }
+            .onSuccess { res -> sendPeqFrames(res.frames) }
     }
 
     fun refreshBondedDevices(allowAutoConnect: Boolean) {
