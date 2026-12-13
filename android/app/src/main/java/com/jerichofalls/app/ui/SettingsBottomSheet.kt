@@ -86,26 +86,8 @@ fun SettingsBottomSheet(
     var probeStatus by remember { mutableStateOf<String?>(null) }
     var lastReportMarkdown by remember { mutableStateOf<String?>(null) }
 
-    fun buildSanitizedIssueBody(probeMarkdown: String, compactForUrl: Boolean = false): String {
+    fun buildSanitizedIssueBody(probeMarkdown: String): String {
         val uuidList = if (discoveredUuids.isEmpty()) "None" else discoveredUuids.joinToString(", ") { "`$it`" }
-        if (compactForUrl) {
-            // Keep URL query body ultra-lean (< 1,100 raw chars) so GitHub web,
-            // login redirects, and the GitHub Android app never hit URL length limits.
-            val compact = buildString {
-                appendLine("Model: $deviceName | Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT}) | ${Build.MANUFACTURER} ${Build.MODEL}")
-                appendLine("SDP: $uuidList")
-                if (probeMarkdown.isNotBlank()) {
-                    appendLine()
-                    appendLine(probeMarkdown.trim())
-                }
-            }
-            return if (compact.length > 1050) {
-                compact.take(1000) + "\n```\n(Full capture copied to clipboard)"
-            } else {
-                compact
-            }
-        }
-
         val traceJson = session.exportSanitizedTrace().take(3500)
         return buildString {
             appendLine("### Device Mapping (Lightspeed)")
@@ -495,8 +477,7 @@ fun SettingsBottomSheet(
                             }
                             scope.launch {
                                 val probeMarkdown = runCatching { onRunAutoProbe() }.getOrDefault("")
-                                val fullBody = buildSanitizedIssueBody(probeMarkdown, compactForUrl = false)
-                                val urlBody = buildSanitizedIssueBody(probeMarkdown, compactForUrl = true)
+                                val fullBody = buildSanitizedIssueBody(probeMarkdown)
                                 lastReportMarkdown = fullBody
                                 // Always copy full capture to clipboard so nothing is ever lost.
                                 runCatching {
@@ -505,14 +486,23 @@ fun SettingsBottomSheet(
                                         ClipData.newPlainText("Jericho Falls Device Report", fullBody),
                                     )
                                 }
-                                probeStatus = "Lightspeed report ready (also copied to clipboard)!"
+                                probeStatus = "Report copied! Long-press the Report box on GitHub and Paste."
                                 isProbing = false
 
+                                // The report is never put in the URL: long ?body= queries break
+                                // GitHub's login redirect and the GitHub Android app ("Whoops,
+                                // something went wrong"). Open the short issue-form URL instead;
+                                // the full report is already on the clipboard.
                                 val title = "Device Mapping: $deviceName"
                                 val issueUri = Uri.parse("https://github.com/ARelaxedScholar/jericho-falls/issues/new")
                                     .buildUpon()
+                                    .appendQueryParameter("template", "device-mapping.yml")
                                     .appendQueryParameter("title", title)
-                                    .appendQueryParameter("body", urlBody)
+                                    .appendQueryParameter("model", deviceName)
+                                    .appendQueryParameter(
+                                        "phone",
+                                        "${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})",
+                                    )
                                     .build()
                                 runCatching {
                                     context.startActivity(Intent(Intent.ACTION_VIEW, issueUri))

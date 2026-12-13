@@ -1,0 +1,30 @@
+name: Device Mapping (Lightspeed Auto-Mapper)
+description: Share a read-only Lightspeed probe so we can support your earbuds.
+title: "Device Mapping: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        The Jericho Falls app already copied your sanitized report (MAC addresses stripped) to the clipboard.
+        Paste it into the **Report** box below.
+  - type: input
+    id: model
+    attributes:
+      label: Earbud model
+    validations:
+      required: true
+  - type: input
+    id: phone
+    attributes:
+      label: Phone / Android version
+  - type: input
+    id: firmware
+    attributes:
+      label: Earbud firmware (if known)
+  - type: textarea
+    id: report
+    attributes:
+      label: Report
+      description: Long-press and paste. The app copied it for you.
+    validations:
+      required: true
