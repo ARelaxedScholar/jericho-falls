@@ -27,6 +27,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -405,14 +406,7 @@ fun DashboardScreen(
                     items = ST2_ANC_MODES,
                     selected = selectedAnc,
                     enabled = isConnected,
-                    labelOf = { mode ->
-                        when (mode) {
-                            FfiAncMode.OFF -> "Off"
-                            FfiAncMode.ANC_ON -> "Cancelling"
-                            FfiAncMode.TRANSPARENCY -> "Transparency"
-                            FfiAncMode.WIND_REDUCTION -> "Wind"
-                        }
-                    },
+                    labelOf = { ancLabel(it) },
                     onSelect = { mode ->
                         selectedAnc = mode
                         onSetAnc(mode)
@@ -504,7 +498,7 @@ fun DashboardScreen(
             }
         }
 
-        // Studio Quick Switches 2-Column Grid.
+        // Clean, spacious Quick Switches Card (full-width rows, zero crowding).
         Card(
             modifier = Modifier
                 .fillMaxWidth()
@@ -526,37 +520,27 @@ fun DashboardScreen(
                     letterSpacing = 1.2.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    StudioSwitchTile(
-                        title = "Two devices",
-                        subtitle = if (multipointEnabled == true) "Active" else "Off",
-                        checked = multipointEnabled == true,
+                StudioSwitchRow(
+                    title = "Dual-Device (Multipoint)",
+                    subtitle = when {
+                        !isConnected -> "Connect earbuds to manage dual-device mode"
+                        multipointEnabled == true -> "Connected to up to two devices"
+                        multipointEnabled == false -> "Single-device mode active"
+                        else -> "Reading hardware state..."
+                    },
+                    checked = multipointEnabled == true,
+                    enabled = isConnected,
+                    onCheckedChange = onSetMultipoint,
+                )
+                if (showLedToggle) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+                    StudioSwitchRow(
+                        title = "Indicator LED",
+                        subtitle = if (ledEnabled) "Earbud status LED enabled" else "Earbud status LED off",
+                        checked = ledEnabled,
                         enabled = isConnected,
-                        onCheckedChange = onSetMultipoint,
-                        modifier = Modifier.weight(1f),
+                        onCheckedChange = onSetLed,
                     )
-                    if (showLedToggle) {
-                        StudioSwitchTile(
-                            title = "Indicator LED",
-                            subtitle = if (ledEnabled) "On" else "Off",
-                            checked = ledEnabled,
-                            enabled = isConnected,
-                            onCheckedChange = onSetLed,
-                            modifier = Modifier.weight(1f),
-                        )
-                    } else {
-                        val calibrated = activeListener != null
-                        StudioActionTile(
-                            title = "Ear profile",
-                            subtitle = activeListener?.listenerName ?: "60s quiz",
-                            active = calibrated,
-                            onClick = onOpenCalibration,
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
                 }
             }
         }
@@ -810,100 +794,35 @@ private fun StudioBatteryColumn(
 }
 
 @Composable
-private fun StudioSwitchTile(
+private fun StudioSwitchRow(
     title: String,
     subtitle: String,
     checked: Boolean,
     enabled: Boolean,
     onCheckedChange: (Boolean) -> Unit,
-    modifier: Modifier = Modifier,
 ) {
-    val style = LocalJerichoStyle.current
-    val border = androidx.compose.foundation.BorderStroke(
-        width = 1.dp,
-        color = if (checked && enabled) {
-            MaterialTheme.colorScheme.primary
-        } else {
-            MaterialTheme.colorScheme.outlineVariant
-        },
-    )
-    Surface(
-        modifier = modifier,
-        shape = style.buttonShape,
-        border = border,
-        color = MaterialTheme.colorScheme.surfaceContainer,
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                Switch(
-                    checked = checked,
-                    enabled = enabled,
-                    onCheckedChange = onCheckedChange,
-                )
-            }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.Medium,
+            )
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
             )
         }
-    }
-}
-
-@Composable
-private fun StudioActionTile(
-    title: String,
-    subtitle: String,
-    active: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val style = LocalJerichoStyle.current
-    val border = androidx.compose.foundation.BorderStroke(
-        width = 1.dp,
-        color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
-    )
-    Surface(
-        modifier = modifier.clickable(onClick = onClick),
-        shape = style.buttonShape,
-        border = border,
-        color = MaterialTheme.colorScheme.surfaceContainer,
-    ) {
-        Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
+        Spacer(modifier = Modifier.width(12.dp))
+        Switch(
+            checked = checked,
+            enabled = enabled,
+            onCheckedChange = onCheckedChange,
+        )
     }
 }

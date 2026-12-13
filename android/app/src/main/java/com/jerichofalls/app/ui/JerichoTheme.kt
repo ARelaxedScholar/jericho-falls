@@ -286,12 +286,12 @@ object CuratedThemes {
     )
 
     val ALL: List<JerichoThemeSpec> = listOf(
+        NOTHING_LIGHT,
+        OBSIDIAN_SIGNAL,
         STUDIO_AMBER,
         WARM_OCHRE,
         SOFT_SLATE,
         FOREST_INK,
-        NOTHING_LIGHT,
-        OBSIDIAN_SIGNAL,
         MATERIAL_CLEAN,
         CUPERTINO_GLASS,
         BRUTALIST_RAW,
