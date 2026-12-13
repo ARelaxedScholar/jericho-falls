@@ -353,17 +353,19 @@ fun DashboardScreen(
                             )
                         },
                     )
-                    StudioBatteryColumn(
-                        label = "CASE",
-                        battery = sessionState.caseBattery ?: FfiBudBattery.Unknown,
-                        modifier = Modifier.weight(1f),
-                        artwork = { active ->
-                            ChargingCaseIllustration(
-                                profile = activeProfile,
-                                isActive = active && isConnected,
-                            )
-                        },
-                    )
+                    sessionState.caseBattery?.let { caseBat ->
+                        StudioBatteryColumn(
+                            label = "CASE",
+                            battery = caseBat,
+                            modifier = Modifier.weight(1f),
+                            artwork = { active ->
+                                ChargingCaseIllustration(
+                                    profile = activeProfile,
+                                    isActive = active && isConnected,
+                                )
+                            },
+                        )
+                    }
                     StudioBatteryColumn(
                         label = "RIGHT",
                         battery = sessionState.rightBattery,
