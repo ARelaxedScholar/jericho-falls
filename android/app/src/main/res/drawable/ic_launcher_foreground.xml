@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Subtle 0 dB acoustic reference hairline -->
+    <path
+        android:strokeColor="#34343D"
+        android:strokeWidth="1.5"
+        android:pathData="M24,54 L84,54" />
+
+    <!-- 5-Band Hardware PEQ minimalist industrial bars -->
+    <!-- Band 1 (Sub): tall boost -->
+    <path
+        android:fillColor="#F5F5F7"
+        android:pathData="M30,36 h6 a2,2 0 0 1 2,2 v32 a2,2 0 0 1 -2,2 h-6 a2,2 0 0 1 -2,-2 v-32 a2,2 0 0 1 2,-2 z" />
+    <!-- Band 2 (Bass): subtle cut -->
+    <path
+        android:fillColor="#A1A1AA"
+        android:pathData="M41,46 h6 a2,2 0 0 1 2,2 v16 a2,2 0 0 1 -2,2 h-6 a2,2 0 0 1 -2,-2 v-16 a2,2 0 0 1 2,-2 z" />
+    <!-- Band 3 (Mid): center anchor -->
+    <path
+        android:fillColor="#F5F5F7"
+        android:pathData="M52,32 h6 a2,2 0 0 1 2,2 v40 a2,2 0 0 1 -2,2 h-6 a2,2 0 0 1 -2,-2 v-40 a2,2 0 0 1 2,-2 z" />
+    <!-- Band 4 (Upper): presence peak -->
+    <path
+        android:fillColor="#F5F5F7"
+        android:pathData="M63,40 h6 a2,2 0 0 1 2,2 v24 a2,2 0 0 1 -2,2 h-6 a2,2 0 0 1 -2,-2 v-24 a2,2 0 0 1 2,-2 z" />
+    <!-- Band 5 (Treble): air -->
+    <path
+        android:fillColor="#A1A1AA"
+        android:pathData="M74,47 h6 a2,2 0 0 1 2,2 v14 a2,2 0 0 1 -2,2 h-6 a2,2 0 0 1 -2,-2 v-14 a2,2 0 0 1 2,-2 z" />
+
+    <!-- Surgical Nothing Signal Red active PEQ node -->
+    <path
+        android:fillColor="#D71921"
+        android:pathData="M55,28 m-5,0 a5,5 0 1,0 10,0 a5,5 0 1,0 -10,0" />
+</vector>

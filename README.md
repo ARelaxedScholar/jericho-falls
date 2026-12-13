@@ -1,8 +1,14 @@
+<p align="center">
+  <img src="docs/logo.svg" width="96" height="96" alt="Jericho Falls Logo" />
+</p>
+
 # Jericho Falls
 
 **An ultra-lightweight, 100% free, open-source companion app and Parametric EQ engine for Moondrop wireless earbuds.**
 
-Jericho Falls replaces bloated, account-walled vendor apps with a formally verified, sans-I/O Rust core (`jericho-core`) bridged via Mozilla UniFFI to a thin Jetpack Compose Android app (`2.6 MB` release APK) and a native desktop CLI (`jericho-cli`).
+Jericho Falls replaces bloated, account-walled vendor apps with a formally verified, sans-I/O Rust core (`jericho-core`) bridged via Mozilla UniFFI to a thin Jetpack Compose Android app (`~2.8 MB` release APK) and a native desktop CLI (`jericho-cli`).
+
+> **Download:** Grab the latest Android APK from the [GitHub Releases](https://github.com/ARelaxedScholar/jericho-falls/releases) page.
 
 ---
 
