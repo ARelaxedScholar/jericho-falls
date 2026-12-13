@@ -21,6 +21,7 @@ use jericho_core::{
     CompositeEqResult, CryptoError, DeviceProfile, DeviceSession as CoreDeviceSession, FilterType,
     GaiaV3BleCodec, GaiaV4RfcommCodec, GainLevel, LinkState, ListenerCalibrationProfile,
     Moondrop9EcaCodec,
+    codec::GaiaAncPath,
     PeqBand, PeqDelta, PeqParseError, PeqProfile, PeqStep, ProtocolCodec, ProtocolError,
     ProtocolEvent, RelayCredentials, SessionEffect, SessionInput, SessionState,
     SpaceTravel2RfcommCodec, Transport, TransportFingerprint, VoiceIntentDecision,
@@ -127,6 +128,7 @@ pub enum FfiDeviceProfile {
     SpaceTravel2,
     SpaceTravel2Rfcomm,
     GoldenAges2,
+    Pudding,
 }
 
 impl From<DeviceProfile> for FfiDeviceProfile {
@@ -136,6 +138,7 @@ impl From<DeviceProfile> for FfiDeviceProfile {
             DeviceProfile::SpaceTravel2 => Self::SpaceTravel2,
             DeviceProfile::SpaceTravel2Rfcomm => Self::SpaceTravel2Rfcomm,
             DeviceProfile::GoldenAges2 => Self::GoldenAges2,
+            DeviceProfile::Pudding => Self::Pudding,
         }
     }
 }
@@ -147,6 +150,7 @@ impl From<FfiDeviceProfile> for DeviceProfile {
             FfiDeviceProfile::SpaceTravel2 => Self::SpaceTravel2,
             FfiDeviceProfile::SpaceTravel2Rfcomm => Self::SpaceTravel2Rfcomm,
             FfiDeviceProfile::GoldenAges2 => Self::GoldenAges2,
+            FfiDeviceProfile::Pudding => Self::Pudding,
         }
     }
 }
@@ -828,6 +832,9 @@ impl DeviceSession {
             DeviceProfile::SpaceTravel1 => GaiaV4RfcommCodec::new().encode_query_battery()?,
             DeviceProfile::SpaceTravel2 => Moondrop9EcaCodec::new().encode_query_battery()?,
             DeviceProfile::GoldenAges2 => GaiaV3BleCodec::new().encode_query_battery()?,
+            DeviceProfile::Pudding => {
+                GaiaV3BleCodec::with_anc_path(GaiaAncPath::AncV2).encode_query_battery_with_case()
+            }
             DeviceProfile::SpaceTravel2Rfcomm => {
                 SpaceTravel2RfcommCodec::new().encode_query_battery()?
             }
@@ -845,6 +852,8 @@ impl DeviceSession {
                 Moondrop9EcaCodec::new().encode_set_anc_mode(core_mode)?
             }
             DeviceProfile::GoldenAges2 => GaiaV3BleCodec::new().encode_set_anc_mode(core_mode)?,
+            DeviceProfile::Pudding => GaiaV3BleCodec::with_anc_path(GaiaAncPath::AncV2)
+                .encode_set_anc_mode(core_mode)?,
             DeviceProfile::SpaceTravel2Rfcomm => {
                 SpaceTravel2RfcommCodec::new().encode_set_anc_mode(core_mode)?
             }
@@ -866,7 +875,7 @@ impl DeviceSession {
             })?;
         let frames = match guard.profile() {
             DeviceProfile::SpaceTravel1 => GaiaV4RfcommCodec::new().encode_apply_peq(fitted)?,
-            DeviceProfile::SpaceTravel2 | DeviceProfile::GoldenAges2 => {
+            DeviceProfile::SpaceTravel2 | DeviceProfile::GoldenAges2 | DeviceProfile::Pudding => {
                 Moondrop9EcaCodec::new().encode_apply_peq(fitted)?
             }
             DeviceProfile::SpaceTravel2Rfcomm => {
@@ -887,6 +896,9 @@ impl DeviceSession {
             DeviceProfile::SpaceTravel1 => GaiaV4RfcommCodec::new().encode_set_gain(core_level)?,
             DeviceProfile::SpaceTravel2 => Moondrop9EcaCodec::new().encode_set_gain(core_level)?,
             DeviceProfile::GoldenAges2 => GaiaV3BleCodec::new().encode_set_gain(core_level)?,
+            DeviceProfile::Pudding => {
+                GaiaV3BleCodec::with_anc_path(GaiaAncPath::AncV2).encode_set_gain(core_level)?
+            }
             DeviceProfile::SpaceTravel2Rfcomm => {
                 SpaceTravel2RfcommCodec::new().encode_set_gain(core_level)?
             }
@@ -899,7 +911,9 @@ impl DeviceSession {
         let guard = self.inner.read().map_err(|_| JerichoError::LockPoisoned)?;
         let frame = match guard.profile() {
             DeviceProfile::SpaceTravel2Rfcomm => SpaceTravel2RfcommCodec::new().encode_query_gain()?,
-            DeviceProfile::GoldenAges2 => GaiaV3BleCodec::new().encode_query_gain(),
+            DeviceProfile::GoldenAges2 | DeviceProfile::Pudding => {
+                GaiaV3BleCodec::new().encode_query_gain()
+            }
             DeviceProfile::SpaceTravel1 | DeviceProfile::SpaceTravel2 => {
                 return Err(ProtocolError::unverified(jericho_core::constants::field::COMMAND_ID).into());
             }
@@ -916,7 +930,8 @@ impl DeviceSession {
             }
             DeviceProfile::SpaceTravel1
             | DeviceProfile::SpaceTravel2
-            | DeviceProfile::GoldenAges2 => {
+            | DeviceProfile::GoldenAges2
+            | DeviceProfile::Pudding => {
                 return Err(ProtocolError::unverified(jericho_core::constants::field::COMMAND_ID).into());
             }
         };
@@ -932,7 +947,8 @@ impl DeviceSession {
             }
             DeviceProfile::SpaceTravel1
             | DeviceProfile::SpaceTravel2
-            | DeviceProfile::GoldenAges2 => {
+            | DeviceProfile::GoldenAges2
+            | DeviceProfile::Pudding => {
                 return Err(
                     ProtocolError::unverified(jericho_core::constants::field::ST2_RF_MULTIPOINT)
                         .into(),
@@ -951,7 +967,8 @@ impl DeviceSession {
             }
             DeviceProfile::SpaceTravel1
             | DeviceProfile::SpaceTravel2
-            | DeviceProfile::GoldenAges2 => {
+            | DeviceProfile::GoldenAges2
+            | DeviceProfile::Pudding => {
                 return Err(
                     ProtocolError::unverified(jericho_core::constants::field::ST2_RF_MULTIPOINT)
                         .into(),

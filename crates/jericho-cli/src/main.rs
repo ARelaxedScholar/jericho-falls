@@ -15,8 +15,8 @@ use std::time::Duration;
 
 use clap::{Parser, Subcommand, ValueEnum};
 use jericho_core::codec::{
-    AncMode, BudBattery, GaiaV3BleCodec, GaiaV4RfcommCodec, GainLevel, Moondrop9EcaCodec,
-    ProtocolCodec, ProtocolEvent, SpaceTravel2RfcommCodec,
+    AncMode, BudBattery, GaiaAncPath, GaiaV3BleCodec, GaiaV4RfcommCodec, GainLevel,
+    Moondrop9EcaCodec, ProtocolCodec, ProtocolEvent, SpaceTravel2RfcommCodec,
 };
 use jericho_core::constants;
 use jericho_core::fit::fit_composite_to_hardware_bands;
@@ -48,6 +48,8 @@ enum ProfileArg {
     St2Rfcomm,
     /// Golden Ages 2 — BLE GATT, Bluetrum 9ECA0000.
     Ga2,
+    /// Moondrop Pudding (MD-TWS-056, Classic SPP/RFCOMM GAIA V4 ANC V2).
+    Pudding,
 }
 
 impl From<ProfileArg> for DeviceProfile {
@@ -57,6 +59,7 @@ impl From<ProfileArg> for DeviceProfile {
             ProfileArg::St2 => Self::SpaceTravel2,
             ProfileArg::St2Rfcomm => Self::SpaceTravel2Rfcomm,
             ProfileArg::Ga2 => Self::GoldenAges2,
+            ProfileArg::Pudding => Self::Pudding,
         }
     }
 }
@@ -64,7 +67,7 @@ impl From<ProfileArg> for DeviceProfile {
 impl ProfileArg {
     fn default_rfcomm_channel(self) -> u8 {
         match self {
-            Self::St2Rfcomm => constants::ST2_RF_CHANNEL,
+            Self::St2Rfcomm | Self::Pudding => constants::ST2_RF_CHANNEL,
             Self::St1 | Self::St2 | Self::Ga2 => constants::RFCOMM_CHANNEL,
         }
     }
@@ -263,6 +266,7 @@ fn codec_for(profile: DeviceProfile) -> Box<dyn ProtocolCodec> {
         DeviceProfile::SpaceTravel1 => Box::new(GaiaV4RfcommCodec::new()),
         DeviceProfile::SpaceTravel2 => Box::new(Moondrop9EcaCodec::new()),
         DeviceProfile::GoldenAges2 => Box::new(GaiaV3BleCodec::new()),
+        DeviceProfile::Pudding => Box::new(GaiaV3BleCodec::with_anc_path(GaiaAncPath::AncV2)),
         DeviceProfile::SpaceTravel2Rfcomm => Box::new(SpaceTravel2RfcommCodec::new()),
     }
 }

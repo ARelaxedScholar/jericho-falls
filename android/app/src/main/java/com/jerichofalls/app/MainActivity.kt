@@ -45,6 +45,8 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.jerichofalls.app.bluetooth.BleGattTransport
+import com.jerichofalls.app.bluetooth.BluetoothTransport
 import com.jerichofalls.app.bluetooth.RfcommTransport
 import com.jerichofalls.app.bluetooth.TransportEvent
 import com.jerichofalls.app.data.LocalProfileStore
@@ -142,8 +144,9 @@ private fun JerichoAppShell(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    val session = remember { DeviceSession(FfiDeviceProfile.SPACE_TRAVEL2_RFCOMM, 1u) }
-    var sessionState by remember { mutableStateOf(session.currentState()) }
+    var activeProfile by remember { mutableStateOf(FfiDeviceProfile.SPACE_TRAVEL2_RFCOMM) }
+    val session = remember(activeProfile) { DeviceSession(activeProfile, 1u) }
+    var sessionState by remember(session) { mutableStateOf(session.currentState()) }
     var activeDeviceName by remember { mutableStateOf("Space Travel 2") }
     var lastConnectedAddress by remember { mutableStateOf<String?>(null) }
     var isConnected by remember { mutableStateOf(false) }
@@ -171,7 +174,31 @@ private fun JerichoAppShell(
     var multipointEnabled by remember { mutableStateOf<Boolean?>(null) }
     var firmwareVersion by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(Unit) {
+    val btAdapter = remember {
+        context.getSystemService(BluetoothManager::class.java)?.adapter
+    }
+    val rfcommTransport = remember(btAdapter) {
+        btAdapter?.let {
+            RfcommTransport(
+                adapter = it,
+                scope = scope,
+                explicitChannel = RfcommTransport.ST2_RFCOMM_CHANNEL_1,
+            )
+        }
+    }
+    val bleTransport = remember(btAdapter) {
+        btAdapter?.let {
+            BleGattTransport(
+                context = context,
+                adapter = it,
+                scope = scope,
+            )
+        }
+    }
+    val activeTransport: BluetoothTransport? =
+        if (activeProfile == FfiDeviceProfile.GOLDEN_AGES2) bleTransport else rfcommTransport
+
+    LaunchedEffect(session) {
         activeListener?.let { session.setActiveListenerCalibration(it) }
         lastPeqProfile?.let { session.setLayer1Profile(it) }
     }
@@ -191,10 +218,10 @@ private fun JerichoAppShell(
     }
 
     // Handle one-tap ANC requests from the Quick Settings Tile or Home Screen Widget.
-    LaunchedEffect(rfcommTransport) {
+    LaunchedEffect(activeTransport, session) {
         SystemControlBridge.ancRequests.collect { mode ->
             currentAncMode = mode
-            val transport = rfcommTransport ?: return@collect
+            val transport = activeTransport ?: return@collect
             runCatching { session.encodeSetAncMode(mode) }
                 .onSuccess { frame ->
                     scope.launch(Dispatchers.IO) { transport.send(frame) }
@@ -202,22 +229,15 @@ private fun JerichoAppShell(
         }
     }
 
-    val btAdapter = remember {
-        context.getSystemService(BluetoothManager::class.java)?.adapter
-    }
-    val rfcommTransport = remember(btAdapter) {
-        btAdapter?.let {
-            RfcommTransport(
-                adapter = it,
-                scope = scope,
-                explicitChannel = RfcommTransport.ST2_RFCOMM_CHANNEL_1,
-            )
-        }
-    }
-
     fun connectTo(device: BondedDeviceItem) {
-        val transport = rfcommTransport ?: return
+        val targetProfile = inferProfileFromDeviceName(device.name)
+        val transport: BluetoothTransport = (
+            if (targetProfile == FfiDeviceProfile.GOLDEN_AGES2) bleTransport else rfcommTransport
+            ) ?: return
         if (isConnecting) return
+        if (activeProfile != targetProfile) {
+            activeProfile = targetProfile
+        }
         isConnecting = true
         activeDeviceName = device.name
         lastConnectedAddress = device.address
@@ -229,7 +249,7 @@ private fun JerichoAppShell(
     }
 
     fun sendPeqFrames(frames: List<ByteArray>) {
-        val transport = rfcommTransport ?: return
+        val transport = activeTransport ?: return
         scope.launch(Dispatchers.IO) {
             for (frame in frames) {
                 transport.send(frame)
@@ -294,9 +314,9 @@ private fun JerichoAppShell(
         }
     }
 
-    // Collect live RFCOMM events and feed them into the verified Rust DeviceSession.
-    LaunchedEffect(rfcommTransport) {
-        val transport = rfcommTransport ?: return@LaunchedEffect
+    // Collect live RFCOMM / BLE GATT events and feed them into the verified Rust DeviceSession.
+    LaunchedEffect(activeTransport, session) {
+        val transport = activeTransport ?: return@LaunchedEffect
         transport.events.collect { event ->
             when (event) {
                 is TransportEvent.Connecting -> {
@@ -332,6 +352,7 @@ private fun JerichoAppShell(
                     runCatching { session.decodeAndApplyFrame(event.payload) }
                         .onSuccess { outcome ->
                             when (val ev = outcome.event) {
+                                is FfiProtocolEvent.AncMode -> currentAncMode = ev.mode
                                 is FfiProtocolEvent.GainLevel -> currentGain = ev.level
                                 is FfiProtocolEvent.Multipoint -> multipointEnabled = ev.enabled
                                 is FfiProtocolEvent.FirmwareVersion -> {
@@ -403,9 +424,12 @@ private fun JerichoAppShell(
         }
     }
 
-    DisposableEffect(rfcommTransport) {
+    DisposableEffect(rfcommTransport, bleTransport) {
         onDispose {
-            scope.launch(Dispatchers.IO) { rfcommTransport?.disconnect() }
+            scope.launch(Dispatchers.IO) {
+                rfcommTransport?.disconnect()
+                bleTransport?.disconnect()
+            }
         }
     }
 
@@ -468,7 +492,7 @@ private fun JerichoAppShell(
                     onRefreshDevices = { refreshBondedDevices(allowAutoConnect = false) },
                     onConnectDevice = { device -> connectTo(device) },
                     onQueryBattery = {
-                        val transport = rfcommTransport ?: return@DashboardScreen
+                        val transport = activeTransport ?: return@DashboardScreen
                         scope.launch(Dispatchers.IO) {
                             listOfNotNull(
                                 runCatching { session.encodeQueryBattery() }.getOrNull(),
@@ -482,7 +506,7 @@ private fun JerichoAppShell(
                     },
                     onSetAnc = { mode: FfiAncMode ->
                         currentAncMode = mode
-                        val transport = rfcommTransport ?: return@DashboardScreen
+                        val transport = activeTransport ?: return@DashboardScreen
                         runCatching { session.encodeSetAncMode(mode) }
                             .onSuccess { frame ->
                                 scope.launch(Dispatchers.IO) { transport.send(frame) }
@@ -490,7 +514,7 @@ private fun JerichoAppShell(
                     },
                     onSetGain = { level: FfiGainLevel ->
                         currentGain = level
-                        val transport = rfcommTransport ?: return@DashboardScreen
+                        val transport = activeTransport ?: return@DashboardScreen
                         runCatching { session.encodeSetGain(level) }
                             .onSuccess { frame ->
                                 scope.launch(Dispatchers.IO) { transport.send(frame) }
@@ -498,7 +522,7 @@ private fun JerichoAppShell(
                     },
                     onSetMultipoint = { enabled: Boolean ->
                         multipointEnabled = enabled
-                        val transport = rfcommTransport ?: return@DashboardScreen
+                        val transport = activeTransport ?: return@DashboardScreen
                         runCatching { session.encodeSetMultipoint(enabled) }
                             .onSuccess { frame ->
                                 scope.launch(Dispatchers.IO) {
@@ -590,15 +614,24 @@ private fun JerichoAppShell(
             onToggleDevLab = { devLabEnabled = it },
             onOpenDevLab = { showDevLabScreen = true },
             onRunAutoProbe = {
-                val transport = rfcommTransport ?: return@SettingsBottomSheet
-                // Safe, read-only verified queries (firmware, battery, gain, multipoint, current PEQ).
-                val probes = listOf(
-                    byteArrayOf(0xFF.toByte(), 0x04, 0x00, 0x00, 0x00, 0x1D, 0x00, 0x05),
-                    byteArrayOf(0xFF.toByte(), 0x04, 0x00, 0x02, 0x00, 0x1D, 0x1A, 0x01, 0x01, 0x02),
-                    byteArrayOf(0xFF.toByte(), 0x04, 0x00, 0x00, 0x00, 0x1D, 0x1E, 0x01),
-                    byteArrayOf(0xFF.toByte(), 0x04, 0x00, 0x00, 0x00, 0x1D, 0x28, 0x01),
-                    byteArrayOf(0xFF.toByte(), 0x04, 0x00, 0x02, 0x00, 0x1D, 0x0A, 0x05, 0x00, 0x04),
-                )
+                val transport = activeTransport ?: return@SettingsBottomSheet
+                // Safe, read-only verified queries for the active protocol family.
+                val probes = when (activeProfile) {
+                    FfiDeviceProfile.GOLDEN_AGES2, FfiDeviceProfile.PUDDING -> listOf(
+                        byteArrayOf(0x00, 0x1D, 0x00, 0x01), // BASIC.GET_SUPPORTED_FEATURES
+                        byteArrayOf(0x00, 0x1D, 0x1A, 0x01, 0x01, 0x02, 0x03), // 3-way battery
+                        byteArrayOf(0x00, 0x1D, 0x1E, 0x01), // Gain read
+                        byteArrayOf(0x00, 0x1D, 0x10, 0x03), // AudioCuration GET
+                        byteArrayOf(0x00, 0x1D, 0x40, 0x03), // ANC V2 GET
+                    )
+                    else -> listOf(
+                        byteArrayOf(0xFF.toByte(), 0x04, 0x00, 0x00, 0x00, 0x1D, 0x00, 0x05),
+                        byteArrayOf(0xFF.toByte(), 0x04, 0x00, 0x02, 0x00, 0x1D, 0x1A, 0x01, 0x01, 0x02),
+                        byteArrayOf(0xFF.toByte(), 0x04, 0x00, 0x00, 0x00, 0x1D, 0x1E, 0x01),
+                        byteArrayOf(0xFF.toByte(), 0x04, 0x00, 0x00, 0x00, 0x1D, 0x28, 0x01),
+                        byteArrayOf(0xFF.toByte(), 0x04, 0x00, 0x02, 0x00, 0x1D, 0x0A, 0x05, 0x00, 0x04),
+                    )
+                }
                 for (probe in probes) {
                     transport.send(probe)
                     delay(150L)
@@ -606,6 +639,15 @@ private fun JerichoAppShell(
             },
             onDismiss = { showSettingsSheet = false },
         )
+    }
+}
+
+private fun inferProfileFromDeviceName(name: String): FfiDeviceProfile {
+    val lower = name.lowercase()
+    return when {
+        "pudding" in lower || "md-tws-056" in lower -> FfiDeviceProfile.PUDDING
+        "golden ages 2" in lower || "ga2" in lower || "梦回2" in lower -> FfiDeviceProfile.GOLDEN_AGES2
+        else -> FfiDeviceProfile.SPACE_TRAVEL2_RFCOMM
     }
 }
 
