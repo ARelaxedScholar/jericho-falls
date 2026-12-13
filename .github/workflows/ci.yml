@@ -96,6 +96,10 @@ jobs:
             --language kotlin \
             --no-format \
             --out-dir android/app/src/main/java
+      - name: Run Android JVM + Live UniFFI/JNI Smoke Tests (Release Gate)
+        working-directory: android
+        run: |
+          gradle :app:testDebugUnitTest --no-daemon
       - name: Assemble Debug, Release APKs & Play Store AAB
         working-directory: android
         run: |

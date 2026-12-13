@@ -1,0 +1,72 @@
+package com.jerichofalls.app
+
+import com.jerichofalls.app.system.UpdateChecker
+import com.jerichofalls.core.DeviceSession
+import com.jerichofalls.core.FfiAncMode
+import com.jerichofalls.core.FfiDeviceProfile
+import com.jerichofalls.core.FfiFilterType
+import com.jerichofalls.core.FfiPeqBand
+import com.jerichofalls.core.FfiPeqProfile
+import com.jerichofalls.core.computePeqResponseDb
+import com.jerichofalls.core.deriveRelayCredentials
+import com.jerichofalls.core.jerichoCoreVersion
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * Deterministic JVM + live JNI smoke test executed in CI before any APK/Release
+ * is published.
+ *
+ * Loading `libjericho_ffi.so` via JNA triggers UniFFI's full API checksum gate,
+ * making a `UniFFI API checksum mismatch` startup crash impossible to ship.
+ */
+class FfiRuntimeSmokeTest {
+
+    @Test
+    fun uniffiChecksumsAndAllDeviceSessionsBootCleanly() {
+        assertTrue(jerichoCoreVersion().isNotBlank())
+
+        val st2 = DeviceSession(FfiDeviceProfile.SPACE_TRAVEL2_RFCOMM, 1u)
+        assertTrue(st2.encodeQueryBattery().isNotEmpty())
+        assertTrue(st2.encodeSetAncMode(FfiAncMode.ANC_ON).isNotEmpty())
+
+        val pudding = DeviceSession(FfiDeviceProfile.PUDDING, 1u)
+        assertTrue(pudding.encodeQueryBattery().isNotEmpty())
+        assertTrue(pudding.encodeQueryLed().isNotEmpty())
+        assertTrue(pudding.encodeSetLed(true).isNotEmpty())
+
+        val ga2 = DeviceSession(FfiDeviceProfile.GOLDEN_AGES2, 1u)
+        assertTrue(ga2.encodeQueryBattery().isNotEmpty())
+        assertTrue(ga2.encodeQuerySupportedFeatures().isNotEmpty())
+        assertTrue(ga2.encodeSetAncMode(FfiAncMode.TRANSPARENCY).isNotEmpty())
+    }
+
+    @Test
+    fun peqResponseAndRelayCredentialsWorkAcrossJni() {
+        val profile = FfiPeqProfile(
+            preampDb = -2.0f,
+            bands = listOf(
+                FfiPeqBand(FfiFilterType.PEAKING, 1000u, 3.0f, 1.0f),
+            ),
+        )
+        val freqs = listOf(100.0, 1000.0, 10_000.0)
+        val resp = computePeqResponseDb(profile, freqs)
+        assertEquals(3, resp.size)
+        assertTrue(resp[1] > resp[0])
+
+        val creds = deriveRelayCredentials(ByteArray(32) { 0x42 })
+        assertEquals(64, creds.vaultId.length)
+        assertEquals(64, creds.authToken.length)
+    }
+
+    @Test
+    fun updateCheckerSemverComparisonIsDeterministic() {
+        assertTrue(UpdateChecker.isNewerVersion("0.1.0", "v0.1.1-alpha"))
+        assertTrue(UpdateChecker.isNewerVersion("0.1.1-alpha", "v0.1.1"))
+        assertTrue(UpdateChecker.isNewerVersion("0.1.1-alpha", "v0.1.2-alpha"))
+        assertFalse(UpdateChecker.isNewerVersion("0.1.2-alpha", "v0.1.2-alpha"))
+        assertFalse(UpdateChecker.isNewerVersion("0.2.0", "v0.1.9"))
+    }
+}

@@ -49,6 +49,15 @@ android {
         compose = true
     }
 
+    testOptions {
+        unitTests.all {
+            it.systemProperty(
+                "jna.library.path",
+                rootProject.file("../target/debug").absolutePath,
+            )
+        }
+    }
+
     packaging {
         // Required for 16 KB ELF page-size alignment on Android 15+.
         jniLibs {
@@ -77,4 +86,8 @@ dependencies {
 
     // JNA runtime required by UniFFI Kotlin bindings (`com.jerichofalls.core`).
     implementation("net.java.dev.jna:jna:5.16.0@aar")
+
+    // JVM unit tests (0 bytes in APK) — verifies live UniFFI checksums & FFI smoke paths in CI.
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("net.java.dev.jna:jna:5.16.0")
 }
