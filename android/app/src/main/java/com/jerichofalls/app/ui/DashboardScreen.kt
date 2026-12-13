@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -98,6 +99,7 @@ fun DashboardScreen(
     onSetGain: (FfiGainLevel) -> Unit,
     onQuickSelectPreset: (SavedPeqPreset) -> Unit,
     onOpenCalibration: () -> Unit,
+    onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var selectedAnc by remember { mutableStateOf(FfiAncMode.OFF) }
@@ -159,13 +161,18 @@ fun DashboardScreen(
                 }
             }
 
-            IconButton(onClick = {
-                if (isConnected) onQueryBattery() else {
-                    onRefreshDevices()
-                    showDeviceSheet = true
+            Row {
+                IconButton(onClick = {
+                    if (isConnected) onQueryBattery() else {
+                        onRefreshDevices()
+                        showDeviceSheet = true
+                    }
+                }) {
+                    Icon(Icons.Rounded.Refresh, contentDescription = "Refresh")
                 }
-            }) {
-                Icon(Icons.Rounded.Refresh, contentDescription = "Refresh")
+                IconButton(onClick = onOpenSettings) {
+                    Icon(Icons.Rounded.Settings, contentDescription = "Settings")
+                }
             }
         }
 

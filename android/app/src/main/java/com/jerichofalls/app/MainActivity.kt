@@ -13,13 +13,13 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -34,6 +34,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.jerichofalls.app.bluetooth.RfcommTransport
 import com.jerichofalls.app.bluetooth.TransportEvent
@@ -45,6 +46,7 @@ import com.jerichofalls.app.ui.DashboardScreen
 import com.jerichofalls.app.ui.JerichoTheme
 import com.jerichofalls.app.ui.PeqEditorScreen
 import com.jerichofalls.app.ui.ProtocolLabScreen
+import com.jerichofalls.app.ui.SettingsBottomSheet
 import com.jerichofalls.core.DeviceSession
 import com.jerichofalls.core.FfiAncMode
 import com.jerichofalls.core.FfiDeviceProfile
@@ -76,8 +78,7 @@ class MainActivity : ComponentActivity() {
 private enum class AppTab(val label: String, val icon: ImageVector) {
     Dashboard("Home", Icons.Rounded.Home),
     Eq("PEQ", Icons.Rounded.Edit),
-    Calibration("Ear Quiz", Icons.Rounded.Person),
-    ProtocolLab("Lab", Icons.Rounded.Build),
+    Calibration("Ear Profiles", Icons.Rounded.Person),
 }
 
 private val MOONDROP_NAME_MARKERS = listOf(
@@ -112,6 +113,10 @@ private fun JerichoAppShell() {
     var hasBtPermission by remember { mutableStateOf(checkBluetoothPermissions(context)) }
     var autoConnectAttempted by remember { mutableStateOf(false) }
     var selectedTabIndex by remember { mutableIntStateOf(0) }
+    var showSettingsSheet by remember { mutableStateOf(false) }
+    var devLabEnabled by remember { mutableStateOf(false) }
+    var showDevLabScreen by remember { mutableStateOf(false) }
+    var discoveredUuids by remember { mutableStateOf<List<String>>(emptyList()) }
 
     var savedListeners by remember { mutableStateOf(store.loadListeners()) }
     var activeListenerId by remember { mutableStateOf(store.loadActiveListenerId()) }
@@ -144,6 +149,9 @@ private fun JerichoAppShell() {
         val transport = rfcommTransport ?: return
         activeDeviceName = device.name
         connectionStatus = "Connecting to ${device.name}..."
+        discoveredUuids = runCatching {
+            btAdapter?.getRemoteDevice(device.address)?.uuids?.map { it.uuid.toString().uppercase() }.orEmpty()
+        }.getOrDefault(emptyList())
         scope.launch(Dispatchers.IO) { transport.connect(device.address) }
     }
 
@@ -261,128 +269,166 @@ private fun JerichoAppShell() {
 
     Scaffold(
         bottomBar = {
-            NavigationBar {
-                tabs.forEachIndexed { index, tab ->
-                    NavigationBarItem(
-                        selected = selectedTabIndex == index,
-                        onClick = { selectedTabIndex = index },
-                        icon = { Icon(tab.icon, contentDescription = tab.label) },
-                        label = { Text(tab.label) },
-                    )
+            if (!showDevLabScreen) {
+                NavigationBar {
+                    tabs.forEachIndexed { index, tab ->
+                        NavigationBarItem(
+                            selected = selectedTabIndex == index,
+                            onClick = { selectedTabIndex = index },
+                            icon = { Icon(tab.icon, contentDescription = tab.label) },
+                            label = { Text(tab.label) },
+                        )
+                    }
                 }
             }
         },
     ) { innerPadding ->
         val modifier = Modifier.padding(innerPadding)
-        when (currentTab) {
-            AppTab.Dashboard -> DashboardScreen(
-                session = session,
-                sessionState = sessionState,
-                deviceName = activeDeviceName,
-                isConnected = isConnected,
-                connectionStatus = connectionStatus,
-                hasBtPermission = hasBtPermission,
-                bondedDevices = allBondedDevices,
-                customPresets = customPresets,
-                activePresetId = activePresetId,
-                activeListener = activeListener,
-                onRequestPermissions = {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                        permissionLauncher.launch(
-                            arrayOf(
-                                Manifest.permission.BLUETOOTH_CONNECT,
-                                Manifest.permission.BLUETOOTH_SCAN,
-                            ),
-                        )
-                    }
-                },
-                onRefreshDevices = { refreshBondedDevices(allowAutoConnect = false) },
-                onConnectDevice = { device -> connectTo(device) },
-                onQueryBattery = {
-                    val transport = rfcommTransport ?: return@DashboardScreen
-                    runCatching { session.encodeQueryBattery() }
-                        .onSuccess { frame ->
-                            scope.launch(Dispatchers.IO) { transport.send(frame) }
+        if (showDevLabScreen) {
+            androidx.compose.foundation.layout.Column(modifier = modifier) {
+                OutlinedButton(
+                    onClick = { showDevLabScreen = false },
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                ) {
+                    Text("← Back to Jericho Falls")
+                }
+                ProtocolLabScreen(session = session)
+            }
+        } else {
+            when (currentTab) {
+                AppTab.Dashboard -> DashboardScreen(
+                    session = session,
+                    sessionState = sessionState,
+                    deviceName = activeDeviceName,
+                    isConnected = isConnected,
+                    connectionStatus = connectionStatus,
+                    hasBtPermission = hasBtPermission,
+                    bondedDevices = allBondedDevices,
+                    customPresets = customPresets,
+                    activePresetId = activePresetId,
+                    activeListener = activeListener,
+                    onRequestPermissions = {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            permissionLauncher.launch(
+                                arrayOf(
+                                    Manifest.permission.BLUETOOTH_CONNECT,
+                                    Manifest.permission.BLUETOOTH_SCAN,
+                                ),
+                            )
                         }
-                },
-                onSetAnc = { mode: FfiAncMode ->
-                    val transport = rfcommTransport ?: return@DashboardScreen
-                    runCatching { session.encodeSetAncMode(mode) }
-                        .onSuccess { frame ->
-                            scope.launch(Dispatchers.IO) { transport.send(frame) }
-                        }
-                },
-                onSetGain = { level: FfiGainLevel ->
-                    val transport = rfcommTransport ?: return@DashboardScreen
-                    runCatching { session.encodeSetGain(level) }
-                        .onSuccess { frame ->
-                            scope.launch(Dispatchers.IO) { transport.send(frame) }
-                        }
-                },
-                onQuickSelectPreset = { preset ->
-                    activePresetId = preset.id
-                    lastPeqProfile = preset.profile
-                    store.saveLastPeq(preset.profile)
-                    session.setLayer1Profile(preset.profile)
-                    pushCompositeIfConnected()
-                },
-                onOpenCalibration = { selectedTabIndex = AppTab.Calibration.ordinal },
-                modifier = modifier,
-            )
-            AppTab.Eq -> PeqEditorScreen(
-                session = session,
-                activeListener = activeListener,
-                initialProfile = lastPeqProfile,
-                customPresets = customPresets,
-                isConnected = isConnected,
-                onPersistPeq = { profile ->
-                    lastPeqProfile = profile
-                    store.saveLastPeq(profile)
-                },
-                onSaveCustomPreset = { preset: SavedPeqPreset ->
-                    customPresets = store.saveCustomPreset(preset)
-                },
-                onDeleteCustomPreset = { id ->
-                    customPresets = store.deleteCustomPreset(id)
-                },
-                onSendPeqFrames = { frames -> sendPeqFrames(frames) },
-                modifier = modifier,
-            )
-            AppTab.Calibration -> CalibrationQuizScreen(
-                session = session,
-                savedListeners = savedListeners,
-                activeListener = activeListener,
-                onSelectListener = { profile ->
-                    activeListenerId = profile?.profileId
-                    store.setActiveListenerId(profile?.profileId)
-                    if (profile != null) {
-                        session.setActiveListenerCalibration(profile)
-                    } else {
-                        session.revertListenerCalibration()
-                    }
-                    pushCompositeIfConnected()
-                },
-                onCalibrationSaved = { profile ->
-                    savedListeners = store.saveListener(profile)
-                    activeListenerId = profile.profileId
-                    session.setActiveListenerCalibration(profile)
-                    pushCompositeIfConnected()
-                },
-                onDeleteListener = { profileId ->
-                    savedListeners = store.deleteListener(profileId)
-                    if (activeListenerId == profileId) {
-                        activeListenerId = null
-                        session.revertListenerCalibration()
+                    },
+                    onRefreshDevices = { refreshBondedDevices(allowAutoConnect = false) },
+                    onConnectDevice = { device -> connectTo(device) },
+                    onQueryBattery = {
+                        val transport = rfcommTransport ?: return@DashboardScreen
+                        runCatching { session.encodeQueryBattery() }
+                            .onSuccess { frame ->
+                                scope.launch(Dispatchers.IO) { transport.send(frame) }
+                            }
+                    },
+                    onSetAnc = { mode: FfiAncMode ->
+                        val transport = rfcommTransport ?: return@DashboardScreen
+                        runCatching { session.encodeSetAncMode(mode) }
+                            .onSuccess { frame ->
+                                scope.launch(Dispatchers.IO) { transport.send(frame) }
+                            }
+                    },
+                    onSetGain = { level: FfiGainLevel ->
+                        val transport = rfcommTransport ?: return@DashboardScreen
+                        runCatching { session.encodeSetGain(level) }
+                            .onSuccess { frame ->
+                                scope.launch(Dispatchers.IO) { transport.send(frame) }
+                            }
+                    },
+                    onQuickSelectPreset = { preset ->
+                        activePresetId = preset.id
+                        lastPeqProfile = preset.profile
+                        store.saveLastPeq(preset.profile)
+                        session.setLayer1Profile(preset.profile)
                         pushCompositeIfConnected()
-                    }
-                },
-                modifier = modifier,
-            )
-            AppTab.ProtocolLab -> ProtocolLabScreen(
-                session = session,
-                modifier = modifier,
-            )
+                    },
+                    onOpenCalibration = { selectedTabIndex = AppTab.Calibration.ordinal },
+                    onOpenSettings = { showSettingsSheet = true },
+                    modifier = modifier,
+                )
+                AppTab.Eq -> PeqEditorScreen(
+                    session = session,
+                    activeListener = activeListener,
+                    initialProfile = lastPeqProfile,
+                    customPresets = customPresets,
+                    isConnected = isConnected,
+                    onPersistPeq = { profile ->
+                        lastPeqProfile = profile
+                        store.saveLastPeq(profile)
+                    },
+                    onSaveCustomPreset = { preset: SavedPeqPreset ->
+                        customPresets = store.saveCustomPreset(preset)
+                    },
+                    onDeleteCustomPreset = { id ->
+                        customPresets = store.deleteCustomPreset(id)
+                    },
+                    onSendPeqFrames = { frames -> sendPeqFrames(frames) },
+                    modifier = modifier,
+                )
+                AppTab.Calibration -> CalibrationQuizScreen(
+                    session = session,
+                    savedListeners = savedListeners,
+                    activeListener = activeListener,
+                    onSelectListener = { profile ->
+                        activeListenerId = profile?.profileId
+                        store.setActiveListenerId(profile?.profileId)
+                        if (profile != null) {
+                            session.setActiveListenerCalibration(profile)
+                        } else {
+                            session.revertListenerCalibration()
+                        }
+                        pushCompositeIfConnected()
+                    },
+                    onCalibrationSaved = { profile ->
+                        savedListeners = store.saveListener(profile)
+                        activeListenerId = profile.profileId
+                        session.setActiveListenerCalibration(profile)
+                        pushCompositeIfConnected()
+                    },
+                    onDeleteListener = { profileId ->
+                        savedListeners = store.deleteListener(profileId)
+                        if (activeListenerId == profileId) {
+                            activeListenerId = null
+                            session.revertListenerCalibration()
+                            pushCompositeIfConnected()
+                        }
+                    },
+                    modifier = modifier,
+                )
+            }
         }
+    }
+
+    if (showSettingsSheet) {
+        SettingsBottomSheet(
+            session = session,
+            deviceName = activeDeviceName,
+            isConnected = isConnected,
+            discoveredUuids = discoveredUuids,
+            devLabEnabled = devLabEnabled,
+            onToggleDevLab = { devLabEnabled = it },
+            onOpenDevLab = { showDevLabScreen = true },
+            onRunAutoProbe = {
+                val transport = rfcommTransport ?: return@SettingsBottomSheet
+                // Safe, read-only verified queries (firmware, battery, gain, current PEQ).
+                val probes = listOf(
+                    byteArrayOf(0xFF.toByte(), 0x04, 0x00, 0x00, 0x00, 0x1D, 0x00, 0x05),
+                    byteArrayOf(0xFF.toByte(), 0x04, 0x00, 0x02, 0x00, 0x1D, 0x1A, 0x01, 0x01, 0x02),
+                    byteArrayOf(0xFF.toByte(), 0x04, 0x00, 0x00, 0x00, 0x1D, 0x1E, 0x01),
+                    byteArrayOf(0xFF.toByte(), 0x04, 0x00, 0x02, 0x00, 0x1D, 0x0A, 0x05, 0x00, 0x04),
+                )
+                for (probe in probes) {
+                    transport.send(probe)
+                    delay(150L)
+                }
+            },
+            onDismiss = { showSettingsSheet = false },
+        )
     }
 }
 
