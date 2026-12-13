@@ -1,6 +1,8 @@
 package com.jerichofalls.app.ui
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -31,6 +33,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -40,7 +43,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.jerichofalls.app.data.CommunityPresets
 import com.jerichofalls.app.data.SavedPeqPreset
@@ -215,16 +220,19 @@ fun PeqEditorScreen(
             .padding(horizontal = 20.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        // Header + Reset Flat + Live Sync pill.
+        // Header + Reset Flat + Live Sync pill (compact, never wraps).
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = "Parametric EQ",
-                style = MaterialTheme.typography.headlineSmall,
+                text = formatSectionLabel("Parametric EQ", style),
+                style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
             )
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 FilterChip(
@@ -246,7 +254,7 @@ fun PeqEditorScreen(
                             runCatching { session.encodeApplyCompositeEq() }
                                 .onSuccess { res ->
                                     onSendPeqFrames(res.frames)
-                                    statusText = "Reset to Flat (0.0 dB) live"
+                                    statusText = "Reset to Flat (0.0 dB)"
                                 }
                         } else {
                             statusText = "Reset to Flat (0.0 dB)"
@@ -258,60 +266,48 @@ fun PeqEditorScreen(
             }
         }
 
-        // Presets Bar (Curated + Custom + Save/Delete).
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "Presets",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+        // Single-line Presets Bar (+ Save chip inline for zero vertical waste).
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            allPresets.forEach { preset ->
+                FilterChip(
+                    selected = activePresetId == preset.id,
+                    onClick = {
+                        activePresetId = preset.id
+                        val nextBands = profileToEditableBands(preset.profile)
+                        val nextPre = preset.profile.preampDb.coerceIn(-12f, 6f)
+                        bands = nextBands
+                        preampDb = nextPre
+                        commitProfile(buildProfile(nextBands, nextPre), forceSend = true)
+                        statusText = "${preset.name} · ${preset.subtitle}"
+                    },
+                    label = { Text(preset.name) },
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    if (selectedCustomPreset != null) {
-                        TextButton(
-                            onClick = {
-                                onDeleteCustomPreset(selectedCustomPreset.id)
-                                activePresetId = null
-                                statusText = "Deleted \"${selectedCustomPreset.name}\""
-                            },
-                        ) {
-                            Text("Delete")
-                        }
-                    }
-                    TextButton(onClick = { showSaveDialog = true }) {
-                        Text("+ Save")
-                    }
-                }
             }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                allPresets.forEach { preset ->
-                    FilterChip(
-                        selected = activePresetId == preset.id,
-                        onClick = {
-                            activePresetId = preset.id
-                            val nextBands = profileToEditableBands(preset.profile)
-                            val nextPre = preset.profile.preampDb.coerceIn(-12f, 6f)
-                            bands = nextBands
-                            preampDb = nextPre
-                            commitProfile(buildProfile(nextBands, nextPre), forceSend = true)
-                            statusText = "${preset.name} · ${preset.subtitle}"
-                        },
-                        label = { Text(preset.name) },
-                    )
-                }
+            FilterChip(
+                selected = false,
+                onClick = { showSaveDialog = true },
+                label = { Text("+ Save") },
+            )
+            if (selectedCustomPreset != null) {
+                FilterChip(
+                    selected = false,
+                    onClick = {
+                        onDeleteCustomPreset(selectedCustomPreset.id)
+                        activePresetId = null
+                        statusText = "Deleted \"${selectedCustomPreset.name}\""
+                    },
+                    label = { Text("Delete") },
+                )
             }
         }
 
-        // Live Log-Frequency Curve Canvas with Band Dots.
+        // Directly Draggable Interactive Log-Frequency Curve Canvas.
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = style.cardShape,
@@ -324,14 +320,18 @@ fun PeqEditorScreen(
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
                         text = activeLayersSummary,
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
                     )
                     Text(
-                        text = statusText,
+                        text = "B${selectedBandIndex + 1} · ${formatHzCompact(activeBand.freqHz)}Hz · ${"%+.1f".format(activeBand.gainDb)}dB",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary,
                     )
@@ -342,11 +342,32 @@ fun PeqEditorScreen(
                     selectedBandIndex = selectedBandIndex,
                     lineColor = MaterialTheme.colorScheme.primary,
                     gridColor = MaterialTheme.colorScheme.outlineVariant,
+                    onSelectBand = { idx -> selectedBandIndex = idx },
+                    onDragBand = { idx, newFreqHz, newGainDb ->
+                        selectedBandIndex = idx
+                        activePresetId = null
+                        bands = bands.toMutableList().also {
+                            it[idx] = it[idx].copy(freqHz = newFreqHz, gainDb = newGainDb)
+                        }
+                    },
+                    onDragFinished = {
+                        commitProfile(buildProfile(bands, preampDb))
+                    },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(155.dp)
+                        .height(195.dp)
                         .padding(top = 8.dp),
                 )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text("20Hz", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Drag any dot directly · 1kHz", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("20kHz", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
         }
 
@@ -693,9 +714,82 @@ private fun PeqCurveCanvas(
     selectedBandIndex: Int,
     lineColor: Color,
     gridColor: Color,
+    onSelectBand: (Int) -> Unit,
+    onDragBand: (Int, Int, Float) -> Unit,
+    onDragFinished: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Canvas(modifier = modifier) {
+    val latestBands by rememberUpdatedState(bands)
+    val latestSelected by rememberUpdatedState(selectedBandIndex)
+    val latestOnSelect by rememberUpdatedState(onSelectBand)
+    val latestOnDrag by rememberUpdatedState(onDragBand)
+    val latestOnFinish by rememberUpdatedState(onDragFinished)
+    var draggingIndex by remember { mutableIntStateOf(-1) }
+
+    fun touchToBandParams(offset: Offset, width: Float, height: Float): Pair<Int, Float> {
+        val w = width.coerceAtLeast(1f)
+        val h = height.coerceAtLeast(1f)
+        val xFrac = (offset.x / w).coerceIn(0f, 1f)
+        val freqHz = (20.0 * (1000.0).pow(xFrac.toDouble())).roundToInt().coerceIn(20, 16000)
+        val midY = h / 2f
+        val rawGain = ((midY - offset.y) / (h * 0.44f)) * 12f
+        val snappedGain = (rawGain.coerceIn(-12f, 12f) * 2f).roundToInt() / 2f
+        return freqHz to snappedGain
+    }
+
+    fun nearestBandIndex(offset: Offset, width: Float, height: Float): Int {
+        val logDenom = ln(20000.0 / 20.0)
+        val midY = height / 2f
+        var bestIdx = latestSelected
+        var bestDistSq = Float.MAX_VALUE
+        latestBands.forEachIndexed { idx, band ->
+            val xFrac = (ln(band.freqHz.coerceIn(20, 20000) / 20.0) / logDenom).toFloat()
+            val bx = width * xFrac.coerceIn(0f, 1f)
+            val by = midY - (band.gainDb.coerceIn(-12f, 12f) / 12f) * (height * 0.44f)
+            val dx = offset.x - bx
+            val dy = offset.y - by
+            val distSq = dx * dx + dy * dy
+            if (distSq < bestDistSq) {
+                bestDistSq = distSq
+                bestIdx = idx
+            }
+        }
+        return bestIdx
+    }
+
+    Canvas(
+        modifier = modifier
+            .pointerInput(Unit) {
+                detectTapGestures { offset ->
+                    val idx = nearestBandIndex(offset, size.width.toFloat(), size.height.toFloat())
+                    latestOnSelect(idx)
+                }
+            }
+            .pointerInput(Unit) {
+                detectDragGestures(
+                    onDragStart = { offset ->
+                        val idx = nearestBandIndex(offset, size.width.toFloat(), size.height.toFloat())
+                        draggingIndex = idx
+                        val (freq, gain) = touchToBandParams(offset, size.width.toFloat(), size.height.toFloat())
+                        latestOnDrag(idx, freq, gain)
+                    },
+                    onDrag = { change, _ ->
+                        change.consume()
+                        val idx = if (draggingIndex in 0..4) draggingIndex else latestSelected
+                        val (freq, gain) = touchToBandParams(change.position, size.width.toFloat(), size.height.toFloat())
+                        latestOnDrag(idx, freq, gain)
+                    },
+                    onDragEnd = {
+                        draggingIndex = -1
+                        latestOnFinish()
+                    },
+                    onDragCancel = {
+                        draggingIndex = -1
+                        latestOnFinish()
+                    },
+                )
+            },
+    ) {
         val midY = size.height / 2f
         for (factor in listOf(0.25f, 0.5f, 0.75f)) {
             val y = size.height * factor
@@ -706,6 +800,17 @@ private fun PeqCurveCanvas(
                 strokeWidth = if (factor == 0.5f) 1.5f else 1f,
             )
         }
+        // Subtle vertical log reference lines at 100 Hz, 1 kHz, 10 kHz.
+        val logDenom = ln(20000.0 / 20.0)
+        for (refHz in listOf(100.0, 1000.0, 10000.0)) {
+            val x = size.width * (ln(refHz / 20.0) / logDenom).toFloat()
+            drawLine(
+                color = gridColor.copy(alpha = 0.35f),
+                start = Offset(x, 0f),
+                end = Offset(x, size.height),
+                strokeWidth = 1f,
+            )
+        }
         if (responseDb.size < 2) return@Canvas
 
         val strokePath = Path()
@@ -713,7 +818,7 @@ private fun PeqCurveCanvas(
         responseDb.forEachIndexed { idx, db ->
             val x = size.width * (idx.toFloat() / (responseDb.size - 1).toFloat())
             val clamped = db.coerceIn(-12.0, 12.0).toFloat()
-            val y = midY - (clamped / 12f) * (size.height * 0.45f)
+            val y = midY - (clamped / 12f) * (size.height * 0.44f)
             if (idx == 0) {
                 strokePath.moveTo(x, y)
                 fillPath.moveTo(x, midY)
@@ -729,7 +834,7 @@ private fun PeqCurveCanvas(
         drawPath(
             path = fillPath,
             brush = Brush.verticalGradient(
-                colors = listOf(lineColor.copy(alpha = 0.25f), Color.Transparent),
+                colors = listOf(lineColor.copy(alpha = 0.22f), Color.Transparent),
             ),
         )
         drawPath(
@@ -738,16 +843,22 @@ private fun PeqCurveCanvas(
             style = Stroke(width = 3.5f, cap = StrokeCap.Round),
         )
 
-        // Plot each of the 5 band markers directly on the curve.
-        val logDenom = ln(20000.0 / 20.0)
+        // Plot each of the 5 draggable band nodes directly on the curve.
         bands.forEachIndexed { idx, band ->
             val xFrac = (ln(band.freqHz.coerceIn(20, 20000) / 20.0) / logDenom).toFloat()
             val x = size.width * xFrac.coerceIn(0f, 1f)
-            val y = midY - (band.gainDb.coerceIn(-12f, 12f) / 12f) * (size.height * 0.45f)
+            val y = midY - (band.gainDb.coerceIn(-12f, 12f) / 12f) * (size.height * 0.44f)
             val isSelected = idx == selectedBandIndex
+            if (isSelected) {
+                drawCircle(
+                    color = lineColor.copy(alpha = 0.22f),
+                    radius = 22f,
+                    center = Offset(x, y),
+                )
+            }
             drawCircle(
-                color = if (isSelected) lineColor else lineColor.copy(alpha = 0.55f),
-                radius = if (isSelected) 9f else 5.5f,
+                color = if (isSelected) lineColor else lineColor.copy(alpha = 0.65f),
+                radius = if (isSelected) 11f else 7f,
                 center = Offset(x, y),
             )
             if (isSelected) {

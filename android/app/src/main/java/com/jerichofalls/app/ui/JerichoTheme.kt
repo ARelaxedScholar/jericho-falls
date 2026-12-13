@@ -104,10 +104,22 @@ fun parseHexColor(hex: String): Color? {
  * 10 curated styles shipping out of the box with Jericho Falls.
  */
 object CuratedThemes {
+    val NOTHING_LIGHT = JerichoThemeSpec(
+        id = "nothing_light",
+        name = "Nothing Light",
+        tagline = "Matte chalk industrial + signal red",
+        base = ThemeBaseSurface.ALABASTER_LIGHT,
+        accentHex = "#D71921",
+        cornerRadiusDp = 14,
+        borderWidthDp = 1f,
+        useMonospaceReadouts = true,
+        uppercaseHeaders = true,
+    )
+
     val OBSIDIAN_SIGNAL = JerichoThemeSpec(
         id = "obsidian_signal",
-        name = "Obsidian Signal",
-        tagline = "Nothing-inspired industrial matte + signal red",
+        name = "Obsidian Dark",
+        tagline = "Inverted matte black + signal red",
         base = ThemeBaseSurface.OBSIDIAN,
         accentHex = "#E63946",
         cornerRadiusDp = 14,
@@ -226,13 +238,13 @@ object CuratedThemes {
     )
 
     val ALL: List<JerichoThemeSpec> = listOf(
+        NOTHING_LIGHT,
         OBSIDIAN_SIGNAL,
         MATERIAL_CLEAN,
         CUPERTINO_GLASS,
         BRUTALIST_RAW,
         TERMINAL_SHELL,
         BRAUN_STUDIO,
-        ALABASTER_LIGHT,
         STUDIO_TAPE,
         NORDIC_SLATE,
         MONOCHROME_RAW,
@@ -250,7 +262,7 @@ object CuratedThemes {
     )
 }
 
-val LocalJerichoStyle = staticCompositionLocalOf { CuratedThemes.OBSIDIAN_SIGNAL }
+val LocalJerichoStyle = staticCompositionLocalOf { CuratedThemes.NOTHING_LIGHT }
 
 @Composable
 fun jerichoCardBorder(spec: JerichoThemeSpec = LocalJerichoStyle.current): BorderStroke? {
@@ -273,7 +285,7 @@ private fun contrastingInk(accent: Color): Color {
 
 @Composable
 fun JerichoTheme(
-    spec: JerichoThemeSpec = CuratedThemes.OBSIDIAN_SIGNAL,
+    spec: JerichoThemeSpec = CuratedThemes.NOTHING_LIGHT,
     content: @Composable () -> Unit,
 ) {
     val accent = spec.accentColor

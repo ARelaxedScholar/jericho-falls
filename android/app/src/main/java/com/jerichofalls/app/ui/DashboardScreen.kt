@@ -49,6 +49,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.jerichofalls.app.data.CommunityPresets
 import com.jerichofalls.app.data.SavedPeqPreset
@@ -119,19 +120,21 @@ fun DashboardScreen(
             .padding(horizontal = 20.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        // Header + Compact Connection Pill.
+        // Header + Compact Connection Pill + Pinned Action Buttons (never clips in portrait).
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Column {
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = deviceName,
                     style = MaterialTheme.typography.headlineSmall,
                     fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
-                Spacer(modifier = Modifier.height(4.dp))
+                Spacer(modifier = Modifier.height(6.dp))
                 Surface(
                     shape = CircleShape,
                     color = if (isConnected) {
@@ -145,7 +148,7 @@ fun DashboardScreen(
                     },
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Box(
@@ -153,25 +156,27 @@ fun DashboardScreen(
                                 .size(8.dp)
                                 .clip(CircleShape)
                                 .background(
-                                    if (isConnected) Color(0xFF4CAF50)
+                                    if (isConnected) Color(0xFF22C55E)
                                     else MaterialTheme.colorScheme.outline,
                                 ),
                         )
-                        Spacer(modifier = Modifier.width(8.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = if (isConnected) {
                                 val fw = firmwareVersion?.let { " · v$it" }.orEmpty()
-                                "Connected$fw · Tap to switch"
+                                "Connected$fw"
                             } else {
-                                "$connectionStatus · Tap"
+                                connectionStatus
                             },
                             style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
             }
 
-            Row {
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = {
                     if (isConnected) onQueryBattery() else {
                         onRefreshDevices()

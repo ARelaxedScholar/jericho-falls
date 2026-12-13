@@ -277,24 +277,24 @@ class LocalProfileStore(context: Context) {
     }
 
     fun loadTheme(): JerichoThemeSpec {
-        val raw = prefs.getString(KEY_THEME_SPEC, null) ?: return CuratedThemes.OBSIDIAN_SIGNAL
+        val raw = prefs.getString(KEY_THEME_SPEC, null) ?: return CuratedThemes.NOTHING_LIGHT
         return runCatching {
             val obj = JSONObject(raw)
             val base = runCatching { ThemeBaseSurface.valueOf(obj.getString("base")) }
-                .getOrDefault(ThemeBaseSurface.OBSIDIAN)
+                .getOrDefault(ThemeBaseSurface.ALABASTER_LIGHT)
             JerichoThemeSpec(
-                id = obj.optString("id", CuratedThemes.OBSIDIAN_SIGNAL.id),
+                id = obj.optString("id", CuratedThemes.NOTHING_LIGHT.id),
                 name = obj.optString("name", "Custom"),
                 tagline = obj.optString("tagline", "User theme"),
                 base = base,
-                accentHex = obj.optString("accentHex", "#E63946"),
+                accentHex = obj.optString("accentHex", "#D71921"),
                 cornerRadiusDp = obj.optInt("cornerRadiusDp", 14).coerceIn(0, 28),
                 borderWidthDp = obj.optDouble("borderWidthDp", 1.0).toFloat().coerceIn(0f, 3f),
                 useMonospaceAll = obj.optBoolean("useMonospaceAll", false),
                 useMonospaceReadouts = obj.optBoolean("useMonospaceReadouts", true),
                 uppercaseHeaders = obj.optBoolean("uppercaseHeaders", true),
             )
-        }.getOrDefault(CuratedThemes.OBSIDIAN_SIGNAL)
+        }.getOrDefault(CuratedThemes.NOTHING_LIGHT)
     }
 
     fun saveTheme(spec: JerichoThemeSpec) {

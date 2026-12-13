@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -73,6 +74,17 @@ class MainActivity : ComponentActivity() {
             val context = LocalContext.current
             val store = remember { LocalProfileStore(context) }
             var activeTheme by remember { mutableStateOf(store.loadTheme()) }
+            LaunchedEffect(activeTheme.base.isDark) {
+                val style = if (activeTheme.base.isDark) {
+                    SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                } else {
+                    SystemBarStyle.light(
+                        android.graphics.Color.TRANSPARENT,
+                        android.graphics.Color.TRANSPARENT,
+                    )
+                }
+                enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
+            }
             JerichoTheme(spec = activeTheme) {
                 JerichoAppShell(
                     store = store,
