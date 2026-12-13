@@ -127,4 +127,4 @@ Follow the 5-minute no-coding capture guide in **[`CONTRIBUTING_DEVICES.md`](CON
 
 ## License & Acknowledgments
 
-Licensed under either of **MIT** or **Apache-2.0** at your option. See [`ACKNOWLEDGMENTS.md`](ACKNOWLEDGMENTS.md) for upstream reverse-engineering and standards credits.
+Licensed under either of **[MIT](LICENSE-MIT)** or **[Apache-2.0](LICENSE-APACHE)** at your option. See [`ACKNOWLEDGMENTS.md`](ACKNOWLEDGMENTS.md) for upstream reverse-engineering and standards credits.
