@@ -43,6 +43,8 @@ jobs:
     name: Build Android APK (16 KB ELF + < 5 MB Budget)
     runs-on: ubuntu-latest
     needs: rust-core-and-ffi
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -101,6 +103,17 @@ jobs:
         with:
           name: jericho-falls-apks
           path: |
+            android/app/build/outputs/apk/debug/app-debug.apk
+            android/app/build/outputs/apk/release/app-release-unsigned.apk
+            android/app/build/outputs/bundle/release/app-release.aab
+            android/companion-ai/build/outputs/apk/debug/companion-ai-debug.apk
+      - name: Publish GitHub Release (on v* tag)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          files: |
             android/app/build/outputs/apk/debug/app-debug.apk
             android/app/build/outputs/apk/release/app-release-unsigned.apk
             android/app/build/outputs/bundle/release/app-release.aab
