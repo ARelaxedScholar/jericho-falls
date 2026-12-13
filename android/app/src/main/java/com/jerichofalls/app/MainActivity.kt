@@ -47,6 +47,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.jerichofalls.app.bluetooth.BleGattTransport
 import com.jerichofalls.app.bluetooth.BluetoothTransport
+import com.jerichofalls.app.bluetooth.LightspeedAutoMapper
 import com.jerichofalls.app.bluetooth.RfcommTransport
 import com.jerichofalls.app.bluetooth.TransportEvent
 import com.jerichofalls.app.data.LocalProfileStore
@@ -627,38 +628,14 @@ private fun JerichoAppShell(
             onToggleDevLab = { devLabEnabled = it },
             onOpenDevLab = { showDevLabScreen = true },
             onRunAutoProbe = {
-                val transport = activeTransport ?: return@SettingsBottomSheet
-                // Safe, read-only verified queries for the active protocol family.
-                val probes = when (activeProfile) {
-                    FfiDeviceProfile.GOLDEN_AGES2 -> listOf(
-                        byteArrayOf(0x00, 0x1D, 0x00, 0x01), // BASIC.GET_SUPPORTED_FEATURES
-                        byteArrayOf(0x00, 0x1D, 0x1A, 0x01, 0x01, 0x02, 0x03), // 3-way battery
-                        byteArrayOf(0x00, 0x1D, 0x1E, 0x01), // Gain read
-                        byteArrayOf(0x00, 0x1D, 0x10, 0x03), // AudioCuration GET
-                        byteArrayOf(0x00, 0x1D, 0x40, 0x03), // ANC V2 GET
-                    )
-                    FfiDeviceProfile.PUDDING -> listOf(
-                        byteArrayOf(0xFF.toByte(), 0x04, 0x00, 0x00, 0x00, 0x1D, 0x00, 0x05), // Firmware
-                        byteArrayOf(0xFF.toByte(), 0x04, 0x00, 0x02, 0x00, 0x1D, 0x1A, 0x01, 0x01, 0x02), // 3-way battery
-                        byteArrayOf(0xFF.toByte(), 0x04, 0x00, 0x00, 0x00, 0x1D, 0x1E, 0x01), // Gain read
-                        byteArrayOf(0xFF.toByte(), 0x04, 0x00, 0x00, 0x00, 0x1D, 0x28, 0x01), // Multipoint read
-                        byteArrayOf(0xFF.toByte(), 0x04, 0x00, 0x00, 0x00, 0x1D, 0x40, 0x03), // ANC V2 read
-                        byteArrayOf(0xFF.toByte(), 0x04, 0x00, 0x02, 0x00, 0x1D, 0x0A, 0x05, 0x00, 0x04), // PEQ bands 0..4
-                        byteArrayOf(0xFF.toByte(), 0x04, 0x00, 0x02, 0x00, 0x1D, 0x0A, 0x05, 0x05, 0x09), // PEQ bands 5..9
-                        byteArrayOf(0xFF.toByte(), 0x04, 0x00, 0x02, 0x00, 0x1D, 0x0A, 0x05, 0x00, 0x09), // PEQ bands 0..9
-                    )
-                    else -> listOf(
-                        byteArrayOf(0xFF.toByte(), 0x04, 0x00, 0x00, 0x00, 0x1D, 0x00, 0x05),
-                        byteArrayOf(0xFF.toByte(), 0x04, 0x00, 0x02, 0x00, 0x1D, 0x1A, 0x01, 0x01, 0x02),
-                        byteArrayOf(0xFF.toByte(), 0x04, 0x00, 0x00, 0x00, 0x1D, 0x1E, 0x01),
-                        byteArrayOf(0xFF.toByte(), 0x04, 0x00, 0x00, 0x00, 0x1D, 0x28, 0x01),
-                        byteArrayOf(0xFF.toByte(), 0x04, 0x00, 0x02, 0x00, 0x1D, 0x0A, 0x05, 0x00, 0x04),
-                    )
-                }
-                for (probe in probes) {
-                    transport.send(probe)
-                    delay(150L)
-                }
+                LightspeedAutoMapper.run(
+                    profile = activeProfile,
+                    transport = activeTransport,
+                    isConnected = isConnected,
+                    adapter = btAdapter,
+                    deviceName = activeDeviceName,
+                    scope = scope,
+                ).toMarkdownSection()
             },
             onDismiss = { showSettingsSheet = false },
         )

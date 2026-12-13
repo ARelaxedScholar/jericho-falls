@@ -1,0 +1,227 @@
+package com.jerichofalls.app.bluetooth
+
+import android.annotation.SuppressLint
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.le.ScanCallback
+import android.bluetooth.le.ScanResult
+import android.bluetooth.le.ScanSettings
+import com.jerichofalls.core.FfiDeviceProfile
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import java.util.Collections
+
+/**
+ * One-tap, strictly read-only Lightspeed Auto-Mapper.
+ *
+ * Sends a comprehensive suite of read-only GAIA / RFCOMM / BLE queries in ~2 seconds,
+ * records EVERY raw TX and RX hex frame verbatim (even for unverified opcodes or
+ * unexpected payload lengths), and strips all personal identifiers / MAC addresses.
+ */
+object LightspeedAutoMapper {
+
+    data class ProbeExchange(
+        val label: String,
+        val txHex: String,
+        val rxHexFrames: List<String>,
+    )
+
+    data class ProbeReport(
+        val profile: FfiDeviceProfile,
+        val transportName: String,
+        val bleAdvertisedUuids: List<String>,
+        val exchanges: List<ProbeExchange>,
+    ) {
+        fun toMarkdownSection(): String = buildString {
+            if (bleAdvertisedUuids.isNotEmpty()) {
+                appendLine("### Discovered BLE Advertised Service UUIDs")
+                bleAdvertisedUuids.forEach { appendLine("- `$it`") }
+                appendLine()
+            }
+            appendLine("### Lightspeed Read-Only Probe Transcript (TX -> RX)")
+            if (exchanges.isEmpty()) {
+                appendLine("_Not connected during probe (UUIDs and metadata only)._")
+            } else {
+                appendLine("| Probe | TX (hex) | RX (hex) |")
+                appendLine("| :--- | :--- | :--- |")
+                for (ex in exchanges) {
+                    val rxCell = if (ex.rxHexFrames.isEmpty()) {
+                        "_no reply_"
+                    } else {
+                        ex.rxHexFrames.joinToString("<br>") { "`$it`" }
+                    }
+                    appendLine("| `${ex.label}` | `${ex.txHex}` | $rxCell |")
+                }
+            }
+        }
+    }
+
+    private data class ReadOnlyProbe(
+        val label: String,
+        val payload: ByteArray,
+    )
+
+    private fun rfcommFrame(feature: Int, command: Int, payload: ByteArray = ByteArray(0)): ByteArray {
+        val len = payload.size
+        val out = ByteArray(8 + len)
+        out[0] = 0xFF.toByte()
+        out[1] = 0x04
+        out[2] = 0x00
+        out[3] = (len and 0xFF).toByte()
+        out[4] = ((len shr 8) and 0xFF).toByte()
+        out[5] = 0x1D
+        out[6] = feature.toByte()
+        out[7] = command.toByte()
+        payload.copyInto(out, destinationOffset = 8)
+        return out
+    }
+
+    private fun gaiaBleFrame(cmdHi: Int, cmdLo: Int, payload: ByteArray = ByteArray(0)): ByteArray {
+        val out = ByteArray(4 + payload.size)
+        out[0] = 0x00
+        out[1] = 0x1D
+        out[2] = cmdHi.toByte()
+        out[3] = cmdLo.toByte()
+        payload.copyInto(out, destinationOffset = 4)
+        return out
+    }
+
+    private fun probesFor(profile: FfiDeviceProfile): List<ReadOnlyProbe> =
+        if (profile == FfiDeviceProfile.GOLDEN_AGES2) {
+            listOf(
+                ReadOnlyProbe("BASIC_FEATURES", gaiaBleFrame(0x00, 0x01)),
+                ReadOnlyProbe("FIRMWARE", gaiaBleFrame(0x00, 0x05)),
+                ReadOnlyProbe("BATTERY_LR", gaiaBleFrame(0x1A, 0x01, byteArrayOf(0x01, 0x02))),
+                ReadOnlyProbe("BATTERY_LRC", gaiaBleFrame(0x1A, 0x01, byteArrayOf(0x01, 0x02, 0x03))),
+                ReadOnlyProbe("ANC_V1", gaiaBleFrame(0x04, 0x01)),
+                ReadOnlyProbe("ANC_AC", gaiaBleFrame(0x10, 0x03)),
+                ReadOnlyProbe("ANC_V2", gaiaBleFrame(0x40, 0x03)),
+                ReadOnlyProbe("GAIN", gaiaBleFrame(0x1E, 0x01)),
+                ReadOnlyProbe("LED", gaiaBleFrame(0x26, 0x01)),
+                ReadOnlyProbe("MULTIPOINT", gaiaBleFrame(0x28, 0x01)),
+                ReadOnlyProbe("PEQ_0_4", gaiaBleFrame(0x0A, 0x05, byteArrayOf(0x00, 0x04))),
+                ReadOnlyProbe("PEQ_5_9", gaiaBleFrame(0x0A, 0x05, byteArrayOf(0x05, 0x09))),
+            )
+        } else {
+            listOf(
+                ReadOnlyProbe("BASIC_FEATURES", rfcommFrame(0x00, 0x01)),
+                ReadOnlyProbe("FIRMWARE", rfcommFrame(0x00, 0x05)),
+                ReadOnlyProbe("BATTERY_LR", rfcommFrame(0x1A, 0x01, byteArrayOf(0x01, 0x02))),
+                ReadOnlyProbe("BATTERY_LRC", rfcommFrame(0x1A, 0x01, byteArrayOf(0x01, 0x02, 0x03))),
+                ReadOnlyProbe("ANC_V1", rfcommFrame(0x04, 0x01)),
+                ReadOnlyProbe("ANC_AC", rfcommFrame(0x10, 0x03)),
+                ReadOnlyProbe("ANC_CYCLE", rfcommFrame(0x10, 0x29)),
+                ReadOnlyProbe("ANC_V2", rfcommFrame(0x40, 0x03)),
+                ReadOnlyProbe("GAIN", rfcommFrame(0x1E, 0x01)),
+                ReadOnlyProbe("LED", rfcommFrame(0x26, 0x01)),
+                ReadOnlyProbe("MULTIPOINT", rfcommFrame(0x28, 0x01)),
+                ReadOnlyProbe("MP_POLICY", rfcommFrame(0x28, 0x03)),
+                ReadOnlyProbe("AUX_1C", rfcommFrame(0x1C, 0x01)),
+                ReadOnlyProbe("PEQ_0_4", rfcommFrame(0x0A, 0x05, byteArrayOf(0x00, 0x04))),
+                ReadOnlyProbe("PEQ_5_9", rfcommFrame(0x0A, 0x05, byteArrayOf(0x05, 0x09))),
+                ReadOnlyProbe("PEQ_0_9", rfcommFrame(0x0A, 0x05, byteArrayOf(0x00, 0x09))),
+            )
+        }
+
+    /**
+     * Execute the full read-only sweep against [transport] (if connected) plus a brief
+     * passive BLE service UUID scan so dual-mode models are identified on the first tap.
+     */
+    suspend fun run(
+        profile: FfiDeviceProfile,
+        transport: BluetoothTransport?,
+        isConnected: Boolean,
+        adapter: BluetoothAdapter?,
+        deviceName: String,
+        scope: CoroutineScope,
+    ): ProbeReport = withContext(Dispatchers.IO) {
+        val bleUuids = scanNearbyMoondropBleUuids(adapter, deviceName)
+        if (transport == null || !isConnected) {
+            return@withContext ProbeReport(
+                profile = profile,
+                transportName = transport?.kind?.name ?: "NONE",
+                bleAdvertisedUuids = bleUuids,
+                exchanges = emptyList(),
+            )
+        }
+
+        val currentRx = Collections.synchronizedList(mutableListOf<String>())
+        val collector = scope.launch(Dispatchers.IO) {
+            transport.events.collect { ev ->
+                if (ev is TransportEvent.FrameReceived) {
+                    currentRx.add(ev.payload.toSpacedHex())
+                }
+            }
+        }
+
+        val results = mutableListOf<ProbeExchange>()
+        try {
+            for (probe in probesFor(profile)) {
+                currentRx.clear()
+                transport.send(probe.payload)
+                delay(120L)
+                val replies = synchronized(currentRx) { currentRx.toList() }
+                results.add(
+                    ProbeExchange(
+                        label = probe.label,
+                        txHex = probe.payload.toSpacedHex(),
+                        rxHexFrames = replies,
+                    ),
+                )
+            }
+        } finally {
+            collector.cancel()
+        }
+
+        ProbeReport(
+            profile = profile,
+            transportName = transport.kind.name,
+            bleAdvertisedUuids = bleUuids,
+            exchanges = results,
+        )
+    }
+
+    @SuppressLint("MissingPermission")
+    private suspend fun scanNearbyMoondropBleUuids(
+        adapter: BluetoothAdapter?,
+        deviceName: String,
+    ): List<String> {
+        val scanner = adapter?.bluetoothLeScanner ?: return emptyList()
+        val found = Collections.synchronizedSet(linkedSetOf<String>())
+        val nameNeedle = deviceName.lowercase().trim()
+
+        val callback = object : ScanCallback() {
+            override fun onScanResult(callbackType: Int, result: ScanResult) {
+                val record = result.scanRecord ?: return
+                val advName = (record.deviceName ?: result.device?.name).orEmpty().lowercase()
+                val uuids = record.serviceUuids.orEmpty().map { it.uuid.toString().uppercase() }
+                val matches = (nameNeedle.isNotEmpty() && nameNeedle in advName) ||
+                    "moondrop" in advName ||
+                    uuids.any { it.startsWith("9ECA0000") || it.startsWith("00001100-D102") }
+                if (matches) {
+                    found.addAll(uuids)
+                }
+            }
+        }
+
+        val settings = ScanSettings.Builder()
+            .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
+            .build()
+
+        return try {
+            scanner.startScan(null, settings, callback)
+            withTimeoutOrNull(1_200L) { delay(1_200L) }
+            synchronized(found) { found.toList() }
+        } catch (_: Throwable) {
+            emptyList()
+        } finally {
+            runCatching { scanner.stopScan(callback) }
+        }
+    }
+
+    private fun ByteArray.toSpacedHex(): String =
+        joinToString(" ") { b -> "%02X".format(b.toInt() and 0xFF) }
+}

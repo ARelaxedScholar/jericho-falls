@@ -51,7 +51,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.jerichofalls.core.DeviceSession
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -70,7 +69,7 @@ fun SettingsBottomSheet(
     devLabEnabled: Boolean,
     onToggleDevLab: (Boolean) -> Unit,
     onOpenDevLab: () -> Unit,
-    onRunAutoProbe: suspend () -> Unit,
+    onRunAutoProbe: suspend () -> String,
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -87,19 +86,23 @@ fun SettingsBottomSheet(
     var probeStatus by remember { mutableStateOf<String?>(null) }
     var lastReportMarkdown by remember { mutableStateOf<String?>(null) }
 
-    fun buildSanitizedIssueBody(): String {
-        val traceJson = session.exportSanitizedTrace().take(3500)
+    fun buildSanitizedIssueBody(probeMarkdown: String): String {
+        val traceJson = session.exportSanitizedTrace().take(1800)
         val uuidList = if (discoveredUuids.isEmpty()) "None reported" else discoveredUuids.joinToString("\n") { "- `$it`" }
         return buildString {
-            appendLine("### Device Mapping Capture (Auto-Sanitized)")
+            appendLine("### Device Mapping Capture (Lightspeed Auto-Mapper)")
             appendLine("- **Earbud Model:** $deviceName")
             appendLine("- **Android:** ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})")
             appendLine("- **Phone:** ${Build.MANUFACTURER} ${Build.MODEL}")
             appendLine("- **Privacy:** MAC address and personal identifiers stripped automatically.")
             appendLine()
-            appendLine("### Discovered Bluetooth Service UUIDs")
+            appendLine("### Discovered Classic SDP Service UUIDs")
             appendLine(uuidList)
             appendLine()
+            if (probeMarkdown.isNotBlank()) {
+                appendLine(probeMarkdown.trim())
+                appendLine()
+            }
             appendLine("### Sanitized Session Trace")
             appendLine("```json")
             appendLine(traceJson)
@@ -475,13 +478,10 @@ fun SettingsBottomSheet(
                                 "Packaging sanitized snapshot..."
                             }
                             scope.launch {
-                                if (isConnected) {
-                                    runCatching { onRunAutoProbe() }
-                                    delay(900L)
-                                }
-                                val body = buildSanitizedIssueBody()
+                                val probeMarkdown = runCatching { onRunAutoProbe() }.getOrDefault("")
+                                val body = buildSanitizedIssueBody(probeMarkdown)
                                 lastReportMarkdown = body
-                                probeStatus = "Sanitized report ready! Opening GitHub..."
+                                probeStatus = "Lightspeed report ready! Opening GitHub..."
                                 isProbing = false
 
                                 val title = "Device Mapping: $deviceName"
