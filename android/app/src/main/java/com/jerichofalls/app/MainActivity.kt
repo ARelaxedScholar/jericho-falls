@@ -67,6 +67,7 @@ import com.jerichofalls.app.bluetooth.BluetoothTransport
 import com.jerichofalls.app.bluetooth.LightspeedAutoMapper
 import com.jerichofalls.app.bluetooth.RfcommTransport
 import com.jerichofalls.app.bluetooth.TransportEvent
+import com.jerichofalls.app.data.ListeningInsightsStore
 import com.jerichofalls.app.data.LocalProfileStore
 import com.jerichofalls.app.data.SavedPeqPreset
 import com.jerichofalls.app.system.AvailableUpdate
@@ -198,6 +199,16 @@ private fun JerichoAppShell(
 
     LaunchedEffect(Unit) {
         availableUpdate = UpdateChecker.checkForUpdate(context)
+    }
+
+    // Track connected listening minutes by ANC mode (zero wakeups when disconnected).
+    val insightsStore = remember { ListeningInsightsStore(context) }
+    LaunchedEffect(isConnected, currentAncMode) {
+        if (!isConnected) return@LaunchedEffect
+        while (true) {
+            delay(60_000L)
+            insightsStore.recordMinute(currentAncMode)
+        }
     }
 
     val btAdapter = remember {

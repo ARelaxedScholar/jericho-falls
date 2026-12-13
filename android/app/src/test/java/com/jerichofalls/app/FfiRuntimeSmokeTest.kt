@@ -8,8 +8,11 @@ import com.jerichofalls.core.FfiFilterType
 import com.jerichofalls.core.FfiPeqBand
 import com.jerichofalls.core.FfiPeqProfile
 import com.jerichofalls.core.computePeqResponseDb
+import com.jerichofalls.core.decryptVaultSnapshotJson
 import com.jerichofalls.core.deriveRelayCredentials
+import com.jerichofalls.core.encryptVaultSnapshotJson
 import com.jerichofalls.core.jerichoCoreVersion
+import com.jerichofalls.core.mergeVaultSnapshotsJson
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -59,6 +62,16 @@ class FfiRuntimeSmokeTest {
         val creds = deriveRelayCredentials(ByteArray(32) { 0x42 })
         assertEquals(64, creds.vaultId.length)
         assertEquals(64, creds.authToken.length)
+
+        val masterKey = ByteArray(32) { 0x11 }
+        val nonce = ByteArray(24) { 0x22 }
+        val emptySnapshot =
+            """{"schema_version":1,"peq_presets":{},"listener_profiles":{},"agents":{},"stats":{"buckets":{}}}"""
+        val blob = encryptVaultSnapshotJson(masterKey, nonce, emptySnapshot)
+        assertTrue(blob.size >= 4096)
+        val decrypted = decryptVaultSnapshotJson(masterKey, blob)
+        val merged = mergeVaultSnapshotsJson(emptySnapshot, decrypted)
+        assertTrue(merged.contains("\"schema_version\":1"))
     }
 
     @Test

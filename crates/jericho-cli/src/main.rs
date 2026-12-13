@@ -5,6 +5,7 @@
 //! RFCOMM directly on Linux (`AF_BLUETOOTH` / `BTPROTO_RFCOMM`), with offline
 //! `--replay` and `--dry-run` support for hardware-free testing and trace capture.
 
+mod media;
 mod sync_stats;
 mod transport;
 mod tui;
@@ -195,6 +196,8 @@ enum Command {
         #[arg(long)]
         data_dir: Option<PathBuf>,
     },
+    /// Inspect currently playing Linux MPRIS2 track metadata for Track-Aware EQ.
+    NowPlaying,
 }
 
 #[derive(Debug, Subcommand)]
@@ -421,6 +424,23 @@ async fn run(cli: Cli) -> i32 {
             }
             Err(err) => {
                 eprintln!("stats error: {err}");
+                1
+            }
+        },
+        Command::NowPlaying => match media::query_mpris_now_playing() {
+            Ok(Some(meta)) => {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&meta).unwrap_or_else(|_| format!("{meta:?}"))
+                );
+                0
+            }
+            Ok(None) => {
+                println!("No active MPRIS2 media player detected.");
+                0
+            }
+            Err(err) => {
+                eprintln!("media observer error: {err}");
                 1
             }
         },

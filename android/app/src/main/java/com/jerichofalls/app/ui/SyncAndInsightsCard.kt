@@ -29,8 +29,15 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.jerichofalls.app.data.ListeningInsightsStore
 import com.jerichofalls.app.media.TrackAwareMediaObserver
+import com.jerichofalls.app.voice.MultiAgentDispatcher
+import com.jerichofalls.app.voice.StoredAgentEndpoint
+import com.jerichofalls.core.FfiAgentEndpointConfig
+import com.jerichofalls.core.decryptVaultSnapshotJson
 import com.jerichofalls.core.deriveRelayCredentials
+import com.jerichofalls.core.encryptVaultSnapshotJson
+import com.jerichofalls.core.mergeVaultSnapshotsJson
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -43,6 +50,10 @@ private const val KEY_MASTER_HEX = "master_sync_key_hex"
 private const val KEY_RELAY_URL = "relay_base_url"
 private const val KEY_LAST_ETAG = "last_vault_etag"
 private const val KEY_LAST_SYNC_TS = "last_sync_epoch_sec"
+private const val KEY_LOCAL_VAULT_JSON = "local_vault_snapshot_json"
+
+private const val EMPTY_VAULT_JSON =
+    """{"schema_version":1,"peq_presets":{},"listener_profiles":{},"agents":{},"stats":{"buckets":{}}}"""
 
 private fun hexToBytesOrNull(hex: String): ByteArray? {
     val clean = hex.trim().replace(" ", "").replace("-", "")
@@ -73,11 +84,17 @@ fun SyncAndInsightsCard(modifier: Modifier = Modifier) {
     val prefs = remember { context.getSharedPreferences(SYNC_PREFS_NAME, Context.MODE_PRIVATE) }
 
     val scope = rememberCoroutineScope()
+    val insightsStore = remember { ListeningInsightsStore(context) }
+    val insights = remember { insightsStore.summary() }
     var storedKeyHex by remember { mutableStateOf(prefs.getString(KEY_MASTER_HEX, null)) }
     var relayUrl by remember { mutableStateOf(prefs.getString(KEY_RELAY_URL, "") ?: "") }
     var lastEtag by remember { mutableStateOf(prefs.getString(KEY_LAST_ETAG, null)) }
     var isSyncing by remember { mutableStateOf(false) }
     var pairInput by remember { mutableStateOf("") }
+    var agentNameInput by remember { mutableStateOf("") }
+    var agentUrlInput by remember { mutableStateOf("") }
+    var voiceTestInput by remember { mutableStateOf("") }
+    var savedAgents by remember { mutableStateOf(MultiAgentDispatcher.loadAgents(context)) }
     var feedback by remember { mutableStateOf<String?>(null) }
 
     val credentials = remember(storedKeyHex) {
@@ -181,8 +198,13 @@ fun SyncAndInsightsCard(modifier: Modifier = Modifier) {
                                             lastEtag?.let { et -> setRequestProperty("If-Match", et) }
                                         }
                                         try {
-                                            val payload = (prefs.getString("local_vault_blob_b64", "") ?: "").toByteArray()
-                                            conn.outputStream.use { it.write(payload) }
+                                            val masterBytes = storedKeyHex?.let { hexToBytesOrNull(it) }
+                                                ?: error("missing master sync key")
+                                            val nonce = ByteArray(24).also { SecureRandom().nextBytes(it) }
+                                            val localJson = prefs.getString(KEY_LOCAL_VAULT_JSON, null)
+                                                ?: EMPTY_VAULT_JSON
+                                            val ciphertext = encryptVaultSnapshotJson(masterBytes, nonce, localJson)
+                                            conn.outputStream.use { it.write(ciphertext) }
                                             val code = conn.responseCode
                                             val newEtag = conn.getHeaderField("ETag")
                                             if (code in 200..299) {
@@ -193,7 +215,7 @@ fun SyncAndInsightsCard(modifier: Modifier = Modifier) {
                                                         .putLong(KEY_LAST_SYNC_TS, System.currentTimeMillis() / 1000L)
                                                         .apply()
                                                 }
-                                                "Pushed blind blob to relay (HTTP $code)."
+                                                "Encrypted & pushed ${ciphertext.size} B vault (HTTP $code)."
                                             } else {
                                                 "Relay rejected push (HTTP $code)."
                                             }
@@ -230,14 +252,21 @@ fun SyncAndInsightsCard(modifier: Modifier = Modifier) {
                                         try {
                                             val code = conn.responseCode
                                             if (code == 200) {
+                                                val masterBytes = storedKeyHex?.let { hexToBytesOrNull(it) }
+                                                    ?: error("missing master sync key")
                                                 val bytes = conn.inputStream.use { it.readBytes() }
+                                                val remoteJson = decryptVaultSnapshotJson(masterBytes, bytes)
+                                                val localJson = prefs.getString(KEY_LOCAL_VAULT_JSON, null)
+                                                    ?: EMPTY_VAULT_JSON
+                                                val mergedJson = mergeVaultSnapshotsJson(localJson, remoteJson)
                                                 val etag = conn.getHeaderField("ETag")
                                                 lastEtag = etag
                                                 prefs.edit()
+                                                    .putString(KEY_LOCAL_VAULT_JSON, mergedJson)
                                                     .putString(KEY_LAST_ETAG, etag)
                                                     .putLong(KEY_LAST_SYNC_TS, System.currentTimeMillis() / 1000L)
                                                     .apply()
-                                                "Pulled ${bytes.size} B encrypted blob (ETag ${etag ?: "none"})."
+                                                "Decrypted & CRDT-merged ${bytes.size} B vault."
                                             } else {
                                                 "Relay returned HTTP $code."
                                             }
@@ -291,6 +320,117 @@ fun SyncAndInsightsCard(modifier: Modifier = Modifier) {
                 ) {
                     Text("Pair Device")
                 }
+            }
+
+            // Listening Insights Breakdown (Milestone 6).
+            Text(
+                text = formatSectionLabel("Listening Insights", style),
+                style = MaterialTheme.typography.labelMedium,
+                fontFamily = style.readoutFontFamily,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = if (insights.totalMinutes > 0L) {
+                    "Total: ${insights.totalMinutes} min · ANC ${insights.ancMinutes}m · Ambient ${insights.ambientMinutes}m · Off ${insights.offMinutes}m"
+                } else {
+                    "No connected listening minutes recorded yet."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                fontFamily = style.readoutFontFamily,
+            )
+
+            // Voice & Multi-Agent Webhook Bridge (Milestone 5).
+            Text(
+                text = formatSectionLabel("Voice & Multi-Agent Bridge", style),
+                style = MaterialTheme.typography.labelMedium,
+                fontFamily = style.readoutFontFamily,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedTextField(
+                    value = agentNameInput,
+                    onValueChange = { agentNameInput = it },
+                    label = { Text("Agent name") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                )
+                OutlinedTextField(
+                    value = agentUrlInput,
+                    onValueChange = { agentUrlInput = it },
+                    label = { Text("Webhook URL") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1.4f),
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedButton(
+                    onClick = {
+                        val name = agentNameInput.trim()
+                        val url = agentUrlInput.trim()
+                        if (name.isNotBlank() && url.startsWith("http")) {
+                            val next = savedAgents.filterNot { it.config.displayName.equals(name, true) } +
+                                StoredAgentEndpoint(
+                                    config = FfiAgentEndpointConfig(
+                                        agentId = name.lowercase().replace(" ", "_"),
+                                        displayName = name,
+                                        aliases = listOf(name.lowercase()),
+                                        callEndpoint = url,
+                                        messageEndpoint = url,
+                                        callEarbudPreAction = true,
+                                    ),
+                                )
+                            MultiAgentDispatcher.saveAgents(context, next)
+                            savedAgents = next
+                            agentNameInput = ""
+                            agentUrlInput = ""
+                            feedback = "Saved agent endpoint: $name"
+                        } else {
+                            feedback = "Enter an agent name and http(s) webhook URL."
+                        }
+                    },
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text("Add Agent (${savedAgents.size})")
+                }
+                OutlinedButton(
+                    onClick = {
+                        scope.launch { MultiAgentDispatcher.playMinimalistChime(ascending = true) }
+                        feedback = "Played stereo A2DP minimalist chime."
+                    },
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text("Test Chime")
+                }
+            }
+            OutlinedTextField(
+                value = voiceTestInput,
+                onValueChange = { voiceTestInput = it },
+                label = { Text("Test utterance (e.g. \"message Jarvis hello\")") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedButton(
+                enabled = voiceTestInput.isNotBlank(),
+                onClick = {
+                    val text = voiceTestInput.trim()
+                    scope.launch {
+                        val (_, summary) = MultiAgentDispatcher.routeAndDispatch(
+                            context = context,
+                            transcript = text,
+                            presetNames = emptyList(),
+                        )
+                        feedback = summary
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text("Route Utterance")
             }
 
             // Track-Aware EQ & Listening Insights (MediaSession-only opt-in).

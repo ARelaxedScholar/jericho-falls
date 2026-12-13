@@ -1200,6 +1200,47 @@ pub fn derive_relay_credentials(
     Ok(jericho_core::derive_relay_credentials(&master_key_bytes)?.into())
 }
 
+/// Encrypt a JSON-encoded `SyncVaultSnapshot` using `HKDF-SHA256` +
+/// `XChaCha20-Poly1305` with 4 KB padding and a caller-supplied 24-byte nonce.
+#[uniffi::export]
+pub fn encrypt_vault_snapshot_json(
+    master_key_bytes: Vec<u8>,
+    nonce_bytes: Vec<u8>,
+    snapshot_json: String,
+) -> Result<Vec<u8>, JerichoError> {
+    Ok(jericho_core::vault::encrypt_vault_snapshot_json(
+        &master_key_bytes,
+        &nonce_bytes,
+        &snapshot_json,
+    )?)
+}
+
+/// Decrypt an authenticated `XChaCha20-Poly1305` vault blob back into a
+/// JSON-encoded `SyncVaultSnapshot`.
+#[uniffi::export]
+pub fn decrypt_vault_snapshot_json(
+    master_key_bytes: Vec<u8>,
+    ciphertext: Vec<u8>,
+) -> Result<String, JerichoError> {
+    Ok(jericho_core::vault::decrypt_vault_snapshot_json(
+        &master_key_bytes,
+        &ciphertext,
+    )?)
+}
+
+/// Deterministically CRDT-merge two JSON-encoded `SyncVaultSnapshot`s
+/// (associative, commutative, idempotent per Verus `e2ee_crdt` proof).
+#[uniffi::export]
+pub fn merge_vault_snapshots_json(
+    local_json: String,
+    remote_json: String,
+) -> Result<String, JerichoError> {
+    Ok(jericho_core::vault::merge_vault_snapshots_json(
+        &local_json,
+        &remote_json,
+    )?)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

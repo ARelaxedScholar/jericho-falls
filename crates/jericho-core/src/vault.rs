@@ -357,6 +357,51 @@ pub fn decrypt_and_merge_vault(
     Ok(merge_snapshots(local, &remote))
 }
 
+/// Encrypt a JSON-serialized [`SyncVaultSnapshot`] into an authenticated 4 KB-padded blob.
+///
+/// # Errors
+///
+/// Returns [`CryptoError`] on invalid JSON, key/nonce length, or encryption failure.
+pub fn encrypt_vault_snapshot_json(
+    master_key: &[u8],
+    nonce: &[u8],
+    snapshot_json: &str,
+) -> Result<Vec<u8>, CryptoError> {
+    let snapshot: SyncVaultSnapshot = serde_json::from_str(snapshot_json)
+        .map_err(|err| CryptoError::EncodingFailed(err.to_string()))?;
+    encrypt_vault_snapshot(master_key, nonce, &snapshot)
+}
+
+/// Decrypt an authenticated vault blob into a JSON-serialized [`SyncVaultSnapshot`].
+///
+/// # Errors
+///
+/// Returns [`CryptoError`] on authentication failure or serialization failure.
+pub fn decrypt_vault_snapshot_json(
+    master_key: &[u8],
+    ciphertext: &[u8],
+) -> Result<String, CryptoError> {
+    let snapshot = decrypt_vault_snapshot(master_key, ciphertext)?;
+    serde_json::to_string(&snapshot).map_err(|err| CryptoError::EncodingFailed(err.to_string()))
+}
+
+/// Deterministically CRDT-merge two JSON-serialized [`SyncVaultSnapshot`]s.
+///
+/// # Errors
+///
+/// Returns [`CryptoError::EncodingFailed`] on malformed JSON.
+pub fn merge_vault_snapshots_json(
+    local_json: &str,
+    remote_json: &str,
+) -> Result<String, CryptoError> {
+    let local: SyncVaultSnapshot = serde_json::from_str(local_json)
+        .map_err(|err| CryptoError::EncodingFailed(err.to_string()))?;
+    let remote: SyncVaultSnapshot = serde_json::from_str(remote_json)
+        .map_err(|err| CryptoError::EncodingFailed(err.to_string()))?;
+    let merged = merge_snapshots(&local, &remote);
+    serde_json::to_string(&merged).map_err(|err| CryptoError::EncodingFailed(err.to_string()))
+}
+
 #[cfg(test)]
 mod tests {
     use proptest::prelude::*;

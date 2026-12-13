@@ -737,11 +737,17 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_jericho_ffi_checksum_func_compute_peq_response_db(
     ): Int
+    external fun uniffi_jericho_ffi_checksum_func_decrypt_vault_snapshot_json(
+    ): Int
     external fun uniffi_jericho_ffi_checksum_func_derive_relay_credentials(
+    ): Int
+    external fun uniffi_jericho_ffi_checksum_func_encrypt_vault_snapshot_json(
     ): Int
     external fun uniffi_jericho_ffi_checksum_func_fit_composite_to_hardware_bands(
     ): Int
     external fun uniffi_jericho_ffi_checksum_func_jericho_core_version(
+    ): Int
+    external fun uniffi_jericho_ffi_checksum_func_merge_vault_snapshots_json(
     ): Int
     external fun uniffi_jericho_ffi_checksum_func_parse_autoeq_txt(
     ): Int
@@ -890,11 +896,17 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_jericho_ffi_fn_func_compute_peq_response_db(`profile`: RustBuffer.ByValue,`frequenciesHz`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
+    external fun uniffi_jericho_ffi_fn_func_decrypt_vault_snapshot_json(`masterKeyBytes`: RustBuffer.ByValue,`ciphertext`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
     external fun uniffi_jericho_ffi_fn_func_derive_relay_credentials(`masterKeyBytes`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_jericho_ffi_fn_func_encrypt_vault_snapshot_json(`masterKeyBytes`: RustBuffer.ByValue,`nonceBytes`: RustBuffer.ByValue,`snapshotJson`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_jericho_ffi_fn_func_fit_composite_to_hardware_bands(`virtualLayers`: RustBuffer.ByValue,`maxHardwareBands`: Byte,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_jericho_ffi_fn_func_jericho_core_version(uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_jericho_ffi_fn_func_merge_vault_snapshots_json(`localJson`: RustBuffer.ByValue,`remoteJson`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_jericho_ffi_fn_func_parse_autoeq_txt(`rawText`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
@@ -1031,13 +1043,22 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_jericho_ffi_checksum_func_compute_peq_response_db() and 0xFFFF) != 2386) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_jericho_ffi_checksum_func_decrypt_vault_snapshot_json() and 0xFFFF) != 24959) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_jericho_ffi_checksum_func_derive_relay_credentials() and 0xFFFF) != 51560) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_jericho_ffi_checksum_func_encrypt_vault_snapshot_json() and 0xFFFF) != 19595) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_jericho_ffi_checksum_func_fit_composite_to_hardware_bands() and 0xFFFF) != 10522) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_jericho_ffi_checksum_func_jericho_core_version() and 0xFFFF) != 15571) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_jericho_ffi_checksum_func_merge_vault_snapshots_json() and 0xFFFF) != 51464) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_jericho_ffi_checksum_func_parse_autoeq_txt() and 0xFFFF) != 35576) {
@@ -4876,6 +4897,23 @@ public object FfiConverterSequenceTypeFfiSessionEffect: FfiConverterRustBuffer<L
     
 
         /**
+         * Decrypt an authenticated `XChaCha20-Poly1305` vault blob back into a
+         * JSON-encoded `SyncVaultSnapshot`.
+         */
+    @Throws(JerichoException::class) fun `decryptVaultSnapshotJson`(`masterKeyBytes`: kotlin.ByteArray, `ciphertext`: kotlin.ByteArray): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCallWithError(JerichoException) { _status ->
+    UniffiLib.uniffi_jericho_ffi_fn_func_decrypt_vault_snapshot_json(
+    
+        
+        FfiConverterByteArray.lower(`masterKeyBytes`),
+        FfiConverterByteArray.lower(`ciphertext`),_status)
+}
+    )
+    }
+    
+
+        /**
          * Derive relay credentials (`vault_id` + `auth_token`, never `enc_key`) from a
          * 32-byte master sync key.
          */
@@ -4886,6 +4924,24 @@ public object FfiConverterSequenceTypeFfiSessionEffect: FfiConverterRustBuffer<L
     
         
         FfiConverterByteArray.lower(`masterKeyBytes`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * Encrypt a JSON-encoded `SyncVaultSnapshot` using `HKDF-SHA256` +
+         * `XChaCha20-Poly1305` with 4 KB padding and a caller-supplied 24-byte nonce.
+         */
+    @Throws(JerichoException::class) fun `encryptVaultSnapshotJson`(`masterKeyBytes`: kotlin.ByteArray, `nonceBytes`: kotlin.ByteArray, `snapshotJson`: kotlin.String): kotlin.ByteArray {
+            return FfiConverterByteArray.lift(
+    uniffiRustCallWithError(JerichoException) { _status ->
+    UniffiLib.uniffi_jericho_ffi_fn_func_encrypt_vault_snapshot_json(
+    
+        
+        FfiConverterByteArray.lower(`masterKeyBytes`),
+        FfiConverterByteArray.lower(`nonceBytes`),
+        FfiConverterString.lower(`snapshotJson`),_status)
 }
     )
     }
@@ -4914,6 +4970,23 @@ public object FfiConverterSequenceTypeFfiSessionEffect: FfiConverterRustBuffer<L
     UniffiLib.uniffi_jericho_ffi_fn_func_jericho_core_version(
     
         _status)
+}
+    )
+    }
+    
+
+        /**
+         * Deterministically CRDT-merge two JSON-encoded `SyncVaultSnapshot`s
+         * (associative, commutative, idempotent per Verus `e2ee_crdt` proof).
+         */
+    @Throws(JerichoException::class) fun `mergeVaultSnapshotsJson`(`localJson`: kotlin.String, `remoteJson`: kotlin.String): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCallWithError(JerichoException) { _status ->
+    UniffiLib.uniffi_jericho_ffi_fn_func_merge_vault_snapshots_json(
+    
+        
+        FfiConverterString.lower(`localJson`),
+        FfiConverterString.lower(`remoteJson`),_status)
 }
     )
     }
