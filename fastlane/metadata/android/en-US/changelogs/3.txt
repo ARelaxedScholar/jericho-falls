@@ -1,0 +1,5 @@
+- Full MOONDROP Pudding (fw 3.5.6) support: 3-way battery with Case, 5-band hardware PEQ, ANC V2, Gain, Multipoint, and Indicator LED
+- Golden Ages 2 (GA 2) GAIA V3 BLE GATT + automatic LE random-address discovery
+- Transparent 10-band PEQ editor with auto-refit or Android DynamicsProcessing software mode
+- Swipeable Studio Hi-Fi UI with custom vector bud/case art, live mini EQ sparkline, and 14 Themify themes
+- 1-Tap Lightspeed Auto-Mapper, Zero-Knowledge E2EE Vault Sync, Listening Insights, Multi-Agent Voice Bridge, and optional Edge AI Companion

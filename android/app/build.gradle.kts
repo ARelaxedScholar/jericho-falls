@@ -21,11 +21,35 @@ android {
         }
     }
 
+    val keystorePath = System.getenv("JERICHO_KEYSTORE_PATH")
+    val keystorePassword = System.getenv("JERICHO_KEYSTORE_PASSWORD")
+    val keyAliasName = System.getenv("JERICHO_KEY_ALIAS")
+    val keyPasswordValue = System.getenv("JERICHO_KEY_PASSWORD")
+    val hasReleaseSigning = !keystorePath.isNullOrBlank() &&
+        !keystorePassword.isNullOrBlank() &&
+        !keyAliasName.isNullOrBlank() &&
+        !keyPasswordValue.isNullOrBlank() &&
+        file(keystorePath).exists()
+
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = file(keystorePath!!)
+                storePassword = keystorePassword
+                keyAlias = keyAliasName
+                keyPassword = keyPasswordValue
+            }
+        }
+    }
+
     buildTypes {
         release {
             // SPEC §3.3 — enforce < 5 MB base APK ceiling via R8 + resource shrinking.
             isMinifyEnabled = true
             isShrinkResources = true
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",

@@ -6,6 +6,8 @@
 *.apk
 *.aab
 *.so
+*.jks
+*.keystore
 bugreport*.zip
 btsnoop*
 trace.json

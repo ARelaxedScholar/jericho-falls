@@ -1,0 +1,10 @@
+Jericho Falls is a fast, clean-room, open-source companion app for Moondrop wireless earbuds (Space Travel 2, MOONDROP Pudding, Golden Ages 2, and more). No accounts, no telemetry, no ads, and under 5 MB.
+
+Key Features:
+- Onboard Hardware Parametric EQ (5-band hardware DSP + transparent 10-band editor with auto-refit or optional Android DynamicsProcessing software mode)
+- 3-Layer Non-Destructive DSP: 60-second Ear Calibration + Hardware PEQ with Undo + ISO 226:2023 Dynamic Low-Volume Loudness
+- AutoEq .txt import and export with deterministic biquad curve refitting
+- Daily hardware controls: Left / Right / Case battery, ANC / Ambient / Off switching, Hardware Gain, Dual-Device Multipoint, and Indicator LED
+- Home Screen Widget, Quick Settings Tile, and 14 customizable Themify themes
+- Optional Zero-Knowledge E2EE Sync (XChaCha20-Poly1305) and 1-Tap Lightspeed Device Auto-Mapper
+- Pure Rust core with formal Verus verification under MIT OR Apache-2.0
