@@ -479,8 +479,8 @@ fn verified_cases() -> Vec<VerifiedCase> {
         ),
         VerifiedCase::new(
             "§1.4",
-            "PEQ band count (unverified on RFCOMM)",
-            "None",
+            "PEQ band count (verified 5-band on ST2 RFCOMM firmware 1.6.0)",
+            "Some(5)",
             format!("{:?}", DeviceProfile::SpaceTravel2Rfcomm.peq_band_count()),
         ),
         // §2A.1 ST2 RFCOMM envelope.
@@ -511,7 +511,7 @@ fn verified_cases() -> Vec<VerifiedCase> {
         VerifiedCase::new(
             "§2A.1",
             "Max verified payload length",
-            "5",
+            "39",
             SpaceTravel2RfcommCodec::MAX_VERIFIED_PAYLOAD_LEN.to_string(),
         ),
         VerifiedCase::new(
@@ -998,7 +998,7 @@ fn unverified_cases() -> Vec<UnverifiedCase> {
             field::ST2_RF_PAYLOAD_LEN,
             move || {
                 codec
-                    .decode_frame(&hex("FF 04 00 27 00 1D 0A 06"))
+                    .decode_frame(&hex("FF 04 00 28 00 1D 0A 06"))
                     .map(|_| ())
             },
         );
@@ -1031,16 +1031,6 @@ fn unverified_cases() -> Vec<UnverifiedCase> {
                     .map(|_| ())
             },
         );
-        {
-            let profile = vector_3_profile();
-            push(
-                &mut cases,
-                "§2A.3",
-                "39-Byte PEQ Payload",
-                field::PEQ_PACKING,
-                move || codec.encode_apply_peq(&profile).map(|_| ()),
-            );
-        }
         push(
             &mut cases,
             "§2A.3",
@@ -1503,7 +1493,7 @@ fn space_travel2_rfcomm_rejects_malformed_frames() {
         Err(ProtocolError::UnverifiedProtocolField(field::ST2_RF_FLAGS))
     );
     assert_eq!(
-        codec.decode_frame(&hex("FF 04 00 27 00 1D 0A 06")),
+        codec.decode_frame(&hex("FF 04 00 28 00 1D 0A 06")),
         Err(ProtocolError::UnverifiedProtocolField(
             field::ST2_RF_PAYLOAD_LEN
         ))
@@ -1514,16 +1504,15 @@ fn space_travel2_rfcomm_rejects_malformed_frames() {
             field::ST2_RF_PAYLOAD_LEN
         ))
     );
-    // Observed long-payload lengths (21 and 29 bytes; packets 1491 / 1583)
-    // exceed the verified 0..=5 decoder envelope and fail closed.
+    // Lengths above the verified 39-byte PEQ payload envelope fail closed.
     assert_eq!(
-        codec.decode_frame(&hex("FF 04 00 15 00 1D 1A 01")),
+        codec.decode_frame(&hex("FF 04 00 40 00 1D 1A 01")),
         Err(ProtocolError::UnverifiedProtocolField(
             field::ST2_RF_PAYLOAD_LEN
         ))
     );
     assert_eq!(
-        codec.decode_frame(&hex("FF 04 00 1D 00 1D 1A 01")),
+        codec.decode_frame(&hex("FF 04 00 50 00 1D 1A 01")),
         Err(ProtocolError::UnverifiedProtocolField(
             field::ST2_RF_PAYLOAD_LEN
         ))
@@ -1651,8 +1640,44 @@ fn space_travel2_rfcomm_profile_is_explicit_and_preserves_existing_paths() {
     assert_eq!(profile.transport(), Transport::ClassicRfcomm);
     assert_eq!(profile.protocol_id(), SpaceTravel2RfcommCodec::PROTOCOL_ID);
     assert!(profile.requires_classic_rfcomm());
-    assert_eq!(profile.peq_band_count(), None);
+    assert_eq!(profile.peq_band_count(), Some(5));
     assert!(DeviceProfile::ALL.contains(&profile));
+
+    // Hardware-verified 39-byte 5-band PEQ golden capture (firmware 1.6.0):
+    // Preamp -3.1 dB (FF 46), Band 0: 60 Hz Q 0.30 +3.0 dB, Band 1: 1500 Hz Q 0.60 -1.5 dB,
+    // Band 2: 7000 Hz Q 0.90 +1.5 dB, Band 3: 3560 Hz Q 0.707 0 dB, Band 4: 20000 Hz Q 0.707 0 dB.
+    let golden_readback = hex(
+        "FF 04 00 27 00 1D 0B 05 \
+         00 04 FF 46 \
+         00 3C 04 CC 00 00 B4 \
+         05 DC 09 99 00 FF A6 \
+         1B 58 0E 66 00 00 5A \
+         0D E8 0B 4F 00 00 00 \
+         4E 20 0B 4F 00 00 00",
+    );
+    let decoded = st2_rf()
+        .decode_frame(&golden_readback)
+        .expect("decode verified 0B 05 39-byte PEQ read-back");
+    let Some(ProtocolEvent::PeqReadBack(raw_39)) = decoded else {
+        panic!("expected PeqReadBack, got {decoded:?}");
+    };
+    let unpacked = jericho_core::unpack_peq_39_bytes(&raw_39).expect("unpack 39 bytes");
+    assert!((unpacked.preamp_db - (-3.1)).abs() < 0.02);
+    assert_eq!(unpacked.bands.len(), 5);
+    assert_eq!(unpacked.bands[0].freq_hz, 60);
+    assert!((unpacked.bands[0].gain_db - 3.0).abs() < 0.02);
+    assert_eq!(unpacked.bands[1].freq_hz, 1500);
+    assert!((unpacked.bands[1].gain_db - (-1.5)).abs() < 0.02);
+    assert_eq!(unpacked.bands[2].freq_hz, 7000);
+    assert!((unpacked.bands[2].gain_db - 1.5).abs() < 0.02);
+
+    let pipeline = st2_rf()
+        .encode_apply_peq(&unpacked)
+        .expect("encode verified 3-step PEQ write pipeline");
+    assert_eq!(pipeline.len(), 3);
+    assert_eq!(spaced_hex(&pipeline[0]), "FF 04 00 01 00 1D 0A 03 3F");
+    assert_eq!(pipeline[1].len(), 8 + 39);
+    assert_eq!(spaced_hex(&pipeline[2]), "FF 04 00 02 00 1D 0A 05 00 04");
 
     // Existing paths must remain byte-for-byte identical.
     assert_eq!(

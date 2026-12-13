@@ -9,8 +9,15 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Build
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
@@ -25,6 +32,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
 import com.jerichofalls.app.bluetooth.RfcommTransport
@@ -42,17 +50,19 @@ import com.jerichofalls.core.FfiGainLevel
 import com.jerichofalls.core.FfiListenerCalibrationProfile
 import com.jerichofalls.core.FfiSessionInput
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
  * Thin Compose host (`SPEC.md` §3.1, §5.1).
  *
- * Adheres to the Lightspeed Principle: zero blocking I/O on startup; all
- * Bluetooth RFCOMM traffic executes off the main thread on `Dispatchers.IO`.
+ * Lightspeed Principle: edge-to-edge Material 3 UI, zero blocking I/O on startup,
+ * smart Moondrop-only filtering with automatic RFCOMM connect on launch.
  */
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
         setContent {
             JerichoTheme {
                 JerichoAppShell()
@@ -61,12 +71,28 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private enum class AppTab(val label: String) {
-    Dashboard("Home"),
-    Eq("PEQ"),
-    Calibration("Ear Quiz"),
-    ProtocolLab("Lab"),
+private enum class AppTab(val label: String, val icon: ImageVector) {
+    Dashboard("Home", Icons.Rounded.Home),
+    Eq("PEQ", Icons.Rounded.Edit),
+    Calibration("Ear Quiz", Icons.Rounded.Person),
+    ProtocolLab("Lab", Icons.Rounded.Build),
 }
+
+private val MOONDROP_NAME_MARKERS = listOf(
+    "space travel",
+    "moondrop",
+    "golden ages",
+    "robin",
+    "ultrasonic",
+    "pudding",
+    "neko",
+    "moca",
+    "sparks",
+    "alice",
+)
+
+private fun isLikelyMoondrop(name: String): Boolean =
+    MOONDROP_NAME_MARKERS.any { marker -> name.contains(marker, ignoreCase = true) }
 
 @SuppressLint("MissingPermission")
 @Composable
@@ -76,9 +102,12 @@ private fun JerichoAppShell() {
 
     val session = remember { DeviceSession(FfiDeviceProfile.SPACE_TRAVEL2_RFCOMM, 1u) }
     var sessionState by remember { mutableStateOf(session.currentState()) }
-    var connectionStatus by remember { mutableStateOf("Tap a paired Space Travel device to connect") }
-    var bondedDevices by remember { mutableStateOf<List<BondedDeviceItem>>(emptyList()) }
+    var activeDeviceName by remember { mutableStateOf("Space Travel 2") }
+    var isConnected by remember { mutableStateOf(false) }
+    var connectionStatus by remember { mutableStateOf("Searching for Moondrop earbuds...") }
+    var allBondedDevices by remember { mutableStateOf<List<BondedDeviceItem>>(emptyList()) }
     var hasBtPermission by remember { mutableStateOf(checkBluetoothPermissions(context)) }
+    var autoConnectAttempted by remember { mutableStateOf(false) }
     var selectedTabIndex by remember { mutableIntStateOf(0) }
     var activeListener by remember { mutableStateOf<FfiListenerCalibrationProfile?>(null) }
 
@@ -95,34 +124,48 @@ private fun JerichoAppShell() {
         }
     }
 
-    fun refreshBondedDevices() {
+    fun connectTo(device: BondedDeviceItem) {
+        val transport = rfcommTransport ?: return
+        activeDeviceName = device.name
+        connectionStatus = "Connecting to ${device.name}..."
+        scope.launch(Dispatchers.IO) { transport.connect(device.address) }
+    }
+
+    fun refreshBondedDevices(allowAutoConnect: Boolean) {
         val adapter = btAdapter
         if (!hasBtPermission || adapter == null) {
-            bondedDevices = emptyList()
+            allBondedDevices = emptyList()
+            connectionStatus = "Bluetooth permission required"
             return
         }
         val items = runCatching {
             adapter.bondedDevices.orEmpty()
                 .map { dev ->
+                    val name = dev.name ?: "Unnamed Device"
                     BondedDeviceItem(
-                        name = dev.name ?: "Unnamed Device",
+                        name = name,
                         address = dev.address,
+                        isMoondrop = isLikelyMoondrop(name),
                     )
                 }
-                .sortedByDescending { item ->
-                    item.name.contains("space travel", ignoreCase = true) ||
-                        item.name.contains("moondrop", ignoreCase = true) ||
-                        item.name.contains("golden ages", ignoreCase = true)
-                }
+                .sortedWith(compareByDescending<BondedDeviceItem> { it.isMoondrop }.thenBy { it.name })
         }.getOrDefault(emptyList())
-        bondedDevices = items
+        allBondedDevices = items
+
+        val firstMoondrop = items.firstOrNull { it.isMoondrop }
+        if (allowAutoConnect && !autoConnectAttempted && firstMoondrop != null) {
+            autoConnectAttempted = true
+            connectTo(firstMoondrop)
+        } else if (firstMoondrop == null && !isConnected) {
+            connectionStatus = "No paired Moondrop earbuds found"
+        }
     }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions(),
     ) { results ->
         hasBtPermission = results.values.all { it } || checkBluetoothPermissions(context)
-        refreshBondedDevices()
+        refreshBondedDevices(allowAutoConnect = true)
     }
 
     LaunchedEffect(Unit) {
@@ -134,7 +177,7 @@ private fun JerichoAppShell() {
                 ),
             )
         } else {
-            refreshBondedDevices()
+            refreshBondedDevices(allowAutoConnect = true)
         }
     }
 
@@ -145,15 +188,17 @@ private fun JerichoAppShell() {
             when (event) {
                 is TransportEvent.Connecting -> {
                     session.step(FfiSessionInput.TransportConnecting(event.transport))
-                    connectionStatus = "Connecting over RFCOMM..."
+                    isConnected = false
+                    connectionStatus = "Connecting..."
                 }
                 is TransportEvent.Connected -> {
                     session.step(FfiSessionInput.TransportConnected(event.transport))
-                    connectionStatus = "Connected, querying battery..."
+                    connectionStatus = "Handshaking..."
                 }
                 is TransportEvent.HandshakeReady -> {
                     session.step(FfiSessionInput.HandshakeVerified(event.transport))
-                    connectionStatus = "Connected (Space Travel 2 RFCOMM)"
+                    isConnected = true
+                    connectionStatus = "Connected"
                     runCatching { session.encodeQueryBattery() }
                         .onSuccess { query ->
                             scope.launch(Dispatchers.IO) { transport.send(query) }
@@ -161,14 +206,12 @@ private fun JerichoAppShell() {
                 }
                 is TransportEvent.FrameReceived -> {
                     runCatching { session.onFrameReceived(event.payload) }
-                        .onFailure { err ->
-                            connectionStatus = "Frame decode: ${err.message}"
-                        }
                 }
                 is TransportEvent.Disconnected -> {
                     val status = event.status.coerceIn(0, 255).toUByte()
                     session.step(FfiSessionInput.TransportDisconnected(event.transport, status))
-                    connectionStatus = "Disconnected (status=${event.status})"
+                    isConnected = false
+                    connectionStatus = "Disconnected"
                 }
             }
             sessionState = session.currentState()
@@ -191,7 +234,7 @@ private fun JerichoAppShell() {
                     NavigationBarItem(
                         selected = selectedTabIndex == index,
                         onClick = { selectedTabIndex = index },
-                        icon = { Text(tab.label.take(2).uppercase()) },
+                        icon = { Icon(tab.icon, contentDescription = tab.label) },
                         label = { Text(tab.label) },
                     )
                 }
@@ -203,9 +246,11 @@ private fun JerichoAppShell() {
             AppTab.Dashboard -> DashboardScreen(
                 session = session,
                 sessionState = sessionState,
+                deviceName = activeDeviceName,
+                isConnected = isConnected,
                 connectionStatus = connectionStatus,
                 hasBtPermission = hasBtPermission,
-                bondedDevices = bondedDevices,
+                bondedDevices = allBondedDevices,
                 activeListener = activeListener,
                 onRequestPermissions = {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -217,50 +262,28 @@ private fun JerichoAppShell() {
                         )
                     }
                 },
-                onRefreshDevices = { refreshBondedDevices() },
-                onConnectDevice = { address ->
-                    val transport = rfcommTransport
-                    if (transport == null) {
-                        connectionStatus = "Bluetooth adapter unavailable"
-                    } else {
-                        scope.launch(Dispatchers.IO) { transport.connect(address) }
-                    }
-                },
+                onRefreshDevices = { refreshBondedDevices(allowAutoConnect = false) },
+                onConnectDevice = { device -> connectTo(device) },
                 onQueryBattery = {
                     val transport = rfcommTransport ?: return@DashboardScreen
                     runCatching { session.encodeQueryBattery() }
                         .onSuccess { frame ->
-                            scope.launch(Dispatchers.IO) {
-                                transport.send(frame).onFailure { err ->
-                                    connectionStatus = "Send failed: ${err.message}"
-                                }
-                            }
+                            scope.launch(Dispatchers.IO) { transport.send(frame) }
                         }
-                        .onFailure { err -> connectionStatus = "Encode failed: ${err.message}" }
                 },
                 onSetAnc = { mode: FfiAncMode ->
                     val transport = rfcommTransport ?: return@DashboardScreen
                     runCatching { session.encodeSetAncMode(mode) }
                         .onSuccess { frame ->
-                            scope.launch(Dispatchers.IO) {
-                                transport.send(frame)
-                                    .onSuccess { connectionStatus = "ANC set to ${mode.name}" }
-                                    .onFailure { err -> connectionStatus = "Send failed: ${err.message}" }
-                            }
+                            scope.launch(Dispatchers.IO) { transport.send(frame) }
                         }
-                        .onFailure { err -> connectionStatus = "Fail-closed: ${err.message}" }
                 },
                 onSetGain = { level: FfiGainLevel ->
                     val transport = rfcommTransport ?: return@DashboardScreen
                     runCatching { session.encodeSetGain(level) }
                         .onSuccess { frame ->
-                            scope.launch(Dispatchers.IO) {
-                                transport.send(frame)
-                                    .onSuccess { connectionStatus = "Gain set to ${level.name}" }
-                                    .onFailure { err -> connectionStatus = "Send failed: ${err.message}" }
-                            }
+                            scope.launch(Dispatchers.IO) { transport.send(frame) }
                         }
-                        .onFailure { err -> connectionStatus = "Fail-closed: ${err.message}" }
                 },
                 onStateChanged = { sessionState = session.currentState() },
                 onOpenCalibration = { selectedTabIndex = AppTab.Calibration.ordinal },
@@ -269,6 +292,16 @@ private fun JerichoAppShell() {
             AppTab.Eq -> PeqEditorScreen(
                 session = session,
                 activeListener = activeListener,
+                isConnected = isConnected,
+                onSendPeqFrames = { frames ->
+                    val transport = rfcommTransport ?: return@PeqEditorScreen
+                    scope.launch(Dispatchers.IO) {
+                        for (frame in frames) {
+                            transport.send(frame)
+                            delay(100L)
+                        }
+                    }
+                },
                 modifier = modifier,
             )
             AppTab.Calibration -> CalibrationQuizScreen(

@@ -759,6 +759,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_jericho_ffi_checksum_method_devicesession_current_state(
     ): Int
+    external fun uniffi_jericho_ffi_checksum_method_devicesession_encode_apply_composite_eq(
+    ): Int
     external fun uniffi_jericho_ffi_checksum_method_devicesession_encode_query_battery(
     ): Int
     external fun uniffi_jericho_ffi_checksum_method_devicesession_encode_set_anc_mode(
@@ -819,6 +821,8 @@ internal object UniffiLib {
     external fun uniffi_jericho_ffi_fn_method_devicesession_apply_peq_delta(`ptr`: Long,`delta`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_jericho_ffi_fn_method_devicesession_current_state(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_jericho_ffi_fn_method_devicesession_encode_apply_composite_eq(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_jericho_ffi_fn_method_devicesession_encode_query_battery(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
@@ -1018,6 +1022,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_jericho_ffi_checksum_method_devicesession_current_state() and 0xFFFF) != 27063) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_jericho_ffi_checksum_method_devicesession_encode_apply_composite_eq() and 0xFFFF) != 25910) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_jericho_ffi_checksum_method_devicesession_encode_query_battery() and 0xFFFF) != 16268) {
@@ -1533,6 +1540,13 @@ public interface DeviceSessionInterface {
     fun `currentState`(): FfiSessionState
     
     /**
+     * Refit the 3-layer composite EQ to the device's verified hardware band cap,
+     * advance the verified state machine, and encode the ordered 3-step wire
+     * frames (`0A 03 3F` -> `0A 06 <39 bytes>` -> `0A 05 00 04`).
+     */
+    fun `encodeApplyCompositeEq`(): FfiApplyEqPackets
+    
+    /**
      * Encode a battery query frame for this session's active device profile.
      */
     fun `encodeQueryBattery`(): kotlin.ByteArray
@@ -1757,6 +1771,25 @@ open class DeviceSession: Disposable, AutoCloseable, DeviceSessionInterface
     callWithHandle {
     uniffiRustCallWithError(JerichoException) { _status ->
     UniffiLib.uniffi_jericho_ffi_fn_method_devicesession_current_state(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Refit the 3-layer composite EQ to the device's verified hardware band cap,
+     * advance the verified state machine, and encode the ordered 3-step wire
+     * frames (`0A 03 3F` -> `0A 06 <39 bytes>` -> `0A 05 00 04`).
+     */
+    @Throws(JerichoException::class)override fun `encodeApplyCompositeEq`(): FfiApplyEqPackets {
+            return FfiConverterTypeFfiApplyEqPackets.lift(
+    callWithHandle {
+    uniffiRustCallWithError(JerichoException) { _status ->
+    UniffiLib.uniffi_jericho_ffi_fn_method_devicesession_encode_apply_composite_eq(
         it,
         _status)
 }
@@ -2069,6 +2102,47 @@ public object FfiConverterTypeFfiAgentEndpointConfig: FfiConverterRustBuffer<Ffi
             FfiConverterOptionalString.write(value.`callEndpoint`, buf)
             FfiConverterOptionalString.write(value.`messageEndpoint`, buf)
             FfiConverterBoolean.write(value.`callEarbudPreAction`, buf)
+    }
+}
+
+
+
+/**
+ * Composed EQ result paired with the exact ordered wire frames (`0A 03` -> `0A 06` -> `0A 05`).
+ */
+data class FfiApplyEqPackets (
+    var `composite`: FfiCompositeEqResult
+    , 
+    var `frames`: List<kotlin.ByteArray>
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiApplyEqPackets: FfiConverterRustBuffer<FfiApplyEqPackets> {
+    override fun read(buf: ByteBuffer): FfiApplyEqPackets {
+        return FfiApplyEqPackets(
+            FfiConverterTypeFfiCompositeEqResult.read(buf),
+            FfiConverterSequenceByteArray.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FfiApplyEqPackets) = (
+            FfiConverterTypeFfiCompositeEqResult.allocationSize(value.`composite`) +
+            FfiConverterSequenceByteArray.allocationSize(value.`frames`)
+    )
+
+    override fun write(value: FfiApplyEqPackets, buf: ByteBuffer) {
+            FfiConverterTypeFfiCompositeEqResult.write(value.`composite`, buf)
+            FfiConverterSequenceByteArray.write(value.`frames`, buf)
     }
 }
 
@@ -4030,6 +4104,34 @@ public object FfiConverterSequenceString: FfiConverterRustBuffer<List<kotlin.Str
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterString.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceByteArray: FfiConverterRustBuffer<List<kotlin.ByteArray>> {
+    override fun read(buf: ByteBuffer): List<kotlin.ByteArray> {
+        val len = buf.getInt()
+        return List<kotlin.ByteArray>(len) {
+            FfiConverterByteArray.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<kotlin.ByteArray>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterByteArray.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<kotlin.ByteArray>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterByteArray.write(it, buf)
         }
     }
 }

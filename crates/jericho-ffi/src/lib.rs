@@ -602,6 +602,13 @@ pub struct FfiApplyEqResult {
     pub effects: Vec<FfiSessionEffect>,
 }
 
+/// Composed EQ result paired with the exact ordered wire frames (`0A 03` -> `0A 06` -> `0A 05`).
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct FfiApplyEqPackets {
+    pub composite: FfiCompositeEqResult,
+    pub frames: Vec<Vec<u8>>,
+}
+
 /// Thread-safe UniFFI handle around [`jericho_core::DeviceSession`].
 #[derive(Debug, uniffi::Object)]
 pub struct DeviceSession {
@@ -754,6 +761,33 @@ impl DeviceSession {
             }
         };
         Ok(frame)
+    }
+
+    /// Refit the 3-layer composite EQ to the device's verified hardware band cap,
+    /// advance the verified state machine, and encode the ordered 3-step wire
+    /// frames (`0A 03 3F` -> `0A 06 <39 bytes>` -> `0A 05 00 04`).
+    pub fn encode_apply_composite_eq(&self) -> Result<FfiApplyEqPackets, JerichoError> {
+        let mut guard = self.inner.write().map_err(|_| JerichoError::LockPoisoned)?;
+        let (composite, _effects) = guard.apply_composite_eq()?;
+        let fitted = composite
+            .fitted_hardware
+            .as_ref()
+            .ok_or_else(|| JerichoError::Protocol {
+                detail: "no hardware fit available".to_owned(),
+            })?;
+        let frames = match guard.profile() {
+            DeviceProfile::SpaceTravel1 => GaiaV4RfcommCodec::new().encode_apply_peq(fitted)?,
+            DeviceProfile::SpaceTravel2 | DeviceProfile::GoldenAges2 => {
+                Moondrop9EcaCodec::new().encode_apply_peq(fitted)?
+            }
+            DeviceProfile::SpaceTravel2Rfcomm => {
+                SpaceTravel2RfcommCodec::new().encode_apply_peq(fitted)?
+            }
+        };
+        Ok(FfiApplyEqPackets {
+            composite: composite.into(),
+            frames,
+        })
     }
 
     /// Encode a hardware gain write frame for this session's active device profile.

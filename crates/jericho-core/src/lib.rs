@@ -82,7 +82,7 @@ pub use learner::{
     AutoSwitchRecommendation, PreferenceStore, PreferenceTier, TrackMetadata,
     TrackPreferenceLearner,
 };
-pub use peq::{FilterType, PeqBand, PeqProfile};
+pub use peq::{FilterType, PeqBand, PeqProfile, pack_peq_39_bytes, unpack_peq_39_bytes};
 pub use profiles::{DeviceProfile, Transport};
 pub use session::{
     DEFAULT_SPATIAL_HEAD_TRACKING_DEG, DeviceSession, LinkState, MAX_HEAD_TRACKING_DEG, PeqStep,

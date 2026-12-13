@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use crate::constants::{self, field};
 use crate::error::ProtocolError;
 use crate::gain_readback::GainReadbackClass;
-use crate::peq::PeqProfile;
+use crate::peq::{PeqProfile, pack_peq_39_bytes};
 
 /// ANC mode exposed to shells.
 ///
@@ -167,6 +167,8 @@ pub enum ProtocolEvent {
     GainLevel(GainLevel),
     /// Firmware version bytes read from the device.
     FirmwareVersion(Vec<u8>),
+    /// Verified 39-byte hardware PEQ read-back payload (`0B 05`).
+    PeqReadBack(Vec<u8>),
     /// Generic acknowledgement.
     Acknowledged,
     /// Payload that is structurally parseable but has no verified decoder yet.
@@ -984,8 +986,32 @@ impl ProtocolCodec for SpaceTravel2RfcommCodec {
         Err(ProtocolError::unverified(field::ST2_RF_GAME_MODE))
     }
 
-    fn encode_apply_peq(&self, _profile: &PeqProfile) -> Result<Vec<Vec<u8>>, ProtocolError> {
-        Err(ProtocolError::unverified(field::PEQ_PACKING))
+    fn encode_apply_peq(&self, profile: &PeqProfile) -> Result<Vec<Vec<u8>>, ProtocolError> {
+        // Hardware-verified 3-step PEQ write pipeline on Space Travel 2 firmware 1.6.0
+        // (`AGENTS.md` §3.1, `PROTOCOL_VECTORS.md` §4.1-§4.2):
+        // 1. `0A 03 3F` — activate Custom EQ slot (`0x3F`).
+        // 2. `0A 06 <39 bytes>` — write 5-band shared-stereo PEQ curve (ACK-less).
+        // 3. `0A 05 00 04` — read back bands `0..=4` to verify persistence.
+        let activate = Self::build_frame(
+            constants::GAIA_FEATURE_PEQ,
+            constants::GAIA_CMD_PEQ_ACTIVATE_CUSTOM_SLOT,
+            &[constants::ST2_RF_PEQ_CUSTOM_SLOT],
+        )?;
+        let payload = pack_peq_39_bytes(profile);
+        let write = Self::build_frame(
+            constants::GAIA_FEATURE_PEQ,
+            constants::GAIA_CMD_PEQ_WRITE,
+            &payload,
+        )?;
+        let readback = Self::build_frame(
+            constants::GAIA_FEATURE_PEQ,
+            constants::GAIA_CMD_PEQ_READ,
+            &[
+                constants::ST2_RF_PEQ_START_BAND,
+                constants::ST2_RF_PEQ_END_BAND,
+            ],
+        )?;
+        Ok(vec![activate, write, readback])
     }
 
     fn decode_frame(&self, raw: &[u8]) -> Result<Option<ProtocolEvent>, ProtocolError> {
@@ -1129,6 +1155,17 @@ impl ProtocolCodec for SpaceTravel2RfcommCodec {
                     });
                 }
                 Ok(Some(ProtocolEvent::Acknowledged))
+            }
+            (constants::ST2_RF_FEATURE_PEQ_REPLY, constants::GAIA_CMD_PEQ_READ) => {
+                if payload.len() != constants::PEQ_PAYLOAD_LEN {
+                    return Err(ProtocolError::InvalidPayloadLength {
+                        feature: *feature,
+                        command: *command,
+                        expected: constants::PEQ_PAYLOAD_LEN,
+                        actual: payload.len(),
+                    });
+                }
+                Ok(Some(ProtocolEvent::PeqReadBack(payload.to_vec())))
             }
             (constants::ST2_RF_FEATURE_FIRMWARE_REPLY, constants::ST2_RF_CMD_FIRMWARE_REPLY) => {
                 if payload.is_empty() {

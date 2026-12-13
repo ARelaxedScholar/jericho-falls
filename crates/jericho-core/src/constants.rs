@@ -150,14 +150,31 @@ pub const ST2_RF_FEATURE_ID_OFFSET: usize = 6;
 /// ST2 RFCOMM command-id offset — §2A.1 `[VERIFIED]`.
 pub const ST2_RF_COMMAND_ID_OFFSET: usize = 7;
 
+/// Space Travel 2 RFCOMM Custom PEQ preset slot index (`0A 03 3F`) — §2A.3 `[VERIFIED]`.
+pub const ST2_RF_PEQ_CUSTOM_SLOT: u8 = 0x3F;
+
+/// Space Travel 2 RFCOMM PEQ start band index (`0`) — §4.2 `[VERIFIED]`.
+pub const ST2_RF_PEQ_START_BAND: u8 = 0x00;
+
+/// Space Travel 2 RFCOMM PEQ end band index (`4`, i.e. 5 bands) — §4.2 `[VERIFIED]`.
+pub const ST2_RF_PEQ_END_BAND: u8 = 0x04;
+
+/// Space Travel 2 RFCOMM PEQ filter type byte for Peaking (`0x00`) — §4.2 `[VERIFIED]`.
+pub const ST2_RF_PEQ_FILTER_PEAKING: u8 = 0x00;
+
+/// Space Travel 2 RFCOMM PEQ reply feature (`0x0A + 1`) — §2A.3 `[VERIFIED]`.
+pub const ST2_RF_FEATURE_PEQ_REPLY: u8 = 0x0B;
+
+/// PEQ gain fixed-point scale: 60 units per dB (`1/60 dB` per LSB, `i16 BE`) — §4.2 `[VERIFIED]`.
+pub const PEQ_GAIN_SCALE_PER_DB: f32 = 60.0;
+
+/// PEQ Q-factor fixed-point scale: `Q4.12` (`4096` per 1.0 Q, `u16 BE`) — §4.2 `[VERIFIED]`.
+pub const PEQ_Q_SCALE: f32 = 4096.0;
+
 /// Largest payload length accepted by the verified command decoders — §2A.2.
 ///
-/// The capture also contains frames declaring `21` and `29` payload bytes
-/// (packets `1491` and `1583`), but they are not yet attributed to a verified
-/// operation. Any declared length above this bound is rejected as
-/// `UnverifiedProtocolField("PAYLOAD_LEN (ST2 RFCOMM)")` before
-/// command-specific validation.
-pub const ST2_RF_MAX_VERIFIED_PAYLOAD_LEN: usize = 5;
+/// Covers the 39-byte (`0x27`) verified `0B 05` PEQ read-back reply.
+pub const ST2_RF_MAX_VERIFIED_PAYLOAD_LEN: usize = 39;
 
 /// Battery query feature — §2A.3 `[VERIFIED]`.
 pub const ST2_RF_FEATURE_BATTERY_QUERY: u8 = 0x1A;

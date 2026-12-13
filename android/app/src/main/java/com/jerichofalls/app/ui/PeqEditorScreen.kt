@@ -9,9 +9,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -25,9 +27,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.jerichofalls.core.DeviceSession
 import com.jerichofalls.core.FfiCompositeEqResult
@@ -43,16 +48,16 @@ import kotlin.math.pow
 
 /**
  * 3-Layer Non-Destructive PEQ Editor (`SPEC.md` §5.2):
- * - Real-time 64-point log-frequency response canvas (`20 Hz..20 kHz`, `±12 dB`).
- * - Iterative Layer 1 deltas with instant multi-step Undo (`undoPeqStep`).
- * - ISO 226:2023 dynamic loudness toggle (Layer 2).
- * - AutoEq `.txt` import/export (`parseAutoeqTxt` / `serializeAutoeqTxt`).
- * - Verified hardware fit + 3-step PEQ pipeline trigger (`applyCompositeEq`).
+ * - Real-time 64-point log-frequency curve canvas with gradient fill.
+ * - Live hardware 39-byte 5-band PEQ apply (`0A 03 3F -> 0A 06 -> 0A 05 00 04`).
+ * - Instant multi-step Undo, ISO 226 loudness, and AutoEq `.txt` import/export.
  */
 @Composable
 fun PeqEditorScreen(
     session: DeviceSession,
     activeListener: FfiListenerCalibrationProfile?,
+    isConnected: Boolean,
+    onSendPeqFrames: (List<ByteArray>) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var composite by remember {
@@ -66,7 +71,12 @@ fun PeqEditorScreen(
     }
     var iso226Enabled by remember { mutableStateOf(false) }
     var autoeqInput by remember { mutableStateOf("") }
-    var statusText by remember { mutableStateOf("Ready (3-layer non-destructive DSP)") }
+    var statusText by remember {
+        mutableStateOf(
+            if (isConnected) "Ready to write 5-band PEQ to Space Travel 2"
+            else "Connect earbuds on Home to push PEQ live",
+        )
+    }
 
     val logGrid = remember {
         List(64) { idx ->
@@ -81,23 +91,37 @@ fun PeqEditorScreen(
         modifier = modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+            .padding(horizontal = 20.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Text("Parametric EQ (3-Layer)", style = MaterialTheme.typography.headlineSmall)
+        Text(
+            text = "Parametric EQ",
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.SemiBold,
+        )
 
         // Log-frequency curve canvas (20 Hz - 20 kHz, -12 to +12 dB).
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(12.dp)) {
-                Text("Composite Response (20 Hz - 20 kHz, ±12 dB)", style = MaterialTheme.typography.labelMedium)
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(20.dp),
+            colors = CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            ),
+        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Text(
+                    text = "Composite Curve · 20 Hz – 20 kHz (±12 dB)",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 PeqCurveCanvas(
                     responseDb = responseDb,
                     lineColor = MaterialTheme.colorScheme.primary,
                     gridColor = MaterialTheme.colorScheme.outlineVariant,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(160.dp)
-                        .padding(top = 8.dp),
+                        .height(170.dp)
+                        .padding(top = 10.dp),
                 )
             }
         }
@@ -110,29 +134,49 @@ fun PeqEditorScreen(
             OutlinedButton(
                 onClick = {
                     val delta = FfiPeqDelta(
-                        preampDeltaDb = -1.0f,
+                        preampDeltaDb = -1.5f,
                         bands = listOf(
                             FfiPeqBand(
-                                filterType = FfiFilterType.LOW_SHELF,
-                                freqHz = 100u,
-                                gainDb = 2.0f,
+                                filterType = FfiFilterType.PEAKING,
+                                freqHz = 80u,
+                                gainDb = 3.0f,
                                 q = 0.71f,
                             ),
                         ),
                     )
                     composite = session.applyPeqDelta(delta)
-                    statusText = "Applied +2 dB bass shelf (undoable)"
+                    statusText = "Added +3.0 dB sub-bass boost (undoable)"
                 },
                 modifier = Modifier.weight(1f),
             ) {
-                Text("+2dB Bass")
+                Text("+3dB Bass")
+            }
+            OutlinedButton(
+                onClick = {
+                    val delta = FfiPeqDelta(
+                        preampDeltaDb = -1.0f,
+                        bands = listOf(
+                            FfiPeqBand(
+                                filterType = FfiFilterType.PEAKING,
+                                freqHz = 3000u,
+                                gainDb = 2.0f,
+                                q = 1.2f,
+                            ),
+                        ),
+                    )
+                    composite = session.applyPeqDelta(delta)
+                    statusText = "Added +2.0 dB vocal clarity (undoable)"
+                },
+                modifier = Modifier.weight(1f),
+            ) {
+                Text("+2dB Vocals")
             }
             OutlinedButton(
                 onClick = {
                     val undone = session.undoPeqStep()
                     if (undone != null) {
                         composite = undone
-                        statusText = "Reverted last Layer 1 edit"
+                        statusText = "Reverted last edit"
                     } else {
                         statusText = "Undo stack is empty"
                     }
@@ -144,19 +188,30 @@ fun PeqEditorScreen(
         }
 
         // Layer 2: ISO 226:2023 Dynamic Loudness Compensation.
-        Card(modifier = Modifier.fillMaxWidth()) {
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(20.dp),
+            colors = CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            ),
+        ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(12.dp),
+                    .padding(16.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("ISO 226:2023 Loudness", style = MaterialTheme.typography.titleSmall)
                     Text(
-                        text = "Compensates bass & treble at quiet listening levels (65 vs 80 dB SPL).",
+                        text = "ISO 226:2023 Loudness",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    Text(
+                        text = "Dynamic bass & treble compensation at low volume.",
                         style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
                 Switch(
@@ -174,11 +229,37 @@ fun PeqEditorScreen(
             }
         }
 
+        // Refit to 5 hardware bands & transmit live 3-step PEQ write pipeline.
+        Button(
+            onClick = {
+                runCatching { session.encodeApplyCompositeEq() }
+                    .onSuccess { res ->
+                        composite = res.composite
+                        onSendPeqFrames(res.frames)
+                        val count = res.composite.fittedHardware?.bands?.size ?: 0
+                        statusText = "Sent $count-band PEQ to Space Travel 2 (0A 03 -> 0A 06 -> 0A 05)"
+                    }
+                    .onFailure { err ->
+                        statusText = "PEQ error: ${err.message}"
+                    }
+            },
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(16.dp),
+        ) {
+            Text("Apply 5-Band PEQ to Earbuds")
+        }
+
+        Text(
+            text = statusText,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+
         // AutoEq `.txt` import/export.
         OutlinedTextField(
             value = autoeqInput,
             onValueChange = { autoeqInput = it },
-            label = { Text("AutoEq .txt (import or exported curve)") },
+            label = { Text("AutoEq .txt (paste to import or tap Export)") },
             modifier = Modifier
                 .fillMaxWidth()
                 .height(110.dp),
@@ -207,33 +288,13 @@ fun PeqEditorScreen(
             OutlinedButton(
                 onClick = {
                     autoeqInput = serializeAutoeqTxt(composite.target)
-                    statusText = "Exported current composite target"
+                    statusText = "Exported composite curve"
                 },
                 modifier = Modifier.weight(1f),
             ) {
                 Text("Export AutoEq")
             }
         }
-
-        // Refit to hardware cap & emit verified 3-step PEQ pipeline.
-        Button(
-            onClick = {
-                runCatching { session.applyCompositeEq() }
-                    .onSuccess { res ->
-                        composite = res.composite
-                        val fittedCount = res.composite.fittedHardware?.bands?.size ?: 0
-                        statusText = "Refitted to $fittedCount hw bands; pipeline=${res.effects.size} steps"
-                    }
-                    .onFailure { err ->
-                        statusText = "Fail-closed: ${err.message}"
-                    }
-            },
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Text("Refit & Apply to Earbuds")
-        }
-
-        Text(text = statusText, style = MaterialTheme.typography.bodySmall)
     }
 }
 
@@ -246,21 +307,49 @@ private fun PeqCurveCanvas(
 ) {
     Canvas(modifier = modifier) {
         val midY = size.height / 2f
-        drawLine(
-            color = gridColor,
-            start = Offset(0f, midY),
-            end = Offset(size.width, midY),
-            strokeWidth = 1.5f,
-        )
+        // Horizontal reference lines (+6 dB, 0 dB, -6 dB).
+        for (factor in listOf(0.25f, 0.5f, 0.75f)) {
+            val y = size.height * factor
+            drawLine(
+                color = gridColor.copy(alpha = if (factor == 0.5f) 0.9f else 0.4f),
+                start = Offset(0f, y),
+                end = Offset(size.width, y),
+                strokeWidth = if (factor == 0.5f) 1.5f else 1f,
+            )
+        }
         if (responseDb.size < 2) return@Canvas
 
-        val path = Path()
+        val strokePath = Path()
+        val fillPath = Path()
         responseDb.forEachIndexed { idx, db ->
             val x = size.width * (idx.toFloat() / (responseDb.size - 1).toFloat())
             val clamped = db.coerceIn(-12.0, 12.0).toFloat()
             val y = midY - (clamped / 12f) * (size.height * 0.45f)
-            if (idx == 0) path.moveTo(x, y) else path.lineTo(x, y)
+            if (idx == 0) {
+                strokePath.moveTo(x, y)
+                fillPath.moveTo(x, midY)
+                fillPath.lineTo(x, y)
+            } else {
+                strokePath.lineTo(x, y)
+                fillPath.lineTo(x, y)
+            }
         }
-        drawPath(path = path, color = lineColor, style = Stroke(width = 3f))
+        fillPath.lineTo(size.width, midY)
+        fillPath.close()
+
+        drawPath(
+            path = fillPath,
+            brush = Brush.verticalGradient(
+                colors = listOf(
+                    lineColor.copy(alpha = 0.25f),
+                    Color.Transparent,
+                ),
+            ),
+        )
+        drawPath(
+            path = strokePath,
+            color = lineColor,
+            style = Stroke(width = 3.5f, cap = StrokeCap.Round),
+        )
     }
 }
