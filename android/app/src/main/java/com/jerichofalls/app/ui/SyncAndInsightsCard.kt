@@ -22,6 +22,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -30,10 +31,18 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.jerichofalls.app.media.TrackAwareMediaObserver
 import com.jerichofalls.core.deriveRelayCredentials
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.net.HttpURLConnection
+import java.net.URL
 import java.security.SecureRandom
 
 private const val SYNC_PREFS_NAME = "jericho_e2ee_sync"
 private const val KEY_MASTER_HEX = "master_sync_key_hex"
+private const val KEY_RELAY_URL = "relay_base_url"
+private const val KEY_LAST_ETAG = "last_vault_etag"
+private const val KEY_LAST_SYNC_TS = "last_sync_epoch_sec"
 
 private fun hexToBytesOrNull(hex: String): ByteArray? {
     val clean = hex.trim().replace(" ", "").replace("-", "")
@@ -63,14 +72,19 @@ fun SyncAndInsightsCard(modifier: Modifier = Modifier) {
     val cardBorder = jerichoCardBorder(style)
     val prefs = remember { context.getSharedPreferences(SYNC_PREFS_NAME, Context.MODE_PRIVATE) }
 
+    val scope = rememberCoroutineScope()
     var storedKeyHex by remember { mutableStateOf(prefs.getString(KEY_MASTER_HEX, null)) }
+    var relayUrl by remember { mutableStateOf(prefs.getString(KEY_RELAY_URL, "") ?: "") }
+    var lastEtag by remember { mutableStateOf(prefs.getString(KEY_LAST_ETAG, null)) }
+    var isSyncing by remember { mutableStateOf(false) }
     var pairInput by remember { mutableStateOf("") }
     var feedback by remember { mutableStateOf<String?>(null) }
 
-    val vaultId = remember(storedKeyHex) {
+    val credentials = remember(storedKeyHex) {
         val bytes = storedKeyHex?.let { hexToBytesOrNull(it) } ?: return@remember null
-        runCatching { deriveRelayCredentials(bytes).vaultId }.getOrNull()
+        runCatching { deriveRelayCredentials(bytes) }.getOrNull()
     }
+    val vaultId = credentials?.vaultId
 
     val nowPlaying by TrackAwareMediaObserver.nowPlaying.collectAsState()
 
@@ -121,13 +135,124 @@ fun SyncAndInsightsCard(modifier: Modifier = Modifier) {
                     }
                     OutlinedButton(
                         onClick = {
-                            prefs.edit().remove(KEY_MASTER_HEX).apply()
+                            prefs.edit().remove(KEY_MASTER_HEX).remove(KEY_LAST_ETAG).apply()
                             storedKeyHex = null
+                            lastEtag = null
                             feedback = "Local sync key cleared."
                         },
                         modifier = Modifier.weight(1f),
                     ) {
                         Text("Unpair")
+                    }
+                }
+                OutlinedTextField(
+                    value = relayUrl,
+                    onValueChange = {
+                        relayUrl = it
+                        prefs.edit().putString(KEY_RELAY_URL, it.trim()).apply()
+                    },
+                    label = { Text("Relay URL (self-hosted jericho-syncd)") },
+                    placeholder = { Text("https://sync.example.com") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Button(
+                        enabled = !isSyncing && relayUrl.trim().startsWith("http") && credentials != null,
+                        onClick = {
+                            val creds = credentials ?: return@Button
+                            val base = relayUrl.trim().trimEnd('/')
+                            isSyncing = true
+                            feedback = "Pushing encrypted vault..."
+                            scope.launch {
+                                val msg = withContext(Dispatchers.IO) {
+                                    runCatching {
+                                        val endpoint = URL("$base/v1/vaults/${creds.vaultId}")
+                                        val conn = (endpoint.openConnection() as HttpURLConnection).apply {
+                                            requestMethod = "PUT"
+                                            doOutput = true
+                                            connectTimeout = 5_000
+                                            readTimeout = 5_000
+                                            setRequestProperty("Authorization", "Bearer ${creds.authToken}")
+                                            setRequestProperty("Content-Type", "application/octet-stream")
+                                            lastEtag?.let { et -> setRequestProperty("If-Match", et) }
+                                        }
+                                        try {
+                                            val payload = (prefs.getString("local_vault_blob_b64", "") ?: "").toByteArray()
+                                            conn.outputStream.use { it.write(payload) }
+                                            val code = conn.responseCode
+                                            val newEtag = conn.getHeaderField("ETag")
+                                            if (code in 200..299) {
+                                                if (!newEtag.isNullOrBlank()) {
+                                                    lastEtag = newEtag
+                                                    prefs.edit()
+                                                        .putString(KEY_LAST_ETAG, newEtag)
+                                                        .putLong(KEY_LAST_SYNC_TS, System.currentTimeMillis() / 1000L)
+                                                        .apply()
+                                                }
+                                                "Pushed blind blob to relay (HTTP $code)."
+                                            } else {
+                                                "Relay rejected push (HTTP $code)."
+                                            }
+                                        } finally {
+                                            conn.disconnect()
+                                        }
+                                    }.getOrElse { err -> "Sync failed: ${err.message}" }
+                                }
+                                feedback = msg
+                                isSyncing = false
+                            }
+                        },
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text(if (isSyncing) "Syncing..." else "Push")
+                    }
+                    OutlinedButton(
+                        enabled = !isSyncing && relayUrl.trim().startsWith("http") && credentials != null,
+                        onClick = {
+                            val creds = credentials ?: return@OutlinedButton
+                            val base = relayUrl.trim().trimEnd('/')
+                            isSyncing = true
+                            feedback = "Pulling encrypted vault..."
+                            scope.launch {
+                                val msg = withContext(Dispatchers.IO) {
+                                    runCatching {
+                                        val endpoint = URL("$base/v1/vaults/${creds.vaultId}")
+                                        val conn = (endpoint.openConnection() as HttpURLConnection).apply {
+                                            requestMethod = "GET"
+                                            connectTimeout = 5_000
+                                            readTimeout = 5_000
+                                            setRequestProperty("Authorization", "Bearer ${creds.authToken}")
+                                        }
+                                        try {
+                                            val code = conn.responseCode
+                                            if (code == 200) {
+                                                val bytes = conn.inputStream.use { it.readBytes() }
+                                                val etag = conn.getHeaderField("ETag")
+                                                lastEtag = etag
+                                                prefs.edit()
+                                                    .putString(KEY_LAST_ETAG, etag)
+                                                    .putLong(KEY_LAST_SYNC_TS, System.currentTimeMillis() / 1000L)
+                                                    .apply()
+                                                "Pulled ${bytes.size} B encrypted blob (ETag ${etag ?: "none"})."
+                                            } else {
+                                                "Relay returned HTTP $code."
+                                            }
+                                        } finally {
+                                            conn.disconnect()
+                                        }
+                                    }.getOrElse { err -> "Pull failed: ${err.message}" }
+                                }
+                                feedback = msg
+                                isSyncing = false
+                            }
+                        },
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text("Pull")
                     }
                 }
             } else {

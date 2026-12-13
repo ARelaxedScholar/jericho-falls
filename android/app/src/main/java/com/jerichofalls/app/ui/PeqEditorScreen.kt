@@ -139,11 +139,25 @@ fun PeqEditorScreen(
     onSaveCustomPreset: (SavedPeqPreset) -> Unit,
     onDeleteCustomPreset: (String) -> Unit,
     onSendPeqFrames: (List<ByteArray>) -> Unit,
+    onApplySoftwareDsp: (FfiPeqProfile?, Boolean) -> Unit = { _, _ -> },
     onReconnect: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    fun profileToEditableBands(profile: FfiPeqProfile?): List<EditableBand> {
-        val defaults = defaultFlatBands()
+    fun default10Bands(): List<EditableBand> = listOf(
+        EditableBand("31 Hz", 31, 0f, 1.41f),
+        EditableBand("62 Hz", 62, 0f, 1.41f),
+        EditableBand("125 Hz", 125, 0f, 1.41f),
+        EditableBand("250 Hz", 250, 0f, 1.41f),
+        EditableBand("500 Hz", 500, 0f, 1.41f),
+        EditableBand("1 kHz", 1000, 0f, 1.41f),
+        EditableBand("2 kHz", 2000, 0f, 1.41f),
+        EditableBand("4 kHz", 4000, 0f, 1.41f),
+        EditableBand("8 kHz", 8000, 0f, 1.41f),
+        EditableBand("16 kHz", 16000, 0f, 1.41f),
+    )
+
+    fun profileToEditableBands(profile: FfiPeqProfile?, tenBand: Boolean): List<EditableBand> {
+        val defaults = if (tenBand) default10Bands() else defaultFlatBands()
         if (profile == null) return defaults
         return defaults.mapIndexed { i, fallback ->
             val src = profile.bands.getOrNull(i)
@@ -159,7 +173,13 @@ fun PeqEditorScreen(
         }
     }
 
-    var bands by remember(initialProfile) { mutableStateOf(profileToEditableBands(initialProfile)) }
+    var use10BandMode by remember(initialProfile) {
+        mutableStateOf((initialProfile?.bands?.size ?: 5) > 5)
+    }
+    var useAndroidSoftwareDsp by remember { mutableStateOf(false) }
+    var bands by remember(initialProfile) {
+        mutableStateOf(profileToEditableBands(initialProfile, (initialProfile?.bands?.size ?: 5) > 5))
+    }
     var preampDb by remember(initialProfile) {
         mutableFloatStateOf(initialProfile?.preampDb?.coerceIn(-12f, 6f) ?: 0f)
     }
@@ -201,7 +221,8 @@ fun PeqEditorScreen(
     )
 
     val currentProfile = remember(preampDb, bands) { buildProfile(bands, preampDb) }
-    val activeBand = bands[selectedBandIndex]
+    val safeBandIndex = selectedBandIndex.coerceIn(0, bands.lastIndex)
+    val activeBand = bands[safeBandIndex]
 
     val logGrid = remember {
         List(64) { idx -> 20.0 * (1000.0).pow(idx.toDouble() / 63.0) }
@@ -247,13 +268,23 @@ fun PeqEditorScreen(
             val profile = buildProfile(nextBands, nextPre)
             onPersistPeq(profile)
             session.setLayer1Profile(profile)
-            if (liveAutoApply && isConnected) {
-                runCatching { session.encodeApplyCompositeEq() }
-                    .onSuccess { res ->
-                        onSendPeqFrames(res.frames)
-                        statusText = "Synced to earbuds"
-                    }
-                    .onFailure { err -> statusText = "PEQ error: ${err.message}" }
+            if (useAndroidSoftwareDsp) {
+                onApplySoftwareDsp(profile, true)
+                statusText = "Active via Android 10-Band DSP (this phone)"
+            } else {
+                onApplySoftwareDsp(null, false)
+                if (liveAutoApply && isConnected) {
+                    runCatching { session.encodeApplyCompositeEq() }
+                        .onSuccess { res ->
+                            onSendPeqFrames(res.frames)
+                            statusText = if (use10BandMode) {
+                                "Refitted to 5 HW bands & synced"
+                            } else {
+                                "Synced to earbuds"
+                            }
+                        }
+                        .onFailure { err -> statusText = "PEQ error: ${err.message}" }
+                }
             }
         }
     }
@@ -261,11 +292,21 @@ fun PeqEditorScreen(
     fun commitProfile(profile: FfiPeqProfile, forceSend: Boolean = false) {
         onPersistPeq(profile)
         session.setLayer1Profile(profile)
+        if (useAndroidSoftwareDsp) {
+            onApplySoftwareDsp(profile, true)
+            statusText = "Active via Android 10-Band DSP (this phone)"
+            return
+        }
+        onApplySoftwareDsp(null, false)
         if ((liveAutoApply || forceSend) && isConnected) {
             runCatching { session.encodeApplyCompositeEq() }
                 .onSuccess { res ->
                     onSendPeqFrames(res.frames)
-                    statusText = "Synced to earbuds"
+                    statusText = if (use10BandMode) {
+                        "Refitted to 5 HW bands & synced"
+                    } else {
+                        "Synced to earbuds"
+                    }
                 }
                 .onFailure { err -> statusText = "PEQ error: ${err.message}" }
         }
@@ -365,6 +406,66 @@ fun PeqEditorScreen(
             }
         }
 
+        // Transparent Band Mode Bar (5-Band HW vs 10-Band Refit / Android Software DSP).
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                FilterChip(
+                    selected = !use10BandMode,
+                    onClick = {
+                        if (use10BandMode) {
+                            use10BandMode = false
+                            useAndroidSoftwareDsp = false
+                            onApplySoftwareDsp(null, false)
+                            selectedBandIndex = selectedBandIndex.coerceIn(0, 4)
+                            val next = profileToEditableBands(currentProfile, tenBand = false)
+                            updateBands(next, commitNow = true)
+                        }
+                    },
+                    label = { Text("5-Band HW") },
+                )
+                FilterChip(
+                    selected = use10BandMode,
+                    onClick = {
+                        if (!use10BandMode) {
+                            use10BandMode = true
+                            val next = profileToEditableBands(currentProfile, tenBand = true)
+                            updateBands(next, commitNow = true)
+                        }
+                    },
+                    label = { Text("10-Band") },
+                )
+                if (use10BandMode) {
+                    FilterChip(
+                        selected = useAndroidSoftwareDsp,
+                        onClick = {
+                            useAndroidSoftwareDsp = !useAndroidSoftwareDsp
+                            commitProfile(currentProfile, forceSend = true)
+                        },
+                        label = {
+                            Text(if (useAndroidSoftwareDsp) "Phone DSP: On" else "Phone DSP: Off")
+                        },
+                    )
+                }
+            }
+            if (use10BandMode) {
+                Text(
+                    text = if (useAndroidSoftwareDsp) {
+                        "Android 10-Band Software DSP active (exact 10 bands on this phone only, not stored on buds)."
+                    } else {
+                        "5-band hardware buds: auto-refits your 10-band curve into 5 onboard bands (persists on buds)."
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+
         // Single-line Presets Bar (+ Save / Delete inline).
         Row(
             modifier = Modifier
@@ -379,7 +480,7 @@ fun PeqEditorScreen(
                     selected = activePresetId == preset.id,
                     onClick = {
                         activePresetId = preset.id
-                        val nextBands = profileToEditableBands(preset.profile)
+                        val nextBands = profileToEditableBands(preset.profile, tenBand = use10BandMode)
                         val nextPre = if (autoPreamp) {
                             computeAutoPreamp(nextBands)
                         } else {
@@ -848,7 +949,9 @@ fun PeqEditorScreen(
                     onClick = {
                         runCatching { parseAutoeqTxt(autoeqInput) }
                             .onSuccess { parsed ->
-                                val nextBands = profileToEditableBands(parsed)
+                                val isTen = parsed.bands.size > 5 || use10BandMode
+                                use10BandMode = isTen
+                                val nextBands = profileToEditableBands(parsed, tenBand = isTen)
                                 val nextPre = if (autoPreamp) {
                                     computeAutoPreamp(nextBands)
                                 } else {

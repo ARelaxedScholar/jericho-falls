@@ -61,6 +61,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.jerichofalls.app.audio.AndroidSoftwareDspEngine
 import com.jerichofalls.app.bluetooth.BleGattTransport
 import com.jerichofalls.app.bluetooth.BluetoothTransport
 import com.jerichofalls.app.bluetooth.LightspeedAutoMapper
@@ -220,6 +221,7 @@ private fun JerichoAppShell(
             )
         }
     }
+    val softwareDspEngine = remember { AndroidSoftwareDspEngine() }
     val activeTransport: BluetoothTransport? =
         if (activeProfile == FfiDeviceProfile.GOLDEN_AGES2) bleTransport else rfcommTransport
 
@@ -451,8 +453,9 @@ private fun JerichoAppShell(
         }
     }
 
-    DisposableEffect(rfcommTransport, bleTransport) {
+    DisposableEffect(rfcommTransport, bleTransport, softwareDspEngine) {
         onDispose {
+            softwareDspEngine.release()
             scope.launch(Dispatchers.IO) {
                 rfcommTransport?.disconnect()
                 bleTransport?.disconnect()
@@ -481,7 +484,7 @@ private fun JerichoAppShell(
                                 val selected = selectedTabIndex == index
                                 val tabLabel = when (tab) {
                                     AppTab.Dashboard -> "HOME"
-                                    AppTab.Peq -> "SOUND"
+                                    AppTab.Eq -> "SOUND"
                                     AppTab.Calibration -> "PROFILES"
                                 }
                                 Column(
@@ -648,6 +651,16 @@ private fun JerichoAppShell(
                         customPresets = store.deleteCustomPreset(id)
                     },
                     onSendPeqFrames = { frames -> sendPeqFrames(frames) },
+                    onApplySoftwareDsp = { profile, enabled ->
+                        if (enabled && profile != null) {
+                            val balance = activeListener?.leftRightBalanceTrimDb ?: 0f
+                            val leftTrim = if (balance > 0f) -balance else 0f
+                            val rightTrim = if (balance < 0f) balance else 0f
+                            softwareDspEngine.apply(profile, leftTrim, rightTrim)
+                        } else {
+                            softwareDspEngine.disable()
+                        }
+                    },
                     onReconnect = {
                         refreshBondedDevices(allowAutoConnect = false)
                         val target = allBondedDevices.firstOrNull { it.isMoondrop }
