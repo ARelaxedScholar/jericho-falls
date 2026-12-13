@@ -101,12 +101,13 @@ jobs:
         run: |
           gradle :app:testDebugUnitTest --no-daemon
       - name: Decode release signing keystore (if configured in repository secrets)
-        if: ${{ secrets.JERICHO_KEYSTORE_BASE64 != '' }}
         env:
           KEYSTORE_B64: ${{ secrets.JERICHO_KEYSTORE_BASE64 }}
         run: |
-          printf '%s' "${KEYSTORE_B64}" | base64 -d > "${RUNNER_TEMP}/jericho-release.jks"
-          echo "JERICHO_KEYSTORE_PATH=${RUNNER_TEMP}/jericho-release.jks" >> "${GITHUB_ENV}"
+          if [ -n "${KEYSTORE_B64}" ]; then
+            printf '%s' "${KEYSTORE_B64}" | base64 -d > "${RUNNER_TEMP}/jericho-release.jks"
+            echo "JERICHO_KEYSTORE_PATH=${RUNNER_TEMP}/jericho-release.jks" >> "${GITHUB_ENV}"
+          fi
       - name: Assemble Debug, Release APKs & Play Store AAB
         working-directory: android
         env:
