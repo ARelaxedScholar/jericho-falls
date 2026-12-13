@@ -5,8 +5,9 @@ body:
   - type: markdown
     attributes:
       value: |
-        The Jericho Falls app already copied your sanitized report (MAC addresses stripped) to the clipboard.
-        Paste it into the **Report** box below.
+        ## 👉 Paste your report below
+        The Jericho Falls app **already copied your sanitized report** (MAC addresses stripped) to your clipboard.
+        It is **not** filled in automatically: long-press the **Report** box at the bottom, tap **Paste**, then **Submit**.
   - type: input
     id: model
     attributes:
@@ -24,7 +25,8 @@ body:
   - type: textarea
     id: report
     attributes:
-      label: Report
-      description: Long-press and paste. The app copied it for you.
+      label: Report (paste from clipboard)
+      description: Long-press here and tap Paste. The app copied the full report for you.
+      placeholder: Long-press and Paste the report the app copied to your clipboard.
     validations:
       required: true

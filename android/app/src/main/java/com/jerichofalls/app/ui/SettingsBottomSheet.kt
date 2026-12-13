@@ -462,7 +462,7 @@ fun SettingsBottomSheet(
                         fontWeight = FontWeight.SemiBold,
                     )
                     Text(
-                        text = "Runs a safe 2-second read-only probe, strips your MAC address automatically, and opens a pre-filled GitHub issue so we can support your model.",
+                        text = "Runs a safe 2-second read-only probe, strips your MAC address, copies the report to your clipboard, and opens a GitHub issue form. Paste the report into the Report box, then tap Submit.",
                         style = MaterialTheme.typography.bodySmall,
                     )
 
@@ -486,7 +486,7 @@ fun SettingsBottomSheet(
                                         ClipData.newPlainText("Jericho Falls Device Report", fullBody),
                                     )
                                 }
-                                probeStatus = "Report copied! Long-press the Report box on GitHub and Paste."
+                                probeStatus = "Report copied to clipboard. On GitHub, long-press the Report box, tap Paste, then Submit."
                                 isProbing = false
 
                                 // The report is never put in the URL: long ?body= queries break
@@ -514,7 +514,7 @@ fun SettingsBottomSheet(
                         modifier = Modifier.fillMaxWidth(),
                         shape = style.buttonShape,
                     ) {
-                        Text(if (isProbing) "Probing Earbuds..." else "Auto-Probe & Open GitHub Issue")
+                        Text(if (isProbing) "Probing Earbuds..." else "Probe, Copy Report & Open GitHub")
                     }
 
                     if (lastReportMarkdown != null) {
