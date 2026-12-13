@@ -6,6 +6,7 @@
 //! `--replay` and `--dry-run` support for hardware-free testing and trace capture.
 
 mod transport;
+mod tui;
 
 use std::fs;
 use std::path::PathBuf;
@@ -122,6 +123,33 @@ enum Command {
         #[arg(long)]
         dry_run: bool,
     },
+    /// Toggle Dual-Device (Multipoint) on Space Travel 2 (RFCOMM).
+    Multipoint {
+        /// Target state (`on` or `off`).
+        #[arg(value_enum)]
+        state: MultipointArg,
+        /// Optional Bluetooth MAC address to transmit the encoded frame over RFCOMM.
+        #[arg(long)]
+        mac: Option<BluetoothAddr>,
+        /// Override RFCOMM channel (defaults to 1).
+        #[arg(long, default_value_t = constants::ST2_RF_CHANNEL)]
+        channel: u8,
+        /// Print the verified hex frame without transmitting.
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Launch the interactive industrial Terminal UI (ratatui).
+    Tui {
+        /// Bluetooth MAC address (AA:BB:CC:DD:EE:FF) for live Space Travel 2 control.
+        #[arg(long)]
+        mac: Option<BluetoothAddr>,
+        /// Override RFCOMM channel (defaults to 1).
+        #[arg(long, default_value_t = constants::ST2_RF_CHANNEL)]
+        channel: u8,
+        /// Run in offline demo mode without Bluetooth hardware.
+        #[arg(long)]
+        demo: bool,
+    },
     /// Parametric EQ tools (AutoEq import/export, hardware curve refitter, and apply).
     Eq {
         #[command(subcommand)]
@@ -196,6 +224,12 @@ enum GainLevelArg {
     Low,
     Medium,
     High,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum MultipointArg {
+    On,
+    Off,
 }
 
 impl From<GainLevelArg> for GainLevel {
@@ -311,6 +345,36 @@ async fn run(cli: Cli) -> i32 {
                 }
             }
         }
+        Command::Multipoint {
+            state,
+            mac,
+            channel,
+            dry_run,
+        } => {
+            let enabled = matches!(state, MultipointArg::On);
+            let codec = SpaceTravel2RfcommCodec::new();
+            match codec.encode_set_multipoint(enabled) {
+                Ok(frame) => {
+                    println!(
+                        "encoded {} byte multipoint frame: {}",
+                        frame.len(),
+                        format_hex_bytes(&frame)
+                    );
+                    if dry_run || mac.is_none() {
+                        return 0;
+                    }
+                    if let Some(addr) = mac {
+                        return send_single_frame(addr, channel, frame).await;
+                    }
+                    0
+                }
+                Err(error) => {
+                    eprintln!("fail-closed: {error}");
+                    2
+                }
+            }
+        }
+        Command::Tui { mac, channel, demo } => tui::run_tui(mac, channel, demo).await,
         Command::Eq { action } => run_eq(action),
         Command::Sniff {
             profile,

@@ -2,7 +2,12 @@ package com.jerichofalls.app
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -37,6 +42,9 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.jerichofalls.app.bluetooth.RfcommTransport
 import com.jerichofalls.app.bluetooth.TransportEvent
 import com.jerichofalls.app.data.LocalProfileStore
@@ -134,7 +142,9 @@ private fun JerichoAppShell(
     val session = remember { DeviceSession(FfiDeviceProfile.SPACE_TRAVEL2_RFCOMM, 1u) }
     var sessionState by remember { mutableStateOf(session.currentState()) }
     var activeDeviceName by remember { mutableStateOf("Space Travel 2") }
+    var lastConnectedAddress by remember { mutableStateOf<String?>(null) }
     var isConnected by remember { mutableStateOf(false) }
+    var isConnecting by remember { mutableStateOf(false) }
     var connectionStatus by remember { mutableStateOf("Searching for Moondrop earbuds...") }
     var allBondedDevices by remember { mutableStateOf<List<BondedDeviceItem>>(emptyList()) }
     var hasBtPermission by remember { mutableStateOf(checkBluetoothPermissions(context)) }
@@ -177,7 +187,10 @@ private fun JerichoAppShell(
 
     fun connectTo(device: BondedDeviceItem) {
         val transport = rfcommTransport ?: return
+        if (isConnecting) return
+        isConnecting = true
         activeDeviceName = device.name
+        lastConnectedAddress = device.address
         connectionStatus = "Connecting to ${device.name}..."
         discoveredUuids = runCatching {
             btAdapter?.getRemoteDevice(device.address)?.uuids?.map { it.uuid.toString().uppercase() }.orEmpty()
@@ -259,6 +272,7 @@ private fun JerichoAppShell(
                 is TransportEvent.Connecting -> {
                     session.step(FfiSessionInput.TransportConnecting(event.transport))
                     isConnected = false
+                    isConnecting = true
                     connectionStatus = "Connecting..."
                 }
                 is TransportEvent.Connected -> {
@@ -268,6 +282,7 @@ private fun JerichoAppShell(
                 is TransportEvent.HandshakeReady -> {
                     session.step(FfiSessionInput.HandshakeVerified(event.transport))
                     isConnected = true
+                    isConnecting = false
                     connectionStatus = "Connected"
                     // Sync real hardware state on connect (battery, gain, multipoint, firmware).
                     scope.launch(Dispatchers.IO) {
@@ -300,10 +315,61 @@ private fun JerichoAppShell(
                     val status = event.status.coerceIn(0, 255).toUByte()
                     session.step(FfiSessionInput.TransportDisconnected(event.transport, status))
                     isConnected = false
+                    isConnecting = false
                     connectionStatus = "Disconnected"
                 }
             }
             sessionState = session.currentState()
+        }
+    }
+
+    // Auto-reconnect when returning to the app if earbuds dropped while backgrounded.
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, hasBtPermission, rfcommTransport) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME && hasBtPermission && !isConnected && !isConnecting) {
+                refreshBondedDevices(allowAutoConnect = false)
+                val target = allBondedDevices.firstOrNull { it.address == lastConnectedAddress }
+                    ?: allBondedDevices.firstOrNull { it.isMoondrop }
+                if (target != null) {
+                    connectTo(target)
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    // Auto-reconnect the moment paired Moondrop earbuds come out of the case (ACL_CONNECTED).
+    DisposableEffect(context, hasBtPermission, rfcommTransport) {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(ctx: Context?, intent: Intent?) {
+                if (intent?.action != BluetoothDevice.ACTION_ACL_CONNECTED) return
+                if (!hasBtPermission || isConnected || isConnecting) return
+                @Suppress("DEPRECATION")
+                val dev = intent.getParcelableExtra<BluetoothDevice>(BluetoothDevice.EXTRA_DEVICE)
+                    ?: return
+                val name = runCatching { dev.name }.getOrNull().orEmpty()
+                if (isLikelyMoondrop(name) || dev.address == lastConnectedAddress) {
+                    scope.launch {
+                        delay(600L)
+                        if (!isConnected && !isConnecting) {
+                            connectTo(
+                                BondedDeviceItem(
+                                    name = name.ifBlank { activeDeviceName },
+                                    address = dev.address,
+                                    isMoondrop = true,
+                                ),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        val filter = IntentFilter(BluetoothDevice.ACTION_ACL_CONNECTED)
+        ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_EXPORTED)
+        onDispose {
+            runCatching { context.unregisterReceiver(receiver) }
         }
     }
 
