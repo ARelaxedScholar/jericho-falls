@@ -86,27 +86,32 @@ fun SettingsBottomSheet(
     var probeStatus by remember { mutableStateOf<String?>(null) }
     var lastReportMarkdown by remember { mutableStateOf<String?>(null) }
 
-    fun buildSanitizedIssueBody(probeMarkdown: String): String {
-        val traceJson = session.exportSanitizedTrace().take(1800)
-        val uuidList = if (discoveredUuids.isEmpty()) "None reported" else discoveredUuids.joinToString("\n") { "- `$it`" }
-        return buildString {
-            appendLine("### Device Mapping Capture (Lightspeed Auto-Mapper)")
-            appendLine("- **Earbud Model:** $deviceName")
-            appendLine("- **Android:** ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})")
-            appendLine("- **Phone:** ${Build.MANUFACTURER} ${Build.MODEL}")
-            appendLine("- **Privacy:** MAC address and personal identifiers stripped automatically.")
+    fun buildSanitizedIssueBody(probeMarkdown: String, compactForUrl: Boolean = false): String {
+        val traceLimit = if (compactForUrl) 900 else 3500
+        val traceJson = session.exportSanitizedTrace().take(traceLimit)
+        val uuidList = if (discoveredUuids.isEmpty()) "None" else discoveredUuids.joinToString("\n") { "- `$it`" }
+        val full = buildString {
+            appendLine("### Device Mapping (Lightspeed)")
+            appendLine("- **Model:** $deviceName | **Android:** ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT}) | **Phone:** ${Build.MANUFACTURER} ${Build.MODEL}")
+            appendLine("- **Privacy:** MAC address stripped automatically.")
             appendLine()
-            appendLine("### Discovered Classic SDP Service UUIDs")
+            appendLine("### SDP UUIDs")
             appendLine(uuidList)
             appendLine()
             if (probeMarkdown.isNotBlank()) {
                 appendLine(probeMarkdown.trim())
                 appendLine()
             }
-            appendLine("### Sanitized Session Trace")
+            appendLine("### Trace")
             appendLine("```json")
             appendLine(traceJson)
             appendLine("```")
+        }
+        // GitHub /issues/new rejects URLs > ~8 KB (percent-encoding expands up to ~3x).
+        return if (compactForUrl && full.length > 2200) {
+            full.take(2150) + "\n```\n_(Full capture auto-copied to clipboard — paste if needed)_"
+        } else {
+            full
         }
     }
 
@@ -479,16 +484,24 @@ fun SettingsBottomSheet(
                             }
                             scope.launch {
                                 val probeMarkdown = runCatching { onRunAutoProbe() }.getOrDefault("")
-                                val body = buildSanitizedIssueBody(probeMarkdown)
-                                lastReportMarkdown = body
-                                probeStatus = "Lightspeed report ready! Opening GitHub..."
+                                val fullBody = buildSanitizedIssueBody(probeMarkdown, compactForUrl = false)
+                                val urlBody = buildSanitizedIssueBody(probeMarkdown, compactForUrl = true)
+                                lastReportMarkdown = fullBody
+                                // Always copy full capture to clipboard so nothing is ever lost.
+                                runCatching {
+                                    val cm = context.getSystemService(ClipboardManager::class.java)
+                                    cm?.setPrimaryClip(
+                                        ClipData.newPlainText("Jericho Falls Device Report", fullBody),
+                                    )
+                                }
+                                probeStatus = "Lightspeed report ready (also copied to clipboard)!"
                                 isProbing = false
 
                                 val title = "Device Mapping: $deviceName"
                                 val issueUri = Uri.parse("https://github.com/ARelaxedScholar/jericho-falls/issues/new")
                                     .buildUpon()
                                     .appendQueryParameter("title", title)
-                                    .appendQueryParameter("body", body)
+                                    .appendQueryParameter("body", urlBody)
                                     .build()
                                 runCatching {
                                     context.startActivity(Intent(Intent.ACTION_VIEW, issueUri))

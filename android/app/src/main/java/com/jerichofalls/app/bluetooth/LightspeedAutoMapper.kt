@@ -37,23 +37,30 @@ object LightspeedAutoMapper {
     ) {
         fun toMarkdownSection(): String = buildString {
             if (bleAdvertisedUuids.isNotEmpty()) {
-                appendLine("### Discovered BLE Advertised Service UUIDs")
+                appendLine("### BLE Service UUIDs")
                 bleAdvertisedUuids.forEach { appendLine("- `$it`") }
                 appendLine()
             }
-            appendLine("### Lightspeed Read-Only Probe Transcript (TX -> RX)")
+            appendLine("### Lightspeed Probe (TX -> RX)")
             if (exchanges.isEmpty()) {
-                appendLine("_Not connected during probe (UUIDs and metadata only)._")
+                appendLine("_Not connected during probe._")
             } else {
-                appendLine("| Probe | TX (hex) | RX (hex) |")
-                appendLine("| :--- | :--- | :--- |")
-                for (ex in exchanges) {
-                    val rxCell = if (ex.rxHexFrames.isEmpty()) {
-                        "_no reply_"
-                    } else {
-                        ex.rxHexFrames.joinToString("<br>") { "`$it`" }
+                val responded = exchanges.filter { it.rxHexFrames.isNotEmpty() }
+                val silent = exchanges.filter { it.rxHexFrames.isEmpty() }.map { it.label }
+                if (responded.isEmpty()) {
+                    appendLine("_No frames received._")
+                } else {
+                    appendLine("```")
+                    for (ex in responded) {
+                        appendLine("${ex.label} TX: ${ex.txHex}")
+                        for (rx in ex.rxHexFrames) {
+                            appendLine("${ex.label} RX: $rx")
+                        }
                     }
-                    appendLine("| `${ex.label}` | `${ex.txHex}` | $rxCell |")
+                    appendLine("```")
+                }
+                if (silent.isNotEmpty()) {
+                    appendLine("No reply: ${silent.joinToString(", ")}")
                 }
             }
         }
