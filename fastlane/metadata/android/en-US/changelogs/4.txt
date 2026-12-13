@@ -1,0 +1,5 @@
+- Swipe left/right to switch between Home, Sound, and Profiles tabs
+- Optional Edge AI Companion: natural-language EQ tuning ("more sub-bass, less sibilance") via the separate Jericho Falls AI app
+- Help Map My Earbuds now opens a reliable GitHub issue form (report is copied to your clipboard to paste)
+- Fixed the in-app update checker reporting the wrong installed version
+- Release signing support and F-Droid metadata

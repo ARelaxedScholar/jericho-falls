@@ -84,6 +84,14 @@ jobs:
               fi
             done <<< "${load_headers}"
           done
+      - name: Tag must match app versionName (prevents stale in-app update prompts)
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          NAME=$(sed -nE 's/^[[:space:]]*versionName = "([^"]+)".*/\1/p' android/app/build.gradle.kts)
+          if [ "v${NAME}" != "${GITHUB_REF_NAME}" ]; then
+            echo "ERROR: tag ${GITHUB_REF_NAME} does not match versionName ${NAME} in android/app/build.gradle.kts" >&2
+            exit 1
+          fi
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: 8.11.1
