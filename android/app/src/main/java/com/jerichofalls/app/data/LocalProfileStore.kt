@@ -1,6 +1,9 @@
 package com.jerichofalls.app.data
 
 import android.content.Context
+import com.jerichofalls.app.ui.CuratedThemes
+import com.jerichofalls.app.ui.JerichoThemeSpec
+import com.jerichofalls.app.ui.ThemeBaseSurface
 import com.jerichofalls.core.FfiFilterType
 import com.jerichofalls.core.FfiListenerCalibrationProfile
 import com.jerichofalls.core.FfiPeqBand
@@ -172,6 +175,7 @@ class LocalProfileStore(context: Context) {
         private const val KEY_ACTIVE_LISTENER_ID = "active_listener_id"
         private const val KEY_CUSTOM_PRESETS = "custom_presets_json"
         private const val KEY_LAST_PEQ = "last_peq_json"
+        private const val KEY_THEME_SPEC = "theme_spec_json"
     }
 
     fun loadListeners(): List<FfiListenerCalibrationProfile> {
@@ -270,6 +274,42 @@ class LocalProfileStore(context: Context) {
 
     fun saveLastPeq(profile: FfiPeqProfile) {
         prefs.edit().putString(KEY_LAST_PEQ, peqToJson(profile).toString()).apply()
+    }
+
+    fun loadTheme(): JerichoThemeSpec {
+        val raw = prefs.getString(KEY_THEME_SPEC, null) ?: return CuratedThemes.OBSIDIAN_SIGNAL
+        return runCatching {
+            val obj = JSONObject(raw)
+            val base = runCatching { ThemeBaseSurface.valueOf(obj.getString("base")) }
+                .getOrDefault(ThemeBaseSurface.OBSIDIAN)
+            JerichoThemeSpec(
+                id = obj.optString("id", CuratedThemes.OBSIDIAN_SIGNAL.id),
+                name = obj.optString("name", "Custom"),
+                tagline = obj.optString("tagline", "User theme"),
+                base = base,
+                accentHex = obj.optString("accentHex", "#E63946"),
+                cornerRadiusDp = obj.optInt("cornerRadiusDp", 14).coerceIn(0, 28),
+                borderWidthDp = obj.optDouble("borderWidthDp", 1.0).toFloat().coerceIn(0f, 3f),
+                useMonospaceAll = obj.optBoolean("useMonospaceAll", false),
+                useMonospaceReadouts = obj.optBoolean("useMonospaceReadouts", true),
+                uppercaseHeaders = obj.optBoolean("uppercaseHeaders", true),
+            )
+        }.getOrDefault(CuratedThemes.OBSIDIAN_SIGNAL)
+    }
+
+    fun saveTheme(spec: JerichoThemeSpec) {
+        val obj = JSONObject()
+            .put("id", spec.id)
+            .put("name", spec.name)
+            .put("tagline", spec.tagline)
+            .put("base", spec.base.name)
+            .put("accentHex", spec.accentHex)
+            .put("cornerRadiusDp", spec.cornerRadiusDp)
+            .put("borderWidthDp", spec.borderWidthDp.toDouble())
+            .put("useMonospaceAll", spec.useMonospaceAll)
+            .put("useMonospaceReadouts", spec.useMonospaceReadouts)
+            .put("uppercaseHeaders", spec.uppercaseHeaders)
+        prefs.edit().putString(KEY_THEME_SPEC, obj.toString()).apply()
     }
 
     private fun bandToJson(b: FfiPeqBand): JSONObject = JSONObject()

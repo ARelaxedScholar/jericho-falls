@@ -109,6 +109,8 @@ fun DashboardScreen(
     var selectedAnc by remember { mutableStateOf(FfiAncMode.OFF) }
     var showDeviceSheet by remember { mutableStateOf(false) }
     var showAllBluetooth by remember { mutableStateOf(false) }
+    val style = LocalJerichoStyle.current
+    val cardBorder = jerichoCardBorder(style)
 
     Column(
         modifier = modifier
@@ -214,7 +216,8 @@ fun DashboardScreen(
         // Noise Control Segmented Card.
         Card(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(20.dp),
+            shape = style.cardShape,
+            border = cardBorder,
             colors = CardDefaults.cardColors(
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             ),
@@ -224,7 +227,7 @@ fun DashboardScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Text(
-                    text = "Noise Control",
+                    text = formatSectionLabel("Noise Control", style),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Medium,
                 )
@@ -247,7 +250,8 @@ fun DashboardScreen(
         // Hardware Gain Segmented Card.
         Card(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(20.dp),
+            shape = style.cardShape,
+            border = cardBorder,
             colors = CardDefaults.cardColors(
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             ),
@@ -257,7 +261,7 @@ fun DashboardScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Text(
-                    text = "Hardware Gain",
+                    text = formatSectionLabel("Hardware Gain", style),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Medium,
                 )
@@ -278,7 +282,8 @@ fun DashboardScreen(
         // Dual-Device (Multipoint) Hardware Toggle Card.
         Card(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(20.dp),
+            shape = style.cardShape,
+            border = cardBorder,
             colors = CardDefaults.cardColors(
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             ),
@@ -292,7 +297,7 @@ fun DashboardScreen(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Dual-Device (Multipoint)",
+                        text = formatSectionLabel("Dual-Device (Multipoint)", style),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Medium,
                     )
@@ -320,7 +325,8 @@ fun DashboardScreen(
         val quickPresets = remember(customPresets) { CommunityPresets.ALL + customPresets }
         Card(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(20.dp),
+            shape = style.cardShape,
+            border = cardBorder,
             colors = CardDefaults.cardColors(
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             ),
@@ -330,7 +336,7 @@ fun DashboardScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Text(
-                    text = "Quick EQ Preset",
+                    text = formatSectionLabel("Quick EQ Preset", style),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Medium,
                 )
@@ -354,9 +360,10 @@ fun DashboardScreen(
         // Non-blocking Ear Calibration Invite / Active Listener Card.
         Card(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(20.dp),
+            shape = style.cardShape,
+            border = cardBorder,
             colors = CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+                containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
             ),
         ) {
             Row(
@@ -489,6 +496,7 @@ private fun BatteryRingCard(
     battery: FfiBudBattery,
     modifier: Modifier = Modifier,
 ) {
+    val style = LocalJerichoStyle.current
     val progress = when (battery) {
         is FfiBudBattery.Percentage -> (battery.percent.toFloat() / 100f).coerceIn(0f, 1f)
         FfiBudBattery.InCase, FfiBudBattery.Unknown -> 0f
@@ -496,7 +504,8 @@ private fun BatteryRingCard(
 
     Card(
         modifier = modifier,
-        shape = RoundedCornerShape(20.dp),
+        shape = style.cardShape,
+        border = jerichoCardBorder(style),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
         ),
@@ -509,7 +518,7 @@ private fun BatteryRingCard(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(
-                text = side,
+                text = formatSectionLabel(side, style),
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -517,12 +526,14 @@ private fun BatteryRingCard(
                 CircularProgressIndicator(
                     progress = { progress },
                     modifier = Modifier.fillMaxSize(),
-                    strokeWidth = 6.dp,
+                    strokeWidth = 5.dp,
                     trackColor = MaterialTheme.colorScheme.surfaceVariant,
                 )
                 Text(
                     text = formatBattery(battery),
-                    style = MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontFamily = style.readoutFontFamily,
+                    ),
                     fontWeight = FontWeight.SemiBold,
                 )
             }

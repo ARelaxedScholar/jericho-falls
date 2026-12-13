@@ -5,23 +5,35 @@ import android.content.ClipboardManager
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -33,19 +45,18 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.jerichofalls.core.DeviceSession
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 /**
- * Tucked-away Settings & 1-Tap Device Mapping Contribution Sheet.
- *
- * Keeps the main 3-tab UI (`Home | PEQ | Ear Profiles`) clean for 99% of users,
- * while letting anyone tap one button to run safe read-only probes, auto-sanitize
- * the trace (no MAC addresses or secrets), and open a pre-filled GitHub issue.
+ * Tucked-away Settings, Themify Appearance Studio & 1-Tap Device Mapping Sheet.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -54,6 +65,8 @@ fun SettingsBottomSheet(
     deviceName: String,
     isConnected: Boolean,
     discoveredUuids: List<String>,
+    activeTheme: JerichoThemeSpec,
+    onUpdateTheme: (JerichoThemeSpec) -> Unit,
     devLabEnabled: Boolean,
     onToggleDevLab: (Boolean) -> Unit,
     onOpenDevLab: () -> Unit,
@@ -62,6 +75,14 @@ fun SettingsBottomSheet(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val style = LocalJerichoStyle.current
+    val cardBorder = jerichoCardBorder(style)
+
+    var showCustomThemeBuilder by remember { mutableStateOf(false) }
+    var hexInput by remember(activeTheme.accentHex) { mutableStateOf(activeTheme.accentHex) }
+    var importCodeInput by remember { mutableStateOf("") }
+    var themeFeedback by remember { mutableStateOf<String?>(null) }
+
     var isProbing by remember { mutableStateOf(false) }
     var probeStatus by remember { mutableStateOf<String?>(null) }
     var lastReportMarkdown by remember { mutableStateOf<String?>(null) }
@@ -95,17 +116,339 @@ fun SettingsBottomSheet(
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Text(
-                text = "Settings",
+                text = formatSectionLabel("Settings", style),
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.SemiBold,
             )
 
+            // Themify Appearance Engine (10 Curated Styles + Custom Builder + Share Code).
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = style.cardShape,
+                border = cardBorder,
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                ),
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = formatSectionLabel("Themify · Appearance", style),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                text = "${activeTheme.name} · ${activeTheme.tagline}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        TextButton(onClick = { showCustomThemeBuilder = !showCustomThemeBuilder }) {
+                            Text(if (showCustomThemeBuilder) "Done" else "Customize")
+                        }
+                    }
+
+                    // 10 Curated Styles horizontal carousel.
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        CuratedThemes.ALL.forEach { preset ->
+                            val isSelected = activeTheme.id == preset.id
+                            val previewBg = when (preset.base) {
+                                ThemeBaseSurface.OBSIDIAN -> Color(0xFF121215)
+                                ThemeBaseSurface.OLED_BLACK -> Color(0xFF000000)
+                                ThemeBaseSurface.CUPERTINO_DARK -> Color(0xFF1C1C1E)
+                                ThemeBaseSurface.NORDIC_SLATE -> Color(0xFF131C31)
+                                ThemeBaseSurface.MATERIAL_DARK -> Color(0xFF191C24)
+                                ThemeBaseSurface.ALABASTER_LIGHT -> Color(0xFFF5F4F0)
+                                ThemeBaseSurface.PAPER_BRUTAL -> Color(0xFFF4F4EE)
+                                ThemeBaseSurface.WARM_TAPE -> Color(0xFFECE7DC)
+                            }
+                            val previewInk = if (preset.base.isDark) Color(0xFFF5F5F7) else Color(0xFF111114)
+                            Card(
+                                modifier = Modifier
+                                    .width(126.dp)
+                                    .clickable {
+                                        onUpdateTheme(preset)
+                                        themeFeedback = "Applied ${preset.name}"
+                                    },
+                                shape = RoundedCornerShape(preset.cornerRadiusDp.coerceAtMost(16).dp),
+                                border = BorderStroke(
+                                    width = if (isSelected) 2.dp else 1.dp,
+                                    color = if (isSelected) preset.accentColor else MaterialTheme.colorScheme.outlineVariant,
+                                ),
+                                colors = CardDefaults.cardColors(containerColor = previewBg),
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(12.dp)
+                                                .clip(CircleShape)
+                                                .background(preset.accentColor),
+                                        )
+                                        Text(
+                                            text = preset.name,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = previewInk,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                    Text(
+                                        text = "${preset.base.label} · ${preset.cornerRadiusDp}dp",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = previewInk.copy(alpha = 0.65f),
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (showCustomThemeBuilder) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "Base Surface",
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            ThemeBaseSurface.entries.forEach { base ->
+                                FilterChip(
+                                    selected = activeTheme.base == base,
+                                    onClick = {
+                                        onUpdateTheme(
+                                            activeTheme.copy(
+                                                id = "custom",
+                                                name = "Custom ${base.label}",
+                                                tagline = "User customized style",
+                                                base = base,
+                                            ),
+                                        )
+                                    },
+                                    label = { Text(base.label) },
+                                )
+                            }
+                        }
+
+                        Text(
+                            text = "Accent Color",
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            CuratedThemes.ACCENT_SWATCHES.forEach { (_, hex) ->
+                                val c = parseHexColor(hex) ?: Color.Red
+                                val selected = activeTheme.accentHex.equals(hex, ignoreCase = true)
+                                Box(
+                                    modifier = Modifier
+                                        .size(30.dp)
+                                        .clip(CircleShape)
+                                        .background(c)
+                                        .border(
+                                            width = if (selected) 2.5.dp else 1.dp,
+                                            color = if (selected) MaterialTheme.colorScheme.onSurface else Color.Transparent,
+                                            shape = CircleShape,
+                                        )
+                                        .clickable {
+                                            hexInput = hex
+                                            onUpdateTheme(
+                                                activeTheme.copy(
+                                                    id = "custom",
+                                                    name = "Custom Theme",
+                                                    tagline = "Accent $hex",
+                                                    accentHex = hex,
+                                                ),
+                                            )
+                                        },
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            OutlinedTextField(
+                                value = hexInput,
+                                onValueChange = { hexInput = it.take(7) },
+                                label = { Text("Custom Hex (#RRGGBB)") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f),
+                            )
+                            OutlinedButton(
+                                onClick = {
+                                    val normalized = if (hexInput.startsWith("#")) hexInput else "#$hexInput"
+                                    if (parseHexColor(normalized) != null) {
+                                        onUpdateTheme(
+                                            activeTheme.copy(
+                                                id = "custom",
+                                                name = "Custom Theme",
+                                                tagline = "Accent ${normalized.uppercase()}",
+                                                accentHex = normalized.uppercase(),
+                                            ),
+                                        )
+                                        themeFeedback = "Accent set to ${normalized.uppercase()}"
+                                    } else {
+                                        themeFeedback = "Enter a valid 6-digit hex (e.g. #E63946)"
+                                    }
+                                },
+                            ) {
+                                Text("Apply")
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text("Corner Radius", style = MaterialTheme.typography.labelLarge)
+                            Text("${activeTheme.cornerRadiusDp} dp", style = MaterialTheme.typography.labelMedium)
+                        }
+                        Slider(
+                            value = activeTheme.cornerRadiusDp.toFloat(),
+                            onValueChange = { v ->
+                                onUpdateTheme(
+                                    activeTheme.copy(
+                                        id = "custom",
+                                        name = "Custom Theme",
+                                        cornerRadiusDp = v.roundToInt().coerceIn(0, 26),
+                                    ),
+                                )
+                            },
+                            valueRange = 0f..26f,
+                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("Hairline Industrial Borders", style = MaterialTheme.typography.bodyMedium)
+                            Switch(
+                                checked = activeTheme.borderWidthDp > 0f,
+                                onCheckedChange = { enabled ->
+                                    onUpdateTheme(
+                                        activeTheme.copy(
+                                            id = "custom",
+                                            name = "Custom Theme",
+                                            borderWidthDp = if (enabled) 1f else 0f,
+                                        ),
+                                    )
+                                },
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("Monospace Technical Readouts", style = MaterialTheme.typography.bodyMedium)
+                            Switch(
+                                checked = activeTheme.useMonospaceReadouts,
+                                onCheckedChange = { enabled ->
+                                    onUpdateTheme(
+                                        activeTheme.copy(
+                                            id = "custom",
+                                            name = "Custom Theme",
+                                            useMonospaceReadouts = enabled,
+                                        ),
+                                    )
+                                },
+                            )
+                        }
+
+                        // Share / Import JFT1 theme code.
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    val code = activeTheme.encodeShareCode()
+                                    val cm = context.getSystemService(ClipboardManager::class.java)
+                                    cm?.setPrimaryClip(ClipData.newPlainText("Jericho Theme Code", code))
+                                    themeFeedback = "Copied theme code: $code"
+                                },
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Text("Copy Code")
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            OutlinedTextField(
+                                value = importCodeInput,
+                                onValueChange = { importCodeInput = it },
+                                label = { Text("Paste JFT1:... theme code") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f),
+                            )
+                            OutlinedButton(
+                                onClick = {
+                                    val decoded = JerichoThemeSpec.decodeShareCode(importCodeInput)
+                                    if (decoded != null) {
+                                        onUpdateTheme(decoded)
+                                        themeFeedback = "Imported custom theme!"
+                                    } else {
+                                        themeFeedback = "Invalid JFT1 theme code"
+                                    }
+                                },
+                            ) {
+                                Text("Load")
+                            }
+                        }
+                    }
+
+                    if (themeFeedback != null) {
+                        Text(
+                            text = themeFeedback.orEmpty(),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+            }
+
             // 1-Tap Auto-Probe & GitHub Issue Contribution Card.
             Card(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(20.dp),
+                shape = style.cardShape,
+                border = cardBorder,
                 colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
                 ),
             ) {
                 Column(
@@ -113,7 +456,7 @@ fun SettingsBottomSheet(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Text(
-                        text = "Help Map My Earbuds",
+                        text = formatSectionLabel("Help Map My Earbuds", style),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
                     )
@@ -150,12 +493,12 @@ fun SettingsBottomSheet(
                                 runCatching {
                                     context.startActivity(Intent(Intent.ACTION_VIEW, issueUri))
                                 }.onFailure {
-                                    probeStatus = "Report ready — tap Copy Report below."
+                                    probeStatus = "Report ready. Tap Copy Report below."
                                 }
                             }
                         },
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(14.dp),
+                        shape = style.buttonShape,
                     ) {
                         Text(if (isProbing) "Probing Earbuds..." else "Auto-Probe & Open GitHub Issue")
                     }
@@ -188,7 +531,8 @@ fun SettingsBottomSheet(
             // Opt-In Developer Protocol Lab Toggle.
             Card(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(20.dp),
+                shape = style.cardShape,
+                border = cardBorder,
                 colors = CardDefaults.cardColors(
                     containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                 ),
@@ -204,7 +548,7 @@ fun SettingsBottomSheet(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Developer Protocol Lab",
+                                text = formatSectionLabel("Developer Protocol Lab", style),
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Medium,
                             )

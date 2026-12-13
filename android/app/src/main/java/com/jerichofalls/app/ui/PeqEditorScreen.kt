@@ -205,6 +205,8 @@ fun PeqEditorScreen(
     }
 
     val activeBand = bands[selectedBandIndex]
+    val style = LocalJerichoStyle.current
+    val cardBorder = jerichoCardBorder(style)
 
     Column(
         modifier = modifier
@@ -312,7 +314,8 @@ fun PeqEditorScreen(
         // Live Log-Frequency Curve Canvas with Band Dots.
         Card(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(20.dp),
+            shape = style.cardShape,
+            border = cardBorder,
             colors = CardDefaults.cardColors(
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             ),
@@ -377,7 +380,8 @@ fun PeqEditorScreen(
         // Active Band Controls (Gain, Frequency, Q) with Instant Auto-Apply on release.
         Card(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(20.dp),
+            shape = style.cardShape,
+            border = cardBorder,
             colors = CardDefaults.cardColors(
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             ),
@@ -490,7 +494,8 @@ fun PeqEditorScreen(
         // Dedicated Preamp Card with 1-Tap Auto-Headroom.
         Card(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(20.dp),
+            shape = style.cardShape,
+            border = cardBorder,
             colors = CardDefaults.cardColors(
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             ),
@@ -543,7 +548,8 @@ fun PeqEditorScreen(
         // ISO 226 Loudness Toggle (auto-syncs immediately).
         Card(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(20.dp),
+            shape = style.cardShape,
+            border = cardBorder,
             colors = CardDefaults.cardColors(
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             ),

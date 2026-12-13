@@ -44,6 +44,7 @@ import com.jerichofalls.app.ui.BondedDeviceItem
 import com.jerichofalls.app.ui.CalibrationQuizScreen
 import com.jerichofalls.app.ui.DashboardScreen
 import com.jerichofalls.app.ui.JerichoTheme
+import com.jerichofalls.app.ui.JerichoThemeSpec
 import com.jerichofalls.app.ui.PeqEditorScreen
 import com.jerichofalls.app.ui.ProtocolLabScreen
 import com.jerichofalls.app.ui.SettingsBottomSheet
@@ -69,8 +70,18 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            JerichoTheme {
-                JerichoAppShell()
+            val context = LocalContext.current
+            val store = remember { LocalProfileStore(context) }
+            var activeTheme by remember { mutableStateOf(store.loadTheme()) }
+            JerichoTheme(spec = activeTheme) {
+                JerichoAppShell(
+                    store = store,
+                    activeTheme = activeTheme,
+                    onUpdateTheme = { next ->
+                        activeTheme = next
+                        store.saveTheme(next)
+                    },
+                )
             }
         }
     }
@@ -100,11 +111,14 @@ private fun isLikelyMoondrop(name: String): Boolean =
 
 @SuppressLint("MissingPermission")
 @Composable
-private fun JerichoAppShell() {
+private fun JerichoAppShell(
+    store: LocalProfileStore,
+    activeTheme: JerichoThemeSpec,
+    onUpdateTheme: (JerichoThemeSpec) -> Unit,
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    val store = remember { LocalProfileStore(context) }
     val session = remember { DeviceSession(FfiDeviceProfile.SPACE_TRAVEL2_RFCOMM, 1u) }
     var sessionState by remember { mutableStateOf(session.currentState()) }
     var activeDeviceName by remember { mutableStateOf("Space Travel 2") }
@@ -456,6 +470,8 @@ private fun JerichoAppShell() {
             deviceName = activeDeviceName,
             isConnected = isConnected,
             discoveredUuids = discoveredUuids,
+            activeTheme = activeTheme,
+            onUpdateTheme = onUpdateTheme,
             devLabEnabled = devLabEnabled,
             onToggleDevLab = { devLabEnabled = it },
             onOpenDevLab = { showDevLabScreen = true },
