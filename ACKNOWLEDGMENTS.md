@@ -9,6 +9,8 @@ We gratefully acknowledge the upstream open-source reverse-engineering documenta
   - `PairFree` (documented Qualcomm GAIA RFCOMM/BLE transport framing)
   - `Gadgetbridge` (documented Bluetooth companion patterns and firmware quirk observations)
   - `PuddingPods` (documented Moondrop Pudding `MD-TWS-056` protocol notes)
+- **Hardware Captures & Testing:**
+  - `@ziyadizuhir-png` (MOONDROP Pudding `MD-TWS-056` / `fw 3.5.6` live RFCOMM capture & 5-band PEQ / 3-way battery verification, Issue #2)
 - **Audio & Psychoacoustic Standards:**
   - ISO 226:2023 (*Acoustics: Normal equal-loudness-level contours*)
   - Robert Bristow-Johnson (*Audio EQ Cookbook* RBJ biquad filter equations)
