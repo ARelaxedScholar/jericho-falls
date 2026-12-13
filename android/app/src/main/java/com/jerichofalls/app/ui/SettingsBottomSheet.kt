@@ -87,10 +87,27 @@ fun SettingsBottomSheet(
     var lastReportMarkdown by remember { mutableStateOf<String?>(null) }
 
     fun buildSanitizedIssueBody(probeMarkdown: String, compactForUrl: Boolean = false): String {
-        val traceLimit = if (compactForUrl) 900 else 3500
-        val traceJson = session.exportSanitizedTrace().take(traceLimit)
-        val uuidList = if (discoveredUuids.isEmpty()) "None" else discoveredUuids.joinToString("\n") { "- `$it`" }
-        val full = buildString {
+        val uuidList = if (discoveredUuids.isEmpty()) "None" else discoveredUuids.joinToString(", ") { "`$it`" }
+        if (compactForUrl) {
+            // Keep URL query body ultra-lean (< 1,100 raw chars) so GitHub web,
+            // login redirects, and the GitHub Android app never hit URL length limits.
+            val compact = buildString {
+                appendLine("Model: $deviceName | Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT}) | ${Build.MANUFACTURER} ${Build.MODEL}")
+                appendLine("SDP: $uuidList")
+                if (probeMarkdown.isNotBlank()) {
+                    appendLine()
+                    appendLine(probeMarkdown.trim())
+                }
+            }
+            return if (compact.length > 1050) {
+                compact.take(1000) + "\n```\n(Full capture copied to clipboard)"
+            } else {
+                compact
+            }
+        }
+
+        val traceJson = session.exportSanitizedTrace().take(3500)
+        return buildString {
             appendLine("### Device Mapping (Lightspeed)")
             appendLine("- **Model:** $deviceName | **Android:** ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT}) | **Phone:** ${Build.MANUFACTURER} ${Build.MODEL}")
             appendLine("- **Privacy:** MAC address stripped automatically.")
@@ -106,12 +123,6 @@ fun SettingsBottomSheet(
             appendLine("```json")
             appendLine(traceJson)
             appendLine("```")
-        }
-        // GitHub /issues/new rejects URLs > ~8 KB (percent-encoding expands up to ~3x).
-        return if (compactForUrl && full.length > 2200) {
-            full.take(2150) + "\n```\n_(Full capture auto-copied to clipboard — paste if needed)_"
-        } else {
-            full
         }
     }
 
