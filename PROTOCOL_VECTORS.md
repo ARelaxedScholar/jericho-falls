@@ -193,8 +193,13 @@ little-endian `u16` at offsets `3..4`.
 | **Read Gain Level** | `1E 01` + empty | `1F 01` + `01` (`Medium`, both observed replies) | `1560→1571`, `1623→1632` | `[VERIFIED]` opcodes and `01` read-back; `00` (`High`) / `02` (`Low`) read-back `[VERIFY]` |
 | **Set Gain Level** | `1E 02` + `02` (`Low`) / `01` (`Medium`) / `00` (`High`) | `1F 02` + `00` (status ACK) | `2620→2629`, `2672→2679`, `2701→2711` | `[VERIFIED]` |
 | **Query Firmware Version** | `00 05` + empty | `01 05` + ASCII version (`1.6.0` observed) | `1522→1527` | `[VERIFIED]` |
+| **Read Multipoint (Dual-Device)** | `28 01` + empty | `29 01` + `00` (`Off`) / `01` (`On`) | Live ST2 fw `1.6.0` snoop (`22:23:12` -> `00`, `22:24:04` -> `01`) | `[VERIFIED]` |
+| **Set Multipoint (Dual-Device)** | `28 02` + `00` (`Off`) / `01` (`On`) | `29 02` + `00` (status ACK) | Live ST2 fw `1.6.0` snoop (`22:24:03` -> `29 02 00`, confirmed via `28 01` -> `29 01 01`) | `[VERIFIED]` |
 | **Stock EQ Preset Selection** | `0A 03` + `00` / `01` / `02` | `0B 03` + `01`, then same-feature echo `0A 81` + selected value (`00` / `01` / `02`) | `2850→2858` + `2860`, `2900→2910` + `2912`, `2949→2962` + `2963` | `[VERIFIED]` opcodes / `[VERIFY]` operation — see §2A.4 |
-| **Custom PEQ** | `0A 02` observed | `0B 02` observed | `2827→2835` | `[VERIFY]` — packing/slot payloads open |
+| **Custom PEQ** | `0A 03 3F` -> `0A 06 <39B>` -> `0A 05 00 04` | `0B 05 <39B>` exact echo | Live ST2 fw `1.6.0` snoop | `[VERIFIED]` |
+| **ANC Cycle Mask (Observed)** | `10 29` (read) / `10 2A <5B>` (write) | `11 29 <5B>` / `11 2A <5B>` echo | Live ST2 fw `1.6.0` snoop | `[VERIFY]` — byte-to-mode UI mapping open |
+| **Multipoint Policy (Observed)** | `28 03` (read) / `28 04 <00..04>` (write) | `29 03 <mode>` / `29 04 00` | Live ST2 fw `1.6.0` snoop | `[VERIFY]` — mode labels open |
+| **Auxiliary Toggle/Slider (Observed)** | `1C 01` (read) / `1C 02 <en> <lvl> 00` | `1D 01 <en> <lvl> 00` / `1D 02 00` | Live ST2 fw `1.6.0` snoop | `[VERIFY]` — feature label open |
 | **Game Mode** | — | — | — | `[VERIFY]` — open |
 | **Touch Remapping** | — | — | — | `[VERIFY]` — open |
 | **BLE UUIDs** | Not applicable on this Classic path | — | §1.2 | `[VERIFY]` — unchanged |

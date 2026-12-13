@@ -252,6 +252,24 @@ pub const ST2_RF_FEATURE_EQ_REPLY: u8 = 0x0B;
 /// `[VERIFIED]` (`0A 81`).
 pub const ST2_RF_CMD_STOCK_EQ_ECHO: u8 = 0x81;
 
+/// Multipoint (dual-device) request feature — §2A.3 `[VERIFIED]` (`28 01` / `28 02`).
+pub const ST2_RF_FEATURE_MULTIPOINT_REQUEST: u8 = 0x28;
+
+/// Multipoint (dual-device) reply feature (`request feature + 1`) — §2A.3 `[VERIFIED]` (`29 01` / `29 02`).
+pub const ST2_RF_FEATURE_MULTIPOINT_REPLY: u8 = 0x29;
+
+/// Multipoint read command (`28 01` -> `29 01 <00|01>`) — §2A.3 `[VERIFIED]`.
+pub const ST2_RF_CMD_MULTIPOINT_READ: u8 = 0x01;
+
+/// Multipoint write command (`28 02 <00|01>` -> `29 02 00`) — §2A.3 `[VERIFIED]`.
+pub const ST2_RF_CMD_MULTIPOINT_WRITE: u8 = 0x02;
+
+/// Multipoint disabled wire byte — §2A.3 `[VERIFIED]`.
+pub const ST2_RF_MULTIPOINT_OFF: u8 = 0x00;
+
+/// Multipoint enabled wire byte — §2A.3 `[VERIFIED]`.
+pub const ST2_RF_MULTIPOINT_ON: u8 = 0x01;
+
 /// Bluetrum BLE frame minimum length: `HDR_0 HDR_1 CMD_ID LEN` — §3.1.
 pub const ECA_MIN_FRAME_LEN: usize = 4;
 
@@ -339,4 +357,8 @@ pub mod field {
     /// §2A.3 stock EQ preset selection — observed `0A 03` / `0B 03` / `0A 81`
     /// frames; the codec does not expose the operation yet.
     pub const ST2_RF_STOCK_EQ: &str = "Stock EQ preset selection (ST2 RFCOMM)";
+    /// §2A.3 multipoint state byte — field name for `UnknownWireValue`.
+    pub const ST2_RF_MULTIPOINT_VALUE: &str = "Multipoint state byte (ST2 RFCOMM)";
+    /// §2A.3 multipoint operation — unverified on non-RFCOMM profiles.
+    pub const ST2_RF_MULTIPOINT: &str = "Multipoint toggle";
 }

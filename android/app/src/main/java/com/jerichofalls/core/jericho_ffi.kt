@@ -759,13 +759,23 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_jericho_ffi_checksum_method_devicesession_current_state(
     ): Int
+    external fun uniffi_jericho_ffi_checksum_method_devicesession_decode_and_apply_frame(
+    ): Int
     external fun uniffi_jericho_ffi_checksum_method_devicesession_encode_apply_composite_eq(
     ): Int
     external fun uniffi_jericho_ffi_checksum_method_devicesession_encode_query_battery(
     ): Int
+    external fun uniffi_jericho_ffi_checksum_method_devicesession_encode_query_firmware(
+    ): Int
+    external fun uniffi_jericho_ffi_checksum_method_devicesession_encode_query_gain(
+    ): Int
+    external fun uniffi_jericho_ffi_checksum_method_devicesession_encode_query_multipoint(
+    ): Int
     external fun uniffi_jericho_ffi_checksum_method_devicesession_encode_set_anc_mode(
     ): Int
     external fun uniffi_jericho_ffi_checksum_method_devicesession_encode_set_gain(
+    ): Int
+    external fun uniffi_jericho_ffi_checksum_method_devicesession_encode_set_multipoint(
     ): Int
     external fun uniffi_jericho_ffi_checksum_method_devicesession_export_sanitized_trace(
     ): Int
@@ -826,13 +836,23 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_jericho_ffi_fn_method_devicesession_current_state(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
+    external fun uniffi_jericho_ffi_fn_method_devicesession_decode_and_apply_frame(`ptr`: Long,`raw`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
     external fun uniffi_jericho_ffi_fn_method_devicesession_encode_apply_composite_eq(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_jericho_ffi_fn_method_devicesession_encode_query_battery(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
+    external fun uniffi_jericho_ffi_fn_method_devicesession_encode_query_firmware(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_jericho_ffi_fn_method_devicesession_encode_query_gain(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_jericho_ffi_fn_method_devicesession_encode_query_multipoint(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
     external fun uniffi_jericho_ffi_fn_method_devicesession_encode_set_anc_mode(`ptr`: Long,`mode`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_jericho_ffi_fn_method_devicesession_encode_set_gain(`ptr`: Long,`level`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_jericho_ffi_fn_method_devicesession_encode_set_multipoint(`ptr`: Long,`enabled`: Byte,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_jericho_ffi_fn_method_devicesession_export_sanitized_trace(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
@@ -1032,16 +1052,31 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_jericho_ffi_checksum_method_devicesession_current_state() and 0xFFFF) != 27063) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_jericho_ffi_checksum_method_devicesession_decode_and_apply_frame() and 0xFFFF) != 57341) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_jericho_ffi_checksum_method_devicesession_encode_apply_composite_eq() and 0xFFFF) != 25910) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_jericho_ffi_checksum_method_devicesession_encode_query_battery() and 0xFFFF) != 16268) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_jericho_ffi_checksum_method_devicesession_encode_query_firmware() and 0xFFFF) != 9692) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_jericho_ffi_checksum_method_devicesession_encode_query_gain() and 0xFFFF) != 21425) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_jericho_ffi_checksum_method_devicesession_encode_query_multipoint() and 0xFFFF) != 29656) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_jericho_ffi_checksum_method_devicesession_encode_set_anc_mode() and 0xFFFF) != 49992) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_jericho_ffi_checksum_method_devicesession_encode_set_gain() and 0xFFFF) != 6273) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_jericho_ffi_checksum_method_devicesession_encode_set_multipoint() and 0xFFFF) != 32360) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_jericho_ffi_checksum_method_devicesession_export_sanitized_trace() and 0xFFFF) != 519) {
@@ -1554,6 +1589,12 @@ public interface DeviceSessionInterface {
     fun `currentState`(): FfiSessionState
     
     /**
+     * Decode an incoming raw frame, apply any state transition, and return both
+     * the decoded [`FfiProtocolEvent`] and emitted effects.
+     */
+    fun `decodeAndApplyFrame`(`raw`: kotlin.ByteArray): FfiFrameOutcome
+    
+    /**
      * Refit the 3-layer composite EQ to the device's verified hardware band cap,
      * advance the verified state machine, and encode the ordered 3-step wire
      * frames (`0A 03 3F` -> `0A 06 <39 bytes>` -> `0A 05 00 04`).
@@ -1566,6 +1607,21 @@ public interface DeviceSessionInterface {
     fun `encodeQueryBattery`(): kotlin.ByteArray
     
     /**
+     * Encode a firmware version read frame (`00 05`) for this session's active device profile.
+     */
+    fun `encodeQueryFirmware`(): kotlin.ByteArray
+    
+    /**
+     * Encode a hardware gain read frame (`1E 01`) for this session's active device profile.
+     */
+    fun `encodeQueryGain`(): kotlin.ByteArray
+    
+    /**
+     * Encode a multipoint (dual-device) read frame (`28 01`) for this session's active device profile.
+     */
+    fun `encodeQueryMultipoint`(): kotlin.ByteArray
+    
+    /**
      * Encode an ANC mode write frame for this session's active device profile.
      */
     fun `encodeSetAncMode`(`mode`: FfiAncMode): kotlin.ByteArray
@@ -1574,6 +1630,11 @@ public interface DeviceSessionInterface {
      * Encode a hardware gain write frame for this session's active device profile.
      */
     fun `encodeSetGain`(`level`: FfiGainLevel): kotlin.ByteArray
+    
+    /**
+     * Encode a multipoint (dual-device) toggle write frame (`28 02 <00|01>`).
+     */
+    fun `encodeSetMultipoint`(`enabled`: kotlin.Boolean): kotlin.ByteArray
     
     /**
      * Export a sanitized JSON trace for Protocol Lab diagnostics.
@@ -1805,6 +1866,25 @@ open class DeviceSession: Disposable, AutoCloseable, DeviceSessionInterface
 
     
     /**
+     * Decode an incoming raw frame, apply any state transition, and return both
+     * the decoded [`FfiProtocolEvent`] and emitted effects.
+     */
+    @Throws(JerichoException::class)override fun `decodeAndApplyFrame`(`raw`: kotlin.ByteArray): FfiFrameOutcome {
+            return FfiConverterTypeFfiFrameOutcome.lift(
+    callWithHandle {
+    uniffiRustCallWithError(JerichoException) { _status ->
+    UniffiLib.uniffi_jericho_ffi_fn_method_devicesession_decode_and_apply_frame(
+        it,
+        
+        FfiConverterByteArray.lower(`raw`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
      * Refit the 3-layer composite EQ to the device's verified hardware band cap,
      * advance the verified state machine, and encode the ordered 3-step wire
      * frames (`0A 03 3F` -> `0A 06 <39 bytes>` -> `0A 05 00 04`).
@@ -1831,6 +1911,57 @@ open class DeviceSession: Disposable, AutoCloseable, DeviceSessionInterface
     callWithHandle {
     uniffiRustCallWithError(JerichoException) { _status ->
     UniffiLib.uniffi_jericho_ffi_fn_method_devicesession_encode_query_battery(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Encode a firmware version read frame (`00 05`) for this session's active device profile.
+     */
+    @Throws(JerichoException::class)override fun `encodeQueryFirmware`(): kotlin.ByteArray {
+            return FfiConverterByteArray.lift(
+    callWithHandle {
+    uniffiRustCallWithError(JerichoException) { _status ->
+    UniffiLib.uniffi_jericho_ffi_fn_method_devicesession_encode_query_firmware(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Encode a hardware gain read frame (`1E 01`) for this session's active device profile.
+     */
+    @Throws(JerichoException::class)override fun `encodeQueryGain`(): kotlin.ByteArray {
+            return FfiConverterByteArray.lift(
+    callWithHandle {
+    uniffiRustCallWithError(JerichoException) { _status ->
+    UniffiLib.uniffi_jericho_ffi_fn_method_devicesession_encode_query_gain(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Encode a multipoint (dual-device) read frame (`28 01`) for this session's active device profile.
+     */
+    @Throws(JerichoException::class)override fun `encodeQueryMultipoint`(): kotlin.ByteArray {
+            return FfiConverterByteArray.lift(
+    callWithHandle {
+    uniffiRustCallWithError(JerichoException) { _status ->
+    UniffiLib.uniffi_jericho_ffi_fn_method_devicesession_encode_query_multipoint(
         it,
         _status)
 }
@@ -1869,6 +2000,24 @@ open class DeviceSession: Disposable, AutoCloseable, DeviceSessionInterface
         it,
         
         FfiConverterTypeFfiGainLevel.lower(`level`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Encode a multipoint (dual-device) toggle write frame (`28 02 <00|01>`).
+     */
+    @Throws(JerichoException::class)override fun `encodeSetMultipoint`(`enabled`: kotlin.Boolean): kotlin.ByteArray {
+            return FfiConverterByteArray.lift(
+    callWithHandle {
+    uniffiRustCallWithError(JerichoException) { _status ->
+    UniffiLib.uniffi_jericho_ffi_fn_method_devicesession_encode_set_multipoint(
+        it,
+        
+        FfiConverterBoolean.lower(`enabled`),_status)
 }
     }
     )
@@ -2355,6 +2504,47 @@ public object FfiConverterTypeFfiCompositeEqResult: FfiConverterRustBuffer<FfiCo
             FfiConverterTypeFfiPeqProfile.write(value.`target`, buf)
             FfiConverterFloat.write(value.`leftRightBalanceDb`, buf)
             FfiConverterOptionalTypeFfiPeqProfile.write(value.`fittedHardware`, buf)
+    }
+}
+
+
+
+/**
+ * Decoded protocol event paired with any state-machine effects produced.
+ */
+data class FfiFrameOutcome (
+    var `event`: FfiProtocolEvent?
+    , 
+    var `effects`: List<FfiSessionEffect>
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiFrameOutcome: FfiConverterRustBuffer<FfiFrameOutcome> {
+    override fun read(buf: ByteBuffer): FfiFrameOutcome {
+        return FfiFrameOutcome(
+            FfiConverterOptionalTypeFfiProtocolEvent.read(buf),
+            FfiConverterSequenceTypeFfiSessionEffect.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FfiFrameOutcome) = (
+            FfiConverterOptionalTypeFfiProtocolEvent.allocationSize(value.`event`) +
+            FfiConverterSequenceTypeFfiSessionEffect.allocationSize(value.`effects`)
+    )
+
+    override fun write(value: FfiFrameOutcome, buf: ByteBuffer) {
+            FfiConverterOptionalTypeFfiProtocolEvent.write(value.`event`, buf)
+            FfiConverterSequenceTypeFfiSessionEffect.write(value.`effects`, buf)
     }
 }
 
@@ -3031,6 +3221,234 @@ public object FfiConverterTypeFfiPeqStep: FfiConverterRustBuffer<FfiPeqStep> {
 
     override fun write(value: FfiPeqStep, buf: ByteBuffer) {
         buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+/**
+ * Decoded protocol event surfaced across FFI.
+ */
+sealed class FfiProtocolEvent {
+    
+    data class Battery(
+        val `left`: com.jerichofalls.core.FfiBudBattery, 
+        val `right`: com.jerichofalls.core.FfiBudBattery, 
+        val `caseBattery`: com.jerichofalls.core.FfiBudBattery?) : FfiProtocolEvent()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class AncMode(
+        val `mode`: com.jerichofalls.core.FfiAncMode) : FfiProtocolEvent()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class GainLevel(
+        val `level`: com.jerichofalls.core.FfiGainLevel) : FfiProtocolEvent()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class FirmwareVersion(
+        val `version`: kotlin.String) : FfiProtocolEvent()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class PeqReadBack(
+        val `bytes`: kotlin.ByteArray) : FfiProtocolEvent()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class Multipoint(
+        val `enabled`: kotlin.Boolean) : FfiProtocolEvent()
+        
+    {
+        
+
+        companion object
+    }
+    
+    object Acknowledged : FfiProtocolEvent()
+    
+    
+    data class Notification(
+        val `bytes`: kotlin.ByteArray) : FfiProtocolEvent()
+        
+    {
+        
+
+        companion object
+    }
+    
+
+    
+
+    
+    
+
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiProtocolEvent : FfiConverterRustBuffer<FfiProtocolEvent>{
+    override fun read(buf: ByteBuffer): FfiProtocolEvent {
+        return when(buf.getInt()) {
+            1 -> FfiProtocolEvent.Battery(
+                FfiConverterTypeFfiBudBattery.read(buf),
+                FfiConverterTypeFfiBudBattery.read(buf),
+                FfiConverterOptionalTypeFfiBudBattery.read(buf),
+                )
+            2 -> FfiProtocolEvent.AncMode(
+                FfiConverterTypeFfiAncMode.read(buf),
+                )
+            3 -> FfiProtocolEvent.GainLevel(
+                FfiConverterTypeFfiGainLevel.read(buf),
+                )
+            4 -> FfiProtocolEvent.FirmwareVersion(
+                FfiConverterString.read(buf),
+                )
+            5 -> FfiProtocolEvent.PeqReadBack(
+                FfiConverterByteArray.read(buf),
+                )
+            6 -> FfiProtocolEvent.Multipoint(
+                FfiConverterBoolean.read(buf),
+                )
+            7 -> FfiProtocolEvent.Acknowledged
+            8 -> FfiProtocolEvent.Notification(
+                FfiConverterByteArray.read(buf),
+                )
+            else -> throw RuntimeException("invalid enum value, something is very wrong!!")
+        }
+    }
+
+    override fun allocationSize(value: FfiProtocolEvent): ULong = when(value) {
+        is FfiProtocolEvent.Battery -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterTypeFfiBudBattery.allocationSize(value.`left`)
+                + FfiConverterTypeFfiBudBattery.allocationSize(value.`right`)
+                + FfiConverterOptionalTypeFfiBudBattery.allocationSize(value.`caseBattery`)
+            )
+        }
+        is FfiProtocolEvent.AncMode -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterTypeFfiAncMode.allocationSize(value.`mode`)
+            )
+        }
+        is FfiProtocolEvent.GainLevel -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterTypeFfiGainLevel.allocationSize(value.`level`)
+            )
+        }
+        is FfiProtocolEvent.FirmwareVersion -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.`version`)
+            )
+        }
+        is FfiProtocolEvent.PeqReadBack -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterByteArray.allocationSize(value.`bytes`)
+            )
+        }
+        is FfiProtocolEvent.Multipoint -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterBoolean.allocationSize(value.`enabled`)
+            )
+        }
+        is FfiProtocolEvent.Acknowledged -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is FfiProtocolEvent.Notification -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterByteArray.allocationSize(value.`bytes`)
+            )
+        }
+    }
+
+    override fun write(value: FfiProtocolEvent, buf: ByteBuffer) {
+        when(value) {
+            is FfiProtocolEvent.Battery -> {
+                buf.putInt(1)
+                FfiConverterTypeFfiBudBattery.write(value.`left`, buf)
+                FfiConverterTypeFfiBudBattery.write(value.`right`, buf)
+                FfiConverterOptionalTypeFfiBudBattery.write(value.`caseBattery`, buf)
+                Unit
+            }
+            is FfiProtocolEvent.AncMode -> {
+                buf.putInt(2)
+                FfiConverterTypeFfiAncMode.write(value.`mode`, buf)
+                Unit
+            }
+            is FfiProtocolEvent.GainLevel -> {
+                buf.putInt(3)
+                FfiConverterTypeFfiGainLevel.write(value.`level`, buf)
+                Unit
+            }
+            is FfiProtocolEvent.FirmwareVersion -> {
+                buf.putInt(4)
+                FfiConverterString.write(value.`version`, buf)
+                Unit
+            }
+            is FfiProtocolEvent.PeqReadBack -> {
+                buf.putInt(5)
+                FfiConverterByteArray.write(value.`bytes`, buf)
+                Unit
+            }
+            is FfiProtocolEvent.Multipoint -> {
+                buf.putInt(6)
+                FfiConverterBoolean.write(value.`enabled`, buf)
+                Unit
+            }
+            is FfiProtocolEvent.Acknowledged -> {
+                buf.putInt(7)
+                Unit
+            }
+            is FfiProtocolEvent.Notification -> {
+                buf.putInt(8)
+                FfiConverterByteArray.write(value.`bytes`, buf)
+                Unit
+            }
+        }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
     }
 }
 
@@ -4107,6 +4525,38 @@ public object FfiConverterOptionalTypeFfiDeviceProfile: FfiConverterRustBuffer<F
         } else {
             buf.put(1)
             FfiConverterTypeFfiDeviceProfile.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypeFfiProtocolEvent: FfiConverterRustBuffer<FfiProtocolEvent?> {
+    override fun read(buf: ByteBuffer): FfiProtocolEvent? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeFfiProtocolEvent.read(buf)
+    }
+
+    override fun allocationSize(value: FfiProtocolEvent?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeFfiProtocolEvent.allocationSize(value)
+        }
+    }
+
+    override fun write(value: FfiProtocolEvent?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeFfiProtocolEvent.write(value, buf)
         }
     }
 }

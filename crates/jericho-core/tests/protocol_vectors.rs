@@ -1760,6 +1760,45 @@ fn profile_types_round_trip_through_serde_json() {
     assert_eq!(decoded, DeviceProfile::SpaceTravel1);
 }
 
+#[test]
+fn space_travel2_rfcomm_multipoint_golden_vectors() {
+    let codec = st2_rf();
+
+    // Read multipoint state: TX 28 01 (empty payload)
+    let read_tx = codec.encode_query_multipoint().expect("encode read multipoint");
+    assert_eq!(spaced_hex(&read_tx), "FF 04 00 00 00 1D 28 01");
+
+    // Read replies: RX 29 01 00 (Off) and RX 29 01 01 (On)
+    assert_eq!(
+        codec.decode_frame(&hex("FF 04 00 01 00 1D 29 01 00")).expect("decode off"),
+        Some(ProtocolEvent::Multipoint(false))
+    );
+    assert_eq!(
+        codec.decode_frame(&hex("FF 04 00 01 00 1D 29 01 01")).expect("decode on"),
+        Some(ProtocolEvent::Multipoint(true))
+    );
+    // Out-of-range multipoint state byte fails closed.
+    assert!(matches!(
+        codec.decode_frame(&hex("FF 04 00 01 00 1D 29 01 02")),
+        Err(ProtocolError::UnknownWireValue {
+            field: field::ST2_RF_MULTIPOINT_VALUE,
+            value: 0x02,
+        })
+    ));
+
+    // Write multipoint: TX 28 02 00 (Off) / 28 02 01 (On)
+    let off_tx = codec.encode_set_multipoint(false).expect("encode multipoint off");
+    assert_eq!(spaced_hex(&off_tx), "FF 04 00 01 00 1D 28 02 00");
+    let on_tx = codec.encode_set_multipoint(true).expect("encode multipoint on");
+    assert_eq!(spaced_hex(&on_tx), "FF 04 00 01 00 1D 28 02 01");
+
+    // Write ACK: RX 29 02 00
+    assert_eq!(
+        codec.decode_frame(&hex("FF 04 00 01 00 1D 29 02 00")).expect("decode write ack"),
+        Some(ProtocolEvent::Acknowledged)
+    );
+}
+
 // ---------------------------------------------------------------------------
 // Property tests (edelweiss fallback, always on)
 // ---------------------------------------------------------------------------

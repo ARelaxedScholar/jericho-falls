@@ -169,6 +169,8 @@ pub enum ProtocolEvent {
     FirmwareVersion(Vec<u8>),
     /// Verified 39-byte hardware PEQ read-back payload (`0B 05`).
     PeqReadBack(Vec<u8>),
+    /// Multipoint (dual-device) enabled state read back from the device (`29 01`).
+    Multipoint(bool),
     /// Generic acknowledgement.
     Acknowledged,
     /// Payload that is structurally parseable but has no verified decoder yet.
@@ -936,6 +938,39 @@ impl SpaceTravel2RfcommCodec {
             &[],
         )
     }
+
+    /// Encode the verified multipoint (dual-device) state read (`28 01`).
+    ///
+    /// # Errors
+    ///
+    /// Only if the fixed frame length cannot be represented, which cannot
+    /// happen for the verified empty payload.
+    pub fn encode_query_multipoint(&self) -> Result<Vec<u8>, ProtocolError> {
+        Self::build_frame(
+            constants::ST2_RF_FEATURE_MULTIPOINT_REQUEST,
+            constants::ST2_RF_CMD_MULTIPOINT_READ,
+            &[],
+        )
+    }
+
+    /// Encode the verified multipoint (dual-device) toggle write (`28 02 <00|01>`).
+    ///
+    /// # Errors
+    ///
+    /// Only if the fixed frame length cannot be represented, which cannot
+    /// happen for the verified 1-byte payload.
+    pub fn encode_set_multipoint(&self, enabled: bool) -> Result<Vec<u8>, ProtocolError> {
+        let value = if enabled {
+            constants::ST2_RF_MULTIPOINT_ON
+        } else {
+            constants::ST2_RF_MULTIPOINT_OFF
+        };
+        Self::build_frame(
+            constants::ST2_RF_FEATURE_MULTIPOINT_REQUEST,
+            constants::ST2_RF_CMD_MULTIPOINT_WRITE,
+            &[value],
+        )
+    }
 }
 
 impl ProtocolCodec for SpaceTravel2RfcommCodec {
@@ -1177,6 +1212,47 @@ impl ProtocolCodec for SpaceTravel2RfcommCodec {
                     });
                 }
                 Ok(Some(ProtocolEvent::FirmwareVersion(payload.to_vec())))
+            }
+            (
+                constants::ST2_RF_FEATURE_MULTIPOINT_REPLY,
+                constants::ST2_RF_CMD_MULTIPOINT_READ,
+            ) => {
+                let [state] = payload else {
+                    return Err(ProtocolError::InvalidPayloadLength {
+                        feature: *feature,
+                        command: *command,
+                        expected: 1,
+                        actual: payload.len(),
+                    });
+                };
+                match *state {
+                    constants::ST2_RF_MULTIPOINT_OFF => Ok(Some(ProtocolEvent::Multipoint(false))),
+                    constants::ST2_RF_MULTIPOINT_ON => Ok(Some(ProtocolEvent::Multipoint(true))),
+                    other => Err(ProtocolError::UnknownWireValue {
+                        field: field::ST2_RF_MULTIPOINT_VALUE,
+                        value: other,
+                    }),
+                }
+            }
+            (
+                constants::ST2_RF_FEATURE_MULTIPOINT_REPLY,
+                constants::ST2_RF_CMD_MULTIPOINT_WRITE,
+            ) => {
+                let [status] = payload else {
+                    return Err(ProtocolError::InvalidPayloadLength {
+                        feature: *feature,
+                        command: *command,
+                        expected: 1,
+                        actual: payload.len(),
+                    });
+                };
+                if *status != constants::ST2_RF_STATUS_OK {
+                    return Err(ProtocolError::UnknownWireValue {
+                        field: field::ST2_RF_STATUS,
+                        value: *status,
+                    });
+                }
+                Ok(Some(ProtocolEvent::Acknowledged))
             }
             // §2A.3/§2A.4: the stock-EQ exchange is observed (`0A 03` preset
             // writes, `0B 03` replies, and same-feature `0A 81` echoes) but the

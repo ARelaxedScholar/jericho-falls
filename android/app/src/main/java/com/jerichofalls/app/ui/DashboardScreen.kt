@@ -84,10 +84,13 @@ fun DashboardScreen(
     session: DeviceSession,
     sessionState: FfiSessionState,
     deviceName: String,
+    firmwareVersion: String?,
     isConnected: Boolean,
     connectionStatus: String,
     hasBtPermission: Boolean,
     bondedDevices: List<BondedDeviceItem>,
+    currentGain: FfiGainLevel,
+    multipointEnabled: Boolean?,
     customPresets: List<SavedPeqPreset>,
     activePresetId: String?,
     activeListener: FfiListenerCalibrationProfile?,
@@ -97,13 +100,13 @@ fun DashboardScreen(
     onQueryBattery: () -> Unit,
     onSetAnc: (FfiAncMode) -> Unit,
     onSetGain: (FfiGainLevel) -> Unit,
+    onSetMultipoint: (Boolean) -> Unit,
     onQuickSelectPreset: (SavedPeqPreset) -> Unit,
     onOpenCalibration: () -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var selectedAnc by remember { mutableStateOf(FfiAncMode.OFF) }
-    var selectedGain by remember { mutableStateOf(FfiGainLevel.MEDIUM) }
     var showDeviceSheet by remember { mutableStateOf(false) }
     var showAllBluetooth by remember { mutableStateOf(false) }
 
@@ -154,7 +157,12 @@ fun DashboardScreen(
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = if (isConnected) "Connected · Tap to switch" else "$connectionStatus · Tap",
+                            text = if (isConnected) {
+                                val fw = firmwareVersion?.let { " · v$it" }.orEmpty()
+                                "Connected$fw · Tap to switch"
+                            } else {
+                                "$connectionStatus · Tap"
+                            },
                             style = MaterialTheme.typography.labelMedium,
                         )
                     }
@@ -258,15 +266,53 @@ fun DashboardScreen(
                     levels.forEachIndexed { idx, level ->
                         SegmentedButton(
                             shape = SegmentedButtonDefaults.itemShape(idx, levels.size),
-                            onClick = {
-                                selectedGain = level
-                                onSetGain(level)
-                            },
-                            selected = selectedGain == level,
+                            onClick = { onSetGain(level) },
+                            selected = currentGain == level,
                             label = { Text(gainLabel(level)) },
                         )
                     }
                 }
+            }
+        }
+
+        // Dual-Device (Multipoint) Hardware Toggle Card.
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(20.dp),
+            colors = CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            ),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Dual-Device (Multipoint)",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    Text(
+                        text = when {
+                            !isConnected -> "Connect earbuds to manage dual-device mode."
+                            multipointEnabled == true -> "Connected to up to two devices simultaneously."
+                            multipointEnabled == false -> "Single-device mode active."
+                            else -> "Reading hardware state..."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Spacer(modifier = Modifier.width(12.dp))
+                Switch(
+                    checked = multipointEnabled == true,
+                    enabled = isConnected,
+                    onCheckedChange = onSetMultipoint,
+                )
             }
         }
 

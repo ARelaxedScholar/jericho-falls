@@ -52,6 +52,7 @@ import com.jerichofalls.core.FfiAncMode
 import com.jerichofalls.core.FfiDeviceProfile
 import com.jerichofalls.core.FfiGainLevel
 import com.jerichofalls.core.FfiListenerCalibrationProfile
+import com.jerichofalls.core.FfiProtocolEvent
 import com.jerichofalls.core.FfiSessionInput
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -126,6 +127,9 @@ private fun JerichoAppShell() {
     var customPresets by remember { mutableStateOf(store.loadCustomPresets()) }
     var lastPeqProfile by remember { mutableStateOf(store.loadLastPeq()) }
     var activePresetId by remember { mutableStateOf<String?>(null) }
+    var currentGain by remember { mutableStateOf(FfiGainLevel.MEDIUM) }
+    var multipointEnabled by remember { mutableStateOf<Boolean?>(null) }
+    var firmwareVersion by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) {
         activeListener?.let { session.setActiveListenerCalibration(it) }
@@ -239,13 +243,32 @@ private fun JerichoAppShell() {
                     session.step(FfiSessionInput.HandshakeVerified(event.transport))
                     isConnected = true
                     connectionStatus = "Connected"
-                    runCatching { session.encodeQueryBattery() }
-                        .onSuccess { query ->
-                            scope.launch(Dispatchers.IO) { transport.send(query) }
+                    // Sync real hardware state on connect (battery, gain, multipoint, firmware).
+                    scope.launch(Dispatchers.IO) {
+                        val initFrames = listOfNotNull(
+                            runCatching { session.encodeQueryBattery() }.getOrNull(),
+                            runCatching { session.encodeQueryGain() }.getOrNull(),
+                            runCatching { session.encodeQueryMultipoint() }.getOrNull(),
+                            runCatching { session.encodeQueryFirmware() }.getOrNull(),
+                        )
+                        for (frame in initFrames) {
+                            transport.send(frame)
+                            delay(90L)
                         }
+                    }
                 }
                 is TransportEvent.FrameReceived -> {
-                    runCatching { session.onFrameReceived(event.payload) }
+                    runCatching { session.decodeAndApplyFrame(event.payload) }
+                        .onSuccess { outcome ->
+                            when (val ev = outcome.event) {
+                                is FfiProtocolEvent.GainLevel -> currentGain = ev.level
+                                is FfiProtocolEvent.Multipoint -> multipointEnabled = ev.enabled
+                                is FfiProtocolEvent.FirmwareVersion -> {
+                                    if (ev.version.isNotBlank()) firmwareVersion = ev.version
+                                }
+                                else -> Unit
+                            }
+                        }
                 }
                 is TransportEvent.Disconnected -> {
                     val status = event.status.coerceIn(0, 255).toUByte()
@@ -300,10 +323,13 @@ private fun JerichoAppShell() {
                     session = session,
                     sessionState = sessionState,
                     deviceName = activeDeviceName,
+                    firmwareVersion = firmwareVersion,
                     isConnected = isConnected,
                     connectionStatus = connectionStatus,
                     hasBtPermission = hasBtPermission,
                     bondedDevices = allBondedDevices,
+                    currentGain = currentGain,
+                    multipointEnabled = multipointEnabled,
                     customPresets = customPresets,
                     activePresetId = activePresetId,
                     activeListener = activeListener,
@@ -321,10 +347,16 @@ private fun JerichoAppShell() {
                     onConnectDevice = { device -> connectTo(device) },
                     onQueryBattery = {
                         val transport = rfcommTransport ?: return@DashboardScreen
-                        runCatching { session.encodeQueryBattery() }
-                            .onSuccess { frame ->
-                                scope.launch(Dispatchers.IO) { transport.send(frame) }
+                        scope.launch(Dispatchers.IO) {
+                            listOfNotNull(
+                                runCatching { session.encodeQueryBattery() }.getOrNull(),
+                                runCatching { session.encodeQueryGain() }.getOrNull(),
+                                runCatching { session.encodeQueryMultipoint() }.getOrNull(),
+                            ).forEach { frame ->
+                                transport.send(frame)
+                                delay(80L)
                             }
+                        }
                     },
                     onSetAnc = { mode: FfiAncMode ->
                         val transport = rfcommTransport ?: return@DashboardScreen
@@ -334,10 +366,24 @@ private fun JerichoAppShell() {
                             }
                     },
                     onSetGain = { level: FfiGainLevel ->
+                        currentGain = level
                         val transport = rfcommTransport ?: return@DashboardScreen
                         runCatching { session.encodeSetGain(level) }
                             .onSuccess { frame ->
                                 scope.launch(Dispatchers.IO) { transport.send(frame) }
+                            }
+                    },
+                    onSetMultipoint = { enabled: Boolean ->
+                        multipointEnabled = enabled
+                        val transport = rfcommTransport ?: return@DashboardScreen
+                        runCatching { session.encodeSetMultipoint(enabled) }
+                            .onSuccess { frame ->
+                                scope.launch(Dispatchers.IO) {
+                                    transport.send(frame)
+                                    delay(120L)
+                                    runCatching { session.encodeQueryMultipoint() }
+                                        .onSuccess { query -> transport.send(query) }
+                                }
                             }
                     },
                     onQuickSelectPreset = { preset ->
@@ -415,11 +461,12 @@ private fun JerichoAppShell() {
             onOpenDevLab = { showDevLabScreen = true },
             onRunAutoProbe = {
                 val transport = rfcommTransport ?: return@SettingsBottomSheet
-                // Safe, read-only verified queries (firmware, battery, gain, current PEQ).
+                // Safe, read-only verified queries (firmware, battery, gain, multipoint, current PEQ).
                 val probes = listOf(
                     byteArrayOf(0xFF.toByte(), 0x04, 0x00, 0x00, 0x00, 0x1D, 0x00, 0x05),
                     byteArrayOf(0xFF.toByte(), 0x04, 0x00, 0x02, 0x00, 0x1D, 0x1A, 0x01, 0x01, 0x02),
                     byteArrayOf(0xFF.toByte(), 0x04, 0x00, 0x00, 0x00, 0x1D, 0x1E, 0x01),
+                    byteArrayOf(0xFF.toByte(), 0x04, 0x00, 0x00, 0x00, 0x1D, 0x28, 0x01),
                     byteArrayOf(0xFF.toByte(), 0x04, 0x00, 0x02, 0x00, 0x1D, 0x0A, 0x05, 0x00, 0x04),
                 )
                 for (probe in probes) {

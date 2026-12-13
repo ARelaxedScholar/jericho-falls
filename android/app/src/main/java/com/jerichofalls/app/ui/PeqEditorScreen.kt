@@ -49,6 +49,7 @@ import com.jerichofalls.core.FfiFilterType
 import com.jerichofalls.core.FfiListenerCalibrationProfile
 import com.jerichofalls.core.FfiPeqBand
 import com.jerichofalls.core.FfiPeqProfile
+import com.jerichofalls.core.computeIso226CompensationBands
 import com.jerichofalls.core.computePeqResponseDb
 import com.jerichofalls.core.parseAutoeqTxt
 import com.jerichofalls.core.serializeAutoeqTxt
@@ -172,8 +173,22 @@ fun PeqEditorScreen(
     val logGrid = remember {
         List(64) { idx -> 20.0 * (1000.0).pow(idx.toDouble() / 63.0) }
     }
-    val responseDb = remember(currentProfile) {
-        computePeqResponseDb(currentProfile, logGrid)
+    // Live 3-layer composite response: Layer 0 (Ear Calibration) + Layer 1 (PEQ) + Layer 2 (ISO 226).
+    val compositeResponseDb = remember(currentProfile, activeListener, iso226Enabled) {
+        val layer0Bands = activeListener?.bands.orEmpty()
+        val layer2Bands = if (iso226Enabled) computeIso226CompensationBands(65.0f, 80.0f) else emptyList()
+        val combined = FfiPeqProfile(
+            preampDb = currentProfile.preampDb,
+            bands = currentProfile.bands + layer0Bands + layer2Bands,
+        )
+        computePeqResponseDb(combined, logGrid)
+    }
+    val activeLayersSummary = remember(activeListener, iso226Enabled) {
+        buildList {
+            add("5-Band PEQ")
+            if (activeListener != null) add(activeListener.listenerName)
+            if (iso226Enabled) add("ISO 226")
+        }.joinToString(" + ")
     }
 
     fun commitProfile(profile: FfiPeqProfile, forceSend: Boolean = false) {
@@ -308,7 +323,7 @@ fun PeqEditorScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Text(
-                        text = "20 Hz – 20 kHz (±12 dB)",
+                        text = activeLayersSummary,
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -319,7 +334,7 @@ fun PeqEditorScreen(
                     )
                 }
                 PeqCurveCanvas(
-                    responseDb = responseDb,
+                    responseDb = compositeResponseDb,
                     bands = bands,
                     selectedBandIndex = selectedBandIndex,
                     lineColor = MaterialTheme.colorScheme.primary,

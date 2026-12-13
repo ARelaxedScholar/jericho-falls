@@ -17,12 +17,12 @@
 use std::sync::{Arc, RwLock};
 
 use jericho_core::{
-    AgentEndpointConfig, AncMode, BudBattery, CalibrationQuizResult, CompositeEqResult,
-    CryptoError, DeviceProfile, DeviceSession as CoreDeviceSession, FilterType,
+    AgentEndpointConfig, AncMode, BatterySnapshot, BudBattery, CalibrationQuizResult,
+    CompositeEqResult, CryptoError, DeviceProfile, DeviceSession as CoreDeviceSession, FilterType,
     GaiaV4RfcommCodec, GainLevel, LinkState, ListenerCalibrationProfile, Moondrop9EcaCodec,
     PeqBand, PeqDelta, PeqParseError, PeqProfile, PeqStep, ProtocolCodec, ProtocolError,
-    RelayCredentials, SessionEffect, SessionInput, SessionState, SpaceTravel2RfcommCodec,
-    Transport, TransportFingerprint, VoiceIntentDecision,
+    ProtocolEvent, RelayCredentials, SessionEffect, SessionInput, SessionState,
+    SpaceTravel2RfcommCodec, Transport, TransportFingerprint, VoiceIntentDecision,
 };
 use thiserror::Error;
 
@@ -609,6 +609,65 @@ pub struct FfiApplyEqPackets {
     pub frames: Vec<Vec<u8>>,
 }
 
+/// Decoded protocol event surfaced across FFI.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum FfiProtocolEvent {
+    Battery {
+        left: FfiBudBattery,
+        right: FfiBudBattery,
+        case_battery: Option<FfiBudBattery>,
+    },
+    AncMode {
+        mode: FfiAncMode,
+    },
+    GainLevel {
+        level: FfiGainLevel,
+    },
+    FirmwareVersion {
+        version: String,
+    },
+    PeqReadBack {
+        bytes: Vec<u8>,
+    },
+    Multipoint {
+        enabled: bool,
+    },
+    Acknowledged,
+    Notification {
+        bytes: Vec<u8>,
+    },
+}
+
+impl From<ProtocolEvent> for FfiProtocolEvent {
+    fn from(v: ProtocolEvent) -> Self {
+        match v {
+            ProtocolEvent::Battery(BatterySnapshot { left, right, case }) => Self::Battery {
+                left: left.into(),
+                right: right.into(),
+                case_battery: case.map(Into::into),
+            },
+            ProtocolEvent::AncMode(mode) => Self::AncMode { mode: mode.into() },
+            ProtocolEvent::GainLevel(level) => Self::GainLevel {
+                level: level.into(),
+            },
+            ProtocolEvent::FirmwareVersion(bytes) => Self::FirmwareVersion {
+                version: String::from_utf8_lossy(&bytes).into_owned(),
+            },
+            ProtocolEvent::PeqReadBack(bytes) => Self::PeqReadBack { bytes },
+            ProtocolEvent::Multipoint(enabled) => Self::Multipoint { enabled },
+            ProtocolEvent::Acknowledged => Self::Acknowledged,
+            ProtocolEvent::Notification(bytes) => Self::Notification { bytes },
+        }
+    }
+}
+
+/// Decoded protocol event paired with any state-machine effects produced.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiFrameOutcome {
+    pub event: Option<FfiProtocolEvent>,
+    pub effects: Vec<FfiSessionEffect>,
+}
+
 /// Thread-safe UniFFI handle around [`jericho_core::DeviceSession`].
 #[derive(Debug, uniffi::Object)]
 pub struct DeviceSession {
@@ -667,6 +726,17 @@ impl DeviceSession {
         let mut guard = self.inner.write().map_err(|_| JerichoError::LockPoisoned)?;
         let (_event, effects) = guard.on_frame_received(&raw)?;
         Ok(effects.into_iter().map(Into::into).collect())
+    }
+
+    /// Decode an incoming raw frame, apply any state transition, and return both
+    /// the decoded [`FfiProtocolEvent`] and emitted effects.
+    pub fn decode_and_apply_frame(&self, raw: Vec<u8>) -> Result<FfiFrameOutcome, JerichoError> {
+        let mut guard = self.inner.write().map_err(|_| JerichoError::LockPoisoned)?;
+        let (event, effects) = guard.on_frame_received(&raw)?;
+        Ok(FfiFrameOutcome {
+            event: event.map(Into::into),
+            effects: effects.into_iter().map(Into::into).collect(),
+        })
     }
 
     /// Set, replace, or clear the active Layer 0 listener calibration.
@@ -819,6 +889,74 @@ impl DeviceSession {
             }
             DeviceProfile::SpaceTravel2Rfcomm => {
                 SpaceTravel2RfcommCodec::new().encode_set_gain(core_level)?
+            }
+        };
+        Ok(frame)
+    }
+
+    /// Encode a hardware gain read frame (`1E 01`) for this session's active device profile.
+    pub fn encode_query_gain(&self) -> Result<Vec<u8>, JerichoError> {
+        let guard = self.inner.read().map_err(|_| JerichoError::LockPoisoned)?;
+        let frame = match guard.profile() {
+            DeviceProfile::SpaceTravel2Rfcomm => SpaceTravel2RfcommCodec::new().encode_query_gain()?,
+            DeviceProfile::SpaceTravel1
+            | DeviceProfile::SpaceTravel2
+            | DeviceProfile::GoldenAges2 => {
+                return Err(ProtocolError::unverified(jericho_core::constants::field::COMMAND_ID).into());
+            }
+        };
+        Ok(frame)
+    }
+
+    /// Encode a firmware version read frame (`00 05`) for this session's active device profile.
+    pub fn encode_query_firmware(&self) -> Result<Vec<u8>, JerichoError> {
+        let guard = self.inner.read().map_err(|_| JerichoError::LockPoisoned)?;
+        let frame = match guard.profile() {
+            DeviceProfile::SpaceTravel2Rfcomm => {
+                SpaceTravel2RfcommCodec::new().encode_query_firmware()?
+            }
+            DeviceProfile::SpaceTravel1
+            | DeviceProfile::SpaceTravel2
+            | DeviceProfile::GoldenAges2 => {
+                return Err(ProtocolError::unverified(jericho_core::constants::field::COMMAND_ID).into());
+            }
+        };
+        Ok(frame)
+    }
+
+    /// Encode a multipoint (dual-device) read frame (`28 01`) for this session's active device profile.
+    pub fn encode_query_multipoint(&self) -> Result<Vec<u8>, JerichoError> {
+        let guard = self.inner.read().map_err(|_| JerichoError::LockPoisoned)?;
+        let frame = match guard.profile() {
+            DeviceProfile::SpaceTravel2Rfcomm => {
+                SpaceTravel2RfcommCodec::new().encode_query_multipoint()?
+            }
+            DeviceProfile::SpaceTravel1
+            | DeviceProfile::SpaceTravel2
+            | DeviceProfile::GoldenAges2 => {
+                return Err(
+                    ProtocolError::unverified(jericho_core::constants::field::ST2_RF_MULTIPOINT)
+                        .into(),
+                );
+            }
+        };
+        Ok(frame)
+    }
+
+    /// Encode a multipoint (dual-device) toggle write frame (`28 02 <00|01>`).
+    pub fn encode_set_multipoint(&self, enabled: bool) -> Result<Vec<u8>, JerichoError> {
+        let guard = self.inner.read().map_err(|_| JerichoError::LockPoisoned)?;
+        let frame = match guard.profile() {
+            DeviceProfile::SpaceTravel2Rfcomm => {
+                SpaceTravel2RfcommCodec::new().encode_set_multipoint(enabled)?
+            }
+            DeviceProfile::SpaceTravel1
+            | DeviceProfile::SpaceTravel2
+            | DeviceProfile::GoldenAges2 => {
+                return Err(
+                    ProtocolError::unverified(jericho_core::constants::field::ST2_RF_MULTIPOINT)
+                        .into(),
+                );
             }
         };
         Ok(frame)
