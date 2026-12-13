@@ -54,6 +54,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.jerichofalls.app.data.CommunityPresets
 import com.jerichofalls.app.data.SavedPeqPreset
+import com.jerichofalls.app.system.AvailableUpdate
 import com.jerichofalls.core.DeviceSession
 import com.jerichofalls.core.FfiAncMode
 import com.jerichofalls.core.FfiBudBattery
@@ -106,6 +107,9 @@ fun DashboardScreen(
     showLedToggle: Boolean = false,
     ledEnabled: Boolean = true,
     onSetLed: (Boolean) -> Unit = {},
+    availableUpdate: AvailableUpdate? = null,
+    onDownloadUpdate: (AvailableUpdate) -> Unit = {},
+    onDismissUpdate: () -> Unit = {},
     onQuickSelectPreset: (SavedPeqPreset) -> Unit,
     onOpenCalibration: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -202,6 +206,49 @@ fun DashboardScreen(
                 shape = RoundedCornerShape(16.dp),
             ) {
                 Text("Allow Bluetooth Access")
+            }
+        }
+
+        if (availableUpdate != null) {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = style.cardShape,
+                border = cardBorder,
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
+                ),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Update Available (${availableUpdate.latestTag})",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        )
+                        Text(
+                            text = "New device fixes & features on GitHub Releases.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f),
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Button(
+                        onClick = { onDownloadUpdate(availableUpdate) },
+                        shape = style.buttonShape,
+                    ) {
+                        Text("Update")
+                    }
+                    TextButton(onClick = onDismissUpdate) {
+                        Text("Later")
+                    }
+                }
             }
         }
 

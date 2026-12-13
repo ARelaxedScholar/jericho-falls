@@ -52,8 +52,10 @@ import com.jerichofalls.app.bluetooth.RfcommTransport
 import com.jerichofalls.app.bluetooth.TransportEvent
 import com.jerichofalls.app.data.LocalProfileStore
 import com.jerichofalls.app.data.SavedPeqPreset
+import com.jerichofalls.app.system.AvailableUpdate
 import com.jerichofalls.app.system.SystemControlBridge
 import com.jerichofalls.app.system.SystemStatusSnapshot
+import com.jerichofalls.app.system.UpdateChecker
 import com.jerichofalls.app.system.toShortLabel
 import com.jerichofalls.app.ui.BondedDeviceItem
 import com.jerichofalls.app.ui.CalibrationQuizScreen
@@ -175,6 +177,11 @@ private fun JerichoAppShell(
     var multipointEnabled by remember { mutableStateOf<Boolean?>(null) }
     var ledEnabled by remember { mutableStateOf(true) }
     var firmwareVersion by remember { mutableStateOf<String?>(null) }
+    var availableUpdate by remember { mutableStateOf<AvailableUpdate?>(null) }
+
+    LaunchedEffect(Unit) {
+        availableUpdate = UpdateChecker.checkForUpdate(context)
+    }
 
     val btAdapter = remember {
         context.getSystemService(BluetoothManager::class.java)?.adapter
@@ -547,6 +554,9 @@ private fun JerichoAppShell(
                                 scope.launch(Dispatchers.IO) { transport.send(frame) }
                             }
                     },
+                    availableUpdate = availableUpdate,
+                    onDownloadUpdate = { upd -> UpdateChecker.openReleasePage(context, upd) },
+                    onDismissUpdate = { availableUpdate = null },
                     onQuickSelectPreset = { preset ->
                         activePresetId = preset.id
                         lastPeqProfile = preset.profile
