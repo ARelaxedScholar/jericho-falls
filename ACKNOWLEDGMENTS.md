@@ -1,0 +1,19 @@
+# Acknowledgments
+
+Jericho Falls is a clean-room implementation written from scratch under `MIT OR Apache-2.0`. No GPL-3.0 source files are copied or derived into this repository.
+
+We gratefully acknowledge the upstream open-source reverse-engineering documentation, standards, and verification tooling that made this project possible:
+
+- **Moondrop / Qualcomm GAIA / Bluetrum Reverse-Engineering Community:**
+  - `FxxkMoondrop` (documented wire-protocol observations for Space Travel and Bluetrum `9ECA0000` devices)
+  - `PairFree` (documented Qualcomm GAIA RFCOMM/BLE transport framing)
+  - `Gadgetbridge` (documented Bluetooth companion patterns and firmware quirk observations)
+  - `PuddingPods` (documented Moondrop Pudding `MD-TWS-056` protocol notes)
+- **Audio & Psychoacoustic Standards:**
+  - ISO 226:2023 (*Acoustics: Normal equal-loudness-level contours*)
+  - Robert Bristow-Johnson (*Audio EQ Cookbook* RBJ biquad filter equations)
+  - AutoEq `.txt` Parametric EQ profile format
+- **Core Tooling & Formal Verification:**
+  - Mozilla UniFFI (Rust <-> Kotlin / Swift FFI bindings)
+  - Verus & Edelweiss (fail-closed formal verification of `jericho-core` invariants)
+  - RustCrypto (`hkdf`, `sha2`, `chacha20poly1305`)

@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- Data-only model weight downloads (.onnx / .tflite / .litertlm) -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
+    <!-- Android 14+ (API 34+) compliant built-in mic listener (never Bluetooth SCO/HFP) -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+
+    <application
+        android:allowBackup="false"
+        android:label="@string/companion_app_name">
+
+        <service
+            android:name=".EdgeAiService"
+            android:exported="true"
+            android:foregroundServiceType="microphone">
+            <intent-filter>
+                <action android:name="com.jerichofalls.ai.action.BIND_EDGE_AI" />
+            </intent-filter>
+        </service>
+    </application>
+</manifest>

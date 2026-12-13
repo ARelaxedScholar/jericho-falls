@@ -6,14 +6,14 @@ on:
 
 jobs:
   rust-core-and-ffi:
-    name: Rust Tests, Clippy, Edelweiss Lockfiles & Size Check
+    name: Rust Tests, Clippy, Edelweiss Lockfiles, Size & Compliance Gate
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
-      - name: Run workspace unit & golden vector tests
+      - name: Run workspace unit, property & golden vector tests
         run: cargo test --workspace
       - name: Run Clippy fail-closed lint gate
         run: cargo clippy --workspace --all-targets -- -D warnings
@@ -25,3 +25,12 @@ jobs:
           SO_BYTES=$(stat -c%s target/release/libjericho_ffi.so)
           echo "libjericho_ffi.so size: ${SO_BYTES} bytes"
           test "${SO_BYTES}" -lt 2097152
+      - name: Verify non-commercial & Play Store compliance (Milestone 8)
+        run: |
+          set -euo pipefail
+          # 1. App title must never be prefixed with "Moondrop" (Impersonation Policy).
+          ! grep -iE '<string name="app_name">.*moondrop' android/app/src/main/res/values/strings.xml
+          # 2. Zero billing SDKs or external donation links in Android sources.
+          ! grep -rnE 'com\.android\.billingclient|ko-fi\.com|patreon\.com|buymeacoffee\.com|paypal\.me' android/
+          # 3. Base APK must not bundle native AI runtime libraries.
+          ! grep -rnE 'sherpa-onnx|litert' android/app/build.gradle.kts

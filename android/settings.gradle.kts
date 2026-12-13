@@ -16,3 +16,5 @@ dependencyResolutionManagement {
 
 rootProject.name = "JerichoFalls"
 include(":app")
+include(":feature-edgeai")
+include(":companion-ai")
