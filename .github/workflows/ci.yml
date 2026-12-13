@@ -52,7 +52,6 @@ jobs:
         run: cargo install cargo-ndk --locked
       - name: Build 16 KB aligned Android JNI libs
         env:
-          ANDROID_NDK_HOME: ${{ env.ANDROID_NDK_LATEST_HOME }}
           RUSTFLAGS: "-C link-arg=-Wl,-z,max-page-size=16384"
         run: |
           cargo ndk \
