@@ -90,16 +90,19 @@ private val QUIZ_STEPS = listOf(
 @Composable
 fun CalibrationQuizScreen(
     session: DeviceSession,
+    savedListeners: List<FfiListenerCalibrationProfile>,
     activeListener: FfiListenerCalibrationProfile?,
+    onSelectListener: (FfiListenerCalibrationProfile?) -> Unit,
     onCalibrationSaved: (FfiListenerCalibrationProfile) -> Unit,
-    onCalibrationCleared: () -> Unit,
+    onDeleteListener: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val scope = rememberCoroutineScope()
     val totalSteps = 7 // 0 = L/R, 1..5 = 5 frequencies, 6 = Summary
 
+    var inWizard by remember { mutableStateOf(savedListeners.isEmpty()) }
     var stepIndex by remember { mutableIntStateOf(0) }
-    var listenerName by remember { mutableStateOf(activeListener?.listenerName ?: "My Ears") }
+    var listenerName by remember { mutableStateOf("My Ears") }
     var lrTrim by remember { mutableFloatStateOf(0f) }
     var bandBoosts by remember { mutableStateOf(listOf(0f, 0f, 0f, 0f, 0f)) }
 
@@ -110,11 +113,107 @@ fun CalibrationQuizScreen(
             .padding(horizontal = 20.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Text(
-            text = "60-Second Ear Calibration",
-            style = MaterialTheme.typography.headlineSmall,
-            fontWeight = FontWeight.SemiBold,
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = if (inWizard) "60s Ear Calibration" else "Ear Profiles",
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.SemiBold,
+            )
+            if (!inWizard) {
+                Button(
+                    onClick = {
+                        stepIndex = 0
+                        lrTrim = 0f
+                        bandBoosts = listOf(0f, 0f, 0f, 0f, 0f)
+                        listenerName = "Listener ${savedListeners.size + 1}"
+                        inWizard = true
+                    },
+                ) {
+                    Text("+ New")
+                }
+            } else if (savedListeners.isNotEmpty()) {
+                OutlinedButton(onClick = { inWizard = false }) {
+                    Text("Saved (${savedListeners.size})")
+                }
+            }
+        }
+
+        if (!inWizard) {
+            Text(
+                text = "Saved Layer 0 profiles persist across restarts and sit non-destructively beneath your PEQ.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            if (activeListener != null) {
+                OutlinedButton(
+                    onClick = { onSelectListener(null) },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("Turn Off Active Calibration (${activeListener.listenerName})")
+                }
+            }
+
+            savedListeners.forEach { profile ->
+                val isActive = activeListener?.profileId == profile.profileId
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = if (isActive) {
+                            MaterialTheme.colorScheme.primaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerLow
+                        },
+                    ),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = profile.listenerName,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                Text(
+                                    text = "${if (isActive) "Active · " else ""}${profile.bands.size} correction bands · L/R ${"%+.1f".format(profile.leftRightBalanceTrimDb)} dB",
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Button(
+                                onClick = { onSelectListener(profile) },
+                                enabled = !isActive,
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Text(if (isActive) "Active" else "Use Profile")
+                            }
+                            OutlinedButton(
+                                onClick = { onDeleteListener(profile.profileId) },
+                            ) {
+                                Text("Delete")
+                            }
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+            return
+        }
 
         LinearProgressIndicator(
             progress = { (stepIndex + 1).toFloat() / totalSteps.toFloat() },
@@ -337,12 +436,12 @@ fun CalibrationQuizScreen(
             } else {
                 OutlinedButton(
                     onClick = {
-                        session.revertListenerCalibration()
-                        onCalibrationCleared()
+                        onSelectListener(null)
+                        if (savedListeners.isNotEmpty()) inWizard = false
                     },
                     modifier = Modifier.weight(1f),
                 ) {
-                    Text("Turn Off")
+                    Text(if (savedListeners.isNotEmpty()) "Cancel" else "Turn Off")
                 }
             }
 
@@ -367,17 +466,17 @@ fun CalibrationQuizScreen(
                             thresholdMatch12000HzDb = bandBoosts[4],
                         )
                         val profile = synthesizeListenerCalibration(
-                            profileId = activeListener?.profileId ?: UUID.randomUUID().toString(),
+                            profileId = UUID.randomUUID().toString(),
                             listenerName = listenerName.ifBlank { "My Ears" },
                             quizResponses = quiz,
                         )
-                        session.setActiveListenerCalibration(profile)
                         onCalibrationSaved(profile)
+                        inWizard = false
                     },
                     modifier = Modifier.weight(1f),
                     shape = RoundedCornerShape(14.dp),
                 ) {
-                    Text("Save Layer 0")
+                    Text("Save & Activate")
                 }
             }
         }

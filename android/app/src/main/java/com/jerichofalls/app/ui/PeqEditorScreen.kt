@@ -1,6 +1,7 @@
 package com.jerichofalls.app.ui
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -22,6 +24,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -39,6 +42,8 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.jerichofalls.app.data.CommunityPresets
+import com.jerichofalls.app.data.SavedPeqPreset
 import com.jerichofalls.core.DeviceSession
 import com.jerichofalls.core.FfiFilterType
 import com.jerichofalls.core.FfiListenerCalibrationProfile
@@ -47,6 +52,7 @@ import com.jerichofalls.core.FfiPeqProfile
 import com.jerichofalls.core.computePeqResponseDb
 import com.jerichofalls.core.parseAutoeqTxt
 import com.jerichofalls.core.serializeAutoeqTxt
+import java.util.UUID
 import kotlin.math.ln
 import kotlin.math.pow
 import kotlin.math.roundToInt
@@ -91,22 +97,49 @@ private fun formatHz(hz: Int): String =
 fun PeqEditorScreen(
     session: DeviceSession,
     activeListener: FfiListenerCalibrationProfile?,
+    initialProfile: FfiPeqProfile?,
+    customPresets: List<SavedPeqPreset>,
     isConnected: Boolean,
+    onPersistPeq: (FfiPeqProfile) -> Unit,
+    onSaveCustomPreset: (SavedPeqPreset) -> Unit,
+    onDeleteCustomPreset: (String) -> Unit,
     onSendPeqFrames: (List<ByteArray>) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var bands by remember { mutableStateOf(defaultFlatBands()) }
-    var preampDb by remember { mutableFloatStateOf(0f) }
+    fun profileToEditableBands(profile: FfiPeqProfile?): List<EditableBand> {
+        val defaults = defaultFlatBands()
+        if (profile == null) return defaults
+        return defaults.mapIndexed { i, fallback ->
+            val src = profile.bands.getOrNull(i)
+            if (src != null) {
+                fallback.copy(
+                    freqHz = src.freqHz.toInt().coerceIn(20, 16000),
+                    gainDb = src.gainDb.coerceIn(-12f, 12f),
+                    q = src.q.coerceIn(0.4f, 4.0f),
+                )
+            } else {
+                fallback
+            }
+        }
+    }
+
+    var bands by remember { mutableStateOf(profileToEditableBands(initialProfile)) }
+    var preampDb by remember { mutableFloatStateOf(initialProfile?.preampDb?.coerceIn(-12f, 6f) ?: 0f) }
     var selectedBandIndex by remember { mutableIntStateOf(0) }
+    var activePresetId by remember { mutableStateOf<String?>(null) }
     var iso226Enabled by remember { mutableStateOf(false) }
     var showAutoEq by remember { mutableStateOf(false) }
+    var showSaveDialog by remember { mutableStateOf(false) }
+    var newPresetName by remember { mutableStateOf("") }
     var autoeqInput by remember { mutableStateOf("") }
     var statusText by remember {
         mutableStateOf(
-            if (isConnected) "Edit any band below, then tap Apply to Earbuds"
+            if (isConnected) "Pick a preset or edit any band below, then tap Apply"
             else "Connect earbuds on Home to push PEQ live",
         )
     }
+
+    val allPresets = remember(customPresets) { CommunityPresets.ALL + customPresets }
 
     val currentProfile = remember(preampDb, bands) {
         FfiPeqProfile(
@@ -132,6 +165,7 @@ fun PeqEditorScreen(
     }
 
     fun pushToCoreAndApply(profile: FfiPeqProfile, sendToHardware: Boolean) {
+        onPersistPeq(profile)
         session.setLayer1Profile(profile)
         if (sendToHardware) {
             runCatching { session.encodeApplyCompositeEq() }
@@ -169,7 +203,10 @@ fun PeqEditorScreen(
                 onClick = {
                     bands = defaultFlatBands()
                     preampDb = 0f
+                    activePresetId = "builtin_flat"
                     iso226Enabled = false
+                    val flat = FfiPeqProfile(0f, emptyList())
+                    onPersistPeq(flat)
                     session.resetEqFlat()
                     if (isConnected) {
                         runCatching { session.encodeApplyCompositeEq() }
@@ -184,6 +221,48 @@ fun PeqEditorScreen(
                 },
             ) {
                 Text("Reset Flat")
+            }
+        }
+
+        // Curated Community & Custom Presets Bar.
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Presets",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Medium,
+                )
+                TextButton(onClick = { showSaveDialog = true }) {
+                    Text("+ Save Current")
+                }
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                allPresets.forEach { preset ->
+                    FilterChip(
+                        selected = activePresetId == preset.id,
+                        onClick = {
+                            activePresetId = preset.id
+                            bands = profileToEditableBands(preset.profile)
+                            preampDb = preset.profile.preampDb.coerceIn(-12f, 6f)
+                            pushToCoreAndApply(preset.profile, sendToHardware = isConnected)
+                            statusText = if (isConnected) {
+                                "${preset.name} (${preset.subtitle}) applied live"
+                            } else {
+                                "Loaded ${preset.name}: ${preset.subtitle}"
+                            }
+                        },
+                        label = { Text(preset.name) },
+                    )
+                }
             }
         }
 
@@ -490,6 +569,49 @@ fun PeqEditorScreen(
         }
 
         Spacer(modifier = Modifier.height(8.dp))
+    }
+
+    if (showSaveDialog) {
+        AlertDialog(
+            onDismissRequest = { showSaveDialog = false },
+            title = { Text("Save Custom Preset") },
+            text = {
+                OutlinedTextField(
+                    value = newPresetName,
+                    onValueChange = { newPresetName = it },
+                    label = { Text("Preset Name") },
+                    singleLine = true,
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val trimmed = newPresetName.trim()
+                        if (trimmed.isNotEmpty()) {
+                            val preset = SavedPeqPreset(
+                                id = UUID.randomUUID().toString(),
+                                name = trimmed,
+                                subtitle = "Custom 5-band PEQ",
+                                profile = currentProfile,
+                                isBuiltIn = false,
+                            )
+                            onSaveCustomPreset(preset)
+                            activePresetId = preset.id
+                            newPresetName = ""
+                            statusText = "Saved preset \"$trimmed\""
+                        }
+                        showSaveDialog = false
+                    },
+                ) {
+                    Text("Save")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSaveDialog = false }) {
+                    Text("Cancel")
+                }
+            },
+        )
     }
 }
 
