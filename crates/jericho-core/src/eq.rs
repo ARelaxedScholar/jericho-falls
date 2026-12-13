@@ -160,6 +160,35 @@ impl EqCompositor {
         self.set_active_listener_calibration(None)
     }
 
+    /// Replace Layer 1 with an explicit profile (pushing the previous Layer 1
+    /// onto the bounded undo stack). Every band is sanitized to legal PEQ bounds.
+    pub fn set_layer1_profile(&mut self, profile: PeqProfile) -> CompositeEqResult {
+        self.push_undo();
+        let preamp = if profile.preamp_db.is_finite() {
+            profile.preamp_db.clamp(-MAX_PREAMP_DB, MAX_PREAMP_DB)
+        } else {
+            0.0
+        };
+        let bands = profile.bands.iter().filter_map(sanitize_band).collect();
+        self.layer1 = PeqProfile {
+            preamp_db: preamp,
+            bands,
+        };
+        self.compose()
+    }
+
+    /// Reset Layer 1 to completely flat (`0.0 dB` preamp, no bands) and clear
+    /// Layer 2 ISO 226 compensation, pushing the previous Layer 1 onto Undo.
+    pub fn reset_flat(&mut self) -> CompositeEqResult {
+        self.push_undo();
+        self.layer1 = PeqProfile {
+            preamp_db: 0.0,
+            bands: Vec::new(),
+        };
+        self.layer2_iso226.clear();
+        self.compose()
+    }
+
     /// Apply a relative Layer 1 edit and push the previous Layer 1 profile
     /// onto the bounded undo stack.
     pub fn apply_peq_delta(&mut self, delta: PeqDelta) -> CompositeEqResult {

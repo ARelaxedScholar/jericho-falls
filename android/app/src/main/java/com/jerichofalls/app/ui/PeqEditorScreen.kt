@@ -4,6 +4,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -14,13 +15,17 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -35,22 +40,52 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.jerichofalls.core.DeviceSession
-import com.jerichofalls.core.FfiCompositeEqResult
 import com.jerichofalls.core.FfiFilterType
 import com.jerichofalls.core.FfiListenerCalibrationProfile
 import com.jerichofalls.core.FfiPeqBand
-import com.jerichofalls.core.FfiPeqDelta
 import com.jerichofalls.core.FfiPeqProfile
 import com.jerichofalls.core.computePeqResponseDb
 import com.jerichofalls.core.parseAutoeqTxt
 import com.jerichofalls.core.serializeAutoeqTxt
+import kotlin.math.ln
 import kotlin.math.pow
+import kotlin.math.roundToInt
+
+private data class EditableBand(
+    val label: String,
+    val freqHz: Int,
+    val gainDb: Float,
+    val q: Float,
+)
+
+private fun defaultFlatBands(): List<EditableBand> = listOf(
+    EditableBand("Sub", 60, 0f, 0.71f),
+    EditableBand("Bass", 250, 0f, 1.0f),
+    EditableBand("Mid", 1000, 0f, 1.0f),
+    EditableBand("Upper", 4000, 0f, 1.0f),
+    EditableBand("Treble", 10000, 0f, 0.71f),
+)
+
+private fun freqToSlider(freqHz: Int): Float {
+    val clamped = freqHz.coerceIn(20, 16000).toFloat()
+    return (ln(clamped / 20f) / ln(16000f / 20f)).coerceIn(0f, 1f)
+}
+
+private fun sliderToFreq(pos: Float): Int {
+    val hz = 20.0 * (800.0).pow(pos.coerceIn(0f, 1f).toDouble())
+    return hz.roundToInt().coerceIn(20, 16000)
+}
+
+private fun formatHz(hz: Int): String =
+    if (hz >= 1000) "${"%.1f".format(hz / 1000f)} kHz" else "$hz Hz"
 
 /**
- * 3-Layer Non-Destructive PEQ Editor (`SPEC.md` §5.2):
- * - Real-time 64-point log-frequency curve canvas with gradient fill.
- * - Live hardware 39-byte 5-band PEQ apply (`0A 03 3F -> 0A 06 -> 0A 05 00 04`).
- * - Instant multi-step Undo, ISO 226 loudness, and AutoEq `.txt` import/export.
+ * Full 5-Band Parametric EQ Editor (`SPEC.md` §5.2):
+ * - Direct Gain (`-12..+12 dB`), Frequency (`20 Hz..16 kHz`), and Q (`0.4..4.0`)
+ *   sliders for all 5 hardware bands plus global Preamp.
+ * - Instant **Reset Flat** button that zeros all bands and updates the curve.
+ * - Live 64-point log-frequency curve canvas computed in Rust (`jericho-core`).
+ * - Live 3-step hardware write (`0A 03 3F -> 0A 06 <39 bytes> -> 0A 05 00 04`).
  */
 @Composable
 fun PeqEditorScreen(
@@ -60,21 +95,30 @@ fun PeqEditorScreen(
     onSendPeqFrames: (List<ByteArray>) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var composite by remember {
-        mutableStateOf(
-            FfiCompositeEqResult(
-                target = FfiPeqProfile(0.0f, emptyList()),
-                leftRightBalanceDb = activeListener?.leftRightBalanceTrimDb ?: 0.0f,
-                fittedHardware = null,
-            ),
-        )
-    }
+    var bands by remember { mutableStateOf(defaultFlatBands()) }
+    var preampDb by remember { mutableFloatStateOf(0f) }
+    var selectedBandIndex by remember { mutableIntStateOf(0) }
     var iso226Enabled by remember { mutableStateOf(false) }
+    var showAutoEq by remember { mutableStateOf(false) }
     var autoeqInput by remember { mutableStateOf("") }
     var statusText by remember {
         mutableStateOf(
-            if (isConnected) "Ready to write 5-band PEQ to Space Travel 2"
+            if (isConnected) "Edit any band below, then tap Apply to Earbuds"
             else "Connect earbuds on Home to push PEQ live",
+        )
+    }
+
+    val currentProfile = remember(preampDb, bands) {
+        FfiPeqProfile(
+            preampDb = preampDb,
+            bands = bands.map { b ->
+                FfiPeqBand(
+                    filterType = FfiFilterType.PEAKING,
+                    freqHz = b.freqHz.toUShort(),
+                    gainDb = b.gainDb,
+                    q = b.q,
+                )
+            },
         )
     }
 
@@ -83,9 +127,25 @@ fun PeqEditorScreen(
             20.0 * (1000.0).pow(idx.toDouble() / 63.0)
         }
     }
-    val responseDb = remember(composite.target) {
-        computePeqResponseDb(composite.target, logGrid)
+    val responseDb = remember(currentProfile) {
+        computePeqResponseDb(currentProfile, logGrid)
     }
+
+    fun pushToCoreAndApply(profile: FfiPeqProfile, sendToHardware: Boolean) {
+        session.setLayer1Profile(profile)
+        if (sendToHardware) {
+            runCatching { session.encodeApplyCompositeEq() }
+                .onSuccess { res ->
+                    onSendPeqFrames(res.frames)
+                    statusText = "Applied 5-band PEQ to Space Travel 2"
+                }
+                .onFailure { err ->
+                    statusText = "PEQ error: ${err.message}"
+                }
+        }
+    }
+
+    val activeBand = bands[selectedBandIndex]
 
     Column(
         modifier = modifier
@@ -94,13 +154,40 @@ fun PeqEditorScreen(
             .padding(horizontal = 20.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Text(
-            text = "Parametric EQ",
-            style = MaterialTheme.typography.headlineSmall,
-            fontWeight = FontWeight.SemiBold,
-        )
+        // Header + Reset Flat action.
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "5-Band Parametric EQ",
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.SemiBold,
+            )
+            OutlinedButton(
+                onClick = {
+                    bands = defaultFlatBands()
+                    preampDb = 0f
+                    iso226Enabled = false
+                    session.resetEqFlat()
+                    if (isConnected) {
+                        runCatching { session.encodeApplyCompositeEq() }
+                            .onSuccess { res ->
+                                onSendPeqFrames(res.frames)
+                                statusText = "Reset to Flat (0.0 dB) & applied to earbuds"
+                            }
+                            .onFailure { statusText = "Reset to Flat (0.0 dB)" }
+                    } else {
+                        statusText = "Reset to Flat (0.0 dB)"
+                    }
+                },
+            ) {
+                Text("Reset Flat")
+            }
+        }
 
-        // Log-frequency curve canvas (20 Hz - 20 kHz, -12 to +12 dB).
+        // Live Log-Frequency Curve Canvas.
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(20.dp),
@@ -109,85 +196,199 @@ fun PeqEditorScreen(
             ),
         ) {
             Column(modifier = Modifier.padding(16.dp)) {
-                Text(
-                    text = "Composite Curve · 20 Hz – 20 kHz (±12 dB)",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = "20 Hz – 20 kHz (±12 dB)",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        text = "Preamp: ${"%+.1f".format(preampDb)} dB",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
                 PeqCurveCanvas(
                     responseDb = responseDb,
                     lineColor = MaterialTheme.colorScheme.primary,
                     gridColor = MaterialTheme.colorScheme.outlineVariant,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(170.dp)
+                        .height(165.dp)
                         .padding(top = 10.dp),
                 )
             }
         }
 
-        // Quick Layer 1 non-destructive deltas + instant Undo.
+        // 5-Band Selector Chips showing frequency & gain at a glance.
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            OutlinedButton(
-                onClick = {
-                    val delta = FfiPeqDelta(
-                        preampDeltaDb = -1.5f,
-                        bands = listOf(
-                            FfiPeqBand(
-                                filterType = FfiFilterType.PEAKING,
-                                freqHz = 80u,
-                                gainDb = 3.0f,
-                                q = 0.71f,
-                            ),
-                        ),
-                    )
-                    composite = session.applyPeqDelta(delta)
-                    statusText = "Added +3.0 dB sub-bass boost (undoable)"
-                },
-                modifier = Modifier.weight(1f),
-            ) {
-                Text("+3dB Bass")
-            }
-            OutlinedButton(
-                onClick = {
-                    val delta = FfiPeqDelta(
-                        preampDeltaDb = -1.0f,
-                        bands = listOf(
-                            FfiPeqBand(
-                                filterType = FfiFilterType.PEAKING,
-                                freqHz = 3000u,
-                                gainDb = 2.0f,
-                                q = 1.2f,
-                            ),
-                        ),
-                    )
-                    composite = session.applyPeqDelta(delta)
-                    statusText = "Added +2.0 dB vocal clarity (undoable)"
-                },
-                modifier = Modifier.weight(1f),
-            ) {
-                Text("+2dB Vocals")
-            }
-            OutlinedButton(
-                onClick = {
-                    val undone = session.undoPeqStep()
-                    if (undone != null) {
-                        composite = undone
-                        statusText = "Reverted last edit"
-                    } else {
-                        statusText = "Undo stack is empty"
-                    }
-                },
-                modifier = Modifier.weight(1f),
-            ) {
-                Text("Undo")
+            bands.forEachIndexed { idx, band ->
+                FilterChip(
+                    selected = selectedBandIndex == idx,
+                    onClick = { selectedBandIndex = idx },
+                    modifier = Modifier.weight(1f),
+                    label = {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(
+                                text = "B${idx + 1}",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                text = "${"%+.1f".format(band.gainDb)}",
+                                style = MaterialTheme.typography.labelSmall,
+                            )
+                        }
+                    },
+                )
             }
         }
 
-        // Layer 2: ISO 226:2023 Dynamic Loudness Compensation.
+        // Active Band Detailed Controls (Gain, Frequency, Q).
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(20.dp),
+            colors = CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            ),
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Band ${selectedBandIndex + 1} · ${activeBand.label}",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    OutlinedButton(
+                        onClick = {
+                            bands = bands.toMutableList().also {
+                                it[selectedBandIndex] = it[selectedBandIndex].copy(gainDb = 0f)
+                            }
+                        },
+                    ) {
+                        Text("Zero Band")
+                    }
+                }
+
+                // Gain slider (-12..+12 dB in 0.5 dB steps).
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text("Gain", style = MaterialTheme.typography.labelLarge)
+                    Text(
+                        text = "${"%+.1f".format(activeBand.gainDb)} dB",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+                Slider(
+                    value = activeBand.gainDb,
+                    onValueChange = { raw ->
+                        val snapped = (raw * 2f).roundToInt() / 2f
+                        bands = bands.toMutableList().also {
+                            it[selectedBandIndex] = it[selectedBandIndex].copy(gainDb = snapped)
+                        }
+                    },
+                    valueRange = -12f..12f,
+                )
+
+                // Frequency slider (log-spaced 20 Hz..16 kHz).
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text("Frequency", style = MaterialTheme.typography.labelLarge)
+                    Text(
+                        text = formatHz(activeBand.freqHz),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+                Slider(
+                    value = freqToSlider(activeBand.freqHz),
+                    onValueChange = { pos ->
+                        val hz = sliderToFreq(pos)
+                        bands = bands.toMutableList().also {
+                            it[selectedBandIndex] = it[selectedBandIndex].copy(freqHz = hz)
+                        }
+                    },
+                    valueRange = 0f..1f,
+                )
+
+                // Q-factor slider (0.4..4.0).
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text("Width (Q)", style = MaterialTheme.typography.labelLarge)
+                    Text(
+                        text = "%.2f".format(activeBand.q),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+                Slider(
+                    value = activeBand.q,
+                    onValueChange = { raw ->
+                        val snapped = (raw * 20f).roundToInt() / 20f
+                        bands = bands.toMutableList().also {
+                            it[selectedBandIndex] = it[selectedBandIndex].copy(q = snapped)
+                        }
+                    },
+                    valueRange = 0.4f..4.0f,
+                )
+
+                // Global Preamp slider (-12..+6 dB).
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text("Global Preamp", style = MaterialTheme.typography.labelLarge)
+                    Text(
+                        text = "${"%+.1f".format(preampDb)} dB",
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                }
+                Slider(
+                    value = preampDb,
+                    onValueChange = { raw ->
+                        preampDb = (raw * 2f).roundToInt() / 2f
+                    },
+                    valueRange = -12f..6f,
+                )
+            }
+        }
+
+        // Apply to Earbuds primary CTA.
+        Button(
+            onClick = { pushToCoreAndApply(currentProfile, sendToHardware = true) },
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(16.dp),
+        ) {
+            Text("Apply 5-Band PEQ to Earbuds")
+        }
+
+        Text(
+            text = statusText,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+
+        // ISO 226 Loudness Toggle.
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(20.dp),
@@ -204,12 +405,12 @@ fun PeqEditorScreen(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "ISO 226:2023 Loudness",
+                        text = "ISO 226 Low-Volume Boost",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Medium,
                     )
                     Text(
-                        text = "Dynamic bass & treble compensation at low volume.",
+                        text = "Adds subtle bass & treble when listening quietly.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -218,83 +419,77 @@ fun PeqEditorScreen(
                     checked = iso226Enabled,
                     onCheckedChange = { enabled ->
                         iso226Enabled = enabled
-                        composite = if (enabled) {
+                        if (enabled) {
                             session.setIso226Compensation(65.0f, 80.0f)
                         } else {
                             session.setIso226Compensation(80.0f, 80.0f)
                         }
-                        statusText = if (enabled) "ISO 226 active" else "ISO 226 flat"
+                        statusText = if (enabled) "ISO 226 loudness enabled (tap Apply)" else "ISO 226 off"
                     },
                 )
             }
         }
 
-        // Refit to 5 hardware bands & transmit live 3-step PEQ write pipeline.
-        Button(
-            onClick = {
-                runCatching { session.encodeApplyCompositeEq() }
-                    .onSuccess { res ->
-                        composite = res.composite
-                        onSendPeqFrames(res.frames)
-                        val count = res.composite.fittedHardware?.bands?.size ?: 0
-                        statusText = "Sent $count-band PEQ to Space Travel 2 (0A 03 -> 0A 06 -> 0A 05)"
-                    }
-                    .onFailure { err ->
-                        statusText = "PEQ error: ${err.message}"
-                    }
-            },
+        // Collapsible AutoEq `.txt` import/export.
+        OutlinedButton(
+            onClick = { showAutoEq = !showAutoEq },
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(16.dp),
         ) {
-            Text("Apply 5-Band PEQ to Earbuds")
+            Text(if (showAutoEq) "Hide AutoEq Import / Export" else "AutoEq .txt Import / Export")
         }
 
-        Text(
-            text = statusText,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-
-        // AutoEq `.txt` import/export.
-        OutlinedTextField(
-            value = autoeqInput,
-            onValueChange = { autoeqInput = it },
-            label = { Text("AutoEq .txt (paste to import or tap Export)") },
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(110.dp),
-        )
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            OutlinedButton(
-                onClick = {
-                    runCatching { parseAutoeqTxt(autoeqInput) }
-                        .onSuccess { parsed ->
-                            composite = session.applyPeqDelta(
-                                FfiPeqDelta(parsed.preampDb, parsed.bands),
-                            )
-                            statusText = "Imported ${parsed.bands.size} AutoEq bands"
-                        }
-                        .onFailure { err ->
-                            statusText = "Parse error: ${err.message}"
-                        }
-                },
-                modifier = Modifier.weight(1f),
+        if (showAutoEq) {
+            OutlinedTextField(
+                value = autoeqInput,
+                onValueChange = { autoeqInput = it },
+                label = { Text("Paste AutoEq .txt") },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(110.dp),
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text("Import AutoEq")
-            }
-            OutlinedButton(
-                onClick = {
-                    autoeqInput = serializeAutoeqTxt(composite.target)
-                    statusText = "Exported composite curve"
-                },
-                modifier = Modifier.weight(1f),
-            ) {
-                Text("Export AutoEq")
+                OutlinedButton(
+                    onClick = {
+                        runCatching { parseAutoeqTxt(autoeqInput) }
+                            .onSuccess { parsed ->
+                                preampDb = parsed.preampDb.coerceIn(-12f, 6f)
+                                val mapped = defaultFlatBands().mapIndexed { i, fallback ->
+                                    val src = parsed.bands.getOrNull(i)
+                                    if (src != null) {
+                                        fallback.copy(
+                                            freqHz = src.freqHz.toInt().coerceIn(20, 16000),
+                                            gainDb = src.gainDb.coerceIn(-12f, 12f),
+                                            q = src.q.coerceIn(0.4f, 4.0f),
+                                        )
+                                    } else {
+                                        fallback
+                                    }
+                                }
+                                bands = mapped
+                                statusText = "Loaded ${parsed.bands.size} bands from AutoEq (tap Apply)"
+                            }
+                            .onFailure { err -> statusText = "Parse error: ${err.message}" }
+                    },
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text("Import")
+                }
+                OutlinedButton(
+                    onClick = {
+                        autoeqInput = serializeAutoeqTxt(currentProfile)
+                        statusText = "Exported current 5-band PEQ"
+                    },
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text("Export")
+                }
             }
         }
+
+        Spacer(modifier = Modifier.height(8.dp))
     }
 }
 
@@ -307,7 +502,6 @@ private fun PeqCurveCanvas(
 ) {
     Canvas(modifier = modifier) {
         val midY = size.height / 2f
-        // Horizontal reference lines (+6 dB, 0 dB, -6 dB).
         for (factor in listOf(0.25f, 0.5f, 0.75f)) {
             val y = size.height * factor
             drawLine(

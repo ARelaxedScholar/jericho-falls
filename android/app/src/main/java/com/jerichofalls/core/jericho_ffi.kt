@@ -773,11 +773,15 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_jericho_ffi_checksum_method_devicesession_profile(
     ): Int
+    external fun uniffi_jericho_ffi_checksum_method_devicesession_reset_eq_flat(
+    ): Int
     external fun uniffi_jericho_ffi_checksum_method_devicesession_revert_listener_calibration(
     ): Int
     external fun uniffi_jericho_ffi_checksum_method_devicesession_set_active_listener_calibration(
     ): Int
     external fun uniffi_jericho_ffi_checksum_method_devicesession_set_iso226_compensation(
+    ): Int
+    external fun uniffi_jericho_ffi_checksum_method_devicesession_set_layer1_profile(
     ): Int
     external fun uniffi_jericho_ffi_checksum_method_devicesession_step(
     ): Int
@@ -836,11 +840,15 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_jericho_ffi_fn_method_devicesession_profile(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
+    external fun uniffi_jericho_ffi_fn_method_devicesession_reset_eq_flat(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
     external fun uniffi_jericho_ffi_fn_method_devicesession_revert_listener_calibration(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_jericho_ffi_fn_method_devicesession_set_active_listener_calibration(`ptr`: Long,`profile`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_jericho_ffi_fn_method_devicesession_set_iso226_compensation(`ptr`: Long,`estimatedSplDb`: Float,`referenceSplDb`: Float,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_jericho_ffi_fn_method_devicesession_set_layer1_profile(`ptr`: Long,`profile`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_jericho_ffi_fn_method_devicesession_step(`ptr`: Long,`input`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
@@ -1045,6 +1053,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_jericho_ffi_checksum_method_devicesession_profile() and 0xFFFF) != 7419) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_jericho_ffi_checksum_method_devicesession_reset_eq_flat() and 0xFFFF) != 57930) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_jericho_ffi_checksum_method_devicesession_revert_listener_calibration() and 0xFFFF) != 48107) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1052,6 +1063,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_jericho_ffi_checksum_method_devicesession_set_iso226_compensation() and 0xFFFF) != 17454) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_jericho_ffi_checksum_method_devicesession_set_layer1_profile() and 0xFFFF) != 62326) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_jericho_ffi_checksum_method_devicesession_step() and 0xFFFF) != 20190) {
@@ -1577,6 +1591,11 @@ public interface DeviceSessionInterface {
     fun `profile`(): FfiDeviceProfile
     
     /**
+     * Reset Layer 1 and Layer 2 ISO 226 to completely flat (undoable).
+     */
+    fun `resetEqFlat`(): FfiCompositeEqResult
+    
+    /**
      * Clear the active Layer 0 listener calibration.
      */
     fun `revertListenerCalibration`(): FfiCompositeEqResult
@@ -1590,6 +1609,11 @@ public interface DeviceSessionInterface {
      * Update Layer 2 ISO 226 equal-loudness compensation.
      */
     fun `setIso226Compensation`(`estimatedSplDb`: kotlin.Float, `referenceSplDb`: kotlin.Float): FfiCompositeEqResult
+    
+    /**
+     * Replace Layer 1 with an explicit profile (pushing previous state onto Undo).
+     */
+    fun `setLayer1Profile`(`profile`: FfiPeqProfile): FfiCompositeEqResult
     
     /**
      * Advance the verified state machine by one input event.
@@ -1905,6 +1929,23 @@ open class DeviceSession: Disposable, AutoCloseable, DeviceSessionInterface
 
     
     /**
+     * Reset Layer 1 and Layer 2 ISO 226 to completely flat (undoable).
+     */
+    @Throws(JerichoException::class)override fun `resetEqFlat`(): FfiCompositeEqResult {
+            return FfiConverterTypeFfiCompositeEqResult.lift(
+    callWithHandle {
+    uniffiRustCallWithError(JerichoException) { _status ->
+    UniffiLib.uniffi_jericho_ffi_fn_method_devicesession_reset_eq_flat(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
      * Clear the active Layer 0 listener calibration.
      */
     @Throws(JerichoException::class)override fun `revertListenerCalibration`(): FfiCompositeEqResult {
@@ -1951,6 +1992,24 @@ open class DeviceSession: Disposable, AutoCloseable, DeviceSessionInterface
         
         FfiConverterFloat.lower(`estimatedSplDb`),
         FfiConverterFloat.lower(`referenceSplDb`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Replace Layer 1 with an explicit profile (pushing previous state onto Undo).
+     */
+    @Throws(JerichoException::class)override fun `setLayer1Profile`(`profile`: FfiPeqProfile): FfiCompositeEqResult {
+            return FfiConverterTypeFfiCompositeEqResult.lift(
+    callWithHandle {
+    uniffiRustCallWithError(JerichoException) { _status ->
+    UniffiLib.uniffi_jericho_ffi_fn_method_devicesession_set_layer1_profile(
+        it,
+        
+        FfiConverterTypeFfiPeqProfile.lower(`profile`),_status)
 }
     }
     )

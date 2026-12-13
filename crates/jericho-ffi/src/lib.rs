@@ -696,6 +696,24 @@ impl DeviceSession {
             .into())
     }
 
+    /// Replace Layer 1 with an explicit profile (pushing previous state onto Undo).
+    pub fn set_layer1_profile(
+        &self,
+        profile: FfiPeqProfile,
+    ) -> Result<FfiCompositeEqResult, JerichoError> {
+        let mut guard = self.inner.write().map_err(|_| JerichoError::LockPoisoned)?;
+        Ok(guard
+            .compositor_mut()
+            .set_layer1_profile(profile.into())
+            .into())
+    }
+
+    /// Reset Layer 1 and Layer 2 ISO 226 to completely flat (undoable).
+    pub fn reset_eq_flat(&self) -> Result<FfiCompositeEqResult, JerichoError> {
+        let mut guard = self.inner.write().map_err(|_| JerichoError::LockPoisoned)?;
+        Ok(guard.compositor_mut().reset_flat().into())
+    }
+
     /// Undo one Layer 1 PEQ step, returning `None` if the undo stack is empty.
     pub fn undo_peq_step(&self) -> Result<Option<FfiCompositeEqResult>, JerichoError> {
         let mut guard = self.inner.write().map_err(|_| JerichoError::LockPoisoned)?;
