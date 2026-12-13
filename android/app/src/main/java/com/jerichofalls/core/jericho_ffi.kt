@@ -3514,10 +3514,10 @@ sealed class JerichoException: kotlin.Exception() {
      */
     class Protocol(
         
-        val `message`: kotlin.String
+        val `detail`: kotlin.String
         ) : JerichoException() {
         override val message
-            get() = "message=${ `message` }"
+            get() = "detail=${ `detail` }"
     }
     
     /**
@@ -3525,10 +3525,10 @@ sealed class JerichoException: kotlin.Exception() {
      */
     class Parse(
         
-        val `message`: kotlin.String
+        val `detail`: kotlin.String
         ) : JerichoException() {
         override val message
-            get() = "message=${ `message` }"
+            get() = "detail=${ `detail` }"
     }
     
     /**
@@ -3536,10 +3536,10 @@ sealed class JerichoException: kotlin.Exception() {
      */
     class Crypto(
         
-        val `message`: kotlin.String
+        val `detail`: kotlin.String
         ) : JerichoException() {
         override val message
-            get() = "message=${ `message` }"
+            get() = "detail=${ `detail` }"
     }
     
     /**
@@ -3607,17 +3607,17 @@ public object FfiConverterTypeJerichoError : FfiConverterRustBuffer<JerichoExcep
             is JerichoException.Protocol -> (
                 // Add the size for the Int that specifies the variant plus the size needed for all fields
                 4UL
-                + FfiConverterString.allocationSize(value.`message`)
+                + FfiConverterString.allocationSize(value.`detail`)
             )
             is JerichoException.Parse -> (
                 // Add the size for the Int that specifies the variant plus the size needed for all fields
                 4UL
-                + FfiConverterString.allocationSize(value.`message`)
+                + FfiConverterString.allocationSize(value.`detail`)
             )
             is JerichoException.Crypto -> (
                 // Add the size for the Int that specifies the variant plus the size needed for all fields
                 4UL
-                + FfiConverterString.allocationSize(value.`message`)
+                + FfiConverterString.allocationSize(value.`detail`)
             )
             is JerichoException.UnknownFingerprint -> (
                 // Add the size for the Int that specifies the variant plus the size needed for all fields
@@ -3639,17 +3639,17 @@ public object FfiConverterTypeJerichoError : FfiConverterRustBuffer<JerichoExcep
             }
             is JerichoException.Protocol -> {
                 buf.putInt(2)
-                FfiConverterString.write(value.`message`, buf)
+                FfiConverterString.write(value.`detail`, buf)
                 Unit
             }
             is JerichoException.Parse -> {
                 buf.putInt(3)
-                FfiConverterString.write(value.`message`, buf)
+                FfiConverterString.write(value.`detail`, buf)
                 Unit
             }
             is JerichoException.Crypto -> {
                 buf.putInt(4)
-                FfiConverterString.write(value.`message`, buf)
+                FfiConverterString.write(value.`detail`, buf)
                 Unit
             }
             is JerichoException.UnknownFingerprint -> {

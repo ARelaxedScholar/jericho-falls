@@ -48,14 +48,14 @@ pub enum JerichoError {
     #[error("unverified protocol field: {field}")]
     UnverifiedProtocolField { field: String },
     /// Wire frame decoding or validation failed.
-    #[error("protocol error: {message}")]
-    Protocol { message: String },
+    #[error("protocol error: {detail}")]
+    Protocol { detail: String },
     /// AutoEq `.txt` parsing failed.
-    #[error("AutoEq parse error: {message}")]
-    Parse { message: String },
+    #[error("AutoEq parse error: {detail}")]
+    Parse { detail: String },
     /// E2EE sync vault crypto error.
-    #[error("crypto error: {message}")]
-    Crypto { message: String },
+    #[error("crypto error: {detail}")]
+    Crypto { detail: String },
     /// No verified device profile matched the supplied transport fingerprint.
     #[error("unrecognized transport fingerprint")]
     UnknownFingerprint,
@@ -67,7 +67,7 @@ pub enum JerichoError {
 impl From<CryptoError> for JerichoError {
     fn from(value: CryptoError) -> Self {
         Self::Crypto {
-            message: value.to_string(),
+            detail: value.to_string(),
         }
     }
 }
@@ -79,7 +79,7 @@ impl From<ProtocolError> for JerichoError {
                 field: field.to_owned(),
             },
             other => Self::Protocol {
-                message: other.to_string(),
+                detail: other.to_string(),
             },
         }
     }
@@ -88,7 +88,7 @@ impl From<ProtocolError> for JerichoError {
 impl From<PeqParseError> for JerichoError {
     fn from(value: PeqParseError) -> Self {
         Self::Parse {
-            message: value.to_string(),
+            detail: value.to_string(),
         }
     }
 }
