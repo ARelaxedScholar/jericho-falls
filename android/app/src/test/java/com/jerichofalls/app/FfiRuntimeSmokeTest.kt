@@ -66,7 +66,7 @@ class FfiRuntimeSmokeTest {
         val masterKey = ByteArray(32) { 0x11 }
         val nonce = ByteArray(24) { 0x22 }
         val emptySnapshot =
-            """{"schema_version":1,"peq_presets":{},"listener_profiles":{},"agents":{},"stats":{"buckets":{}}}"""
+            """{"schema_version":1,"peq_presets":{},"listener_profiles":{},"agents":{},"listening_stats":{"buckets":{}}}"""
         val blob = encryptVaultSnapshotJson(masterKey, nonce, emptySnapshot)
         assertTrue(blob.size >= 4096)
         val decrypted = decryptVaultSnapshotJson(masterKey, blob)

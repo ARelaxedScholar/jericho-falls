@@ -53,7 +53,7 @@ private const val KEY_LAST_SYNC_TS = "last_sync_epoch_sec"
 private const val KEY_LOCAL_VAULT_JSON = "local_vault_snapshot_json"
 
 private const val EMPTY_VAULT_JSON =
-    """{"schema_version":1,"peq_presets":{},"listener_profiles":{},"agents":{},"stats":{"buckets":{}}}"""
+    """{"schema_version":1,"peq_presets":{},"listener_profiles":{},"agents":{},"listening_stats":{"buckets":{}}}"""
 
 private fun hexToBytesOrNull(hex: String): ByteArray? {
     val clean = hex.trim().replace(" ", "").replace("-", "")
