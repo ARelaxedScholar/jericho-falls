@@ -67,7 +67,20 @@ jobs:
           # Verify Android 15+ 16 KB (0x4000) ELF LOAD segment alignment on every JNI .so.
           for so in android/app/src/main/jniLibs/*/*.so; do
             echo "Checking ELF alignment of ${so}"
-            readelf -l "${so}" | grep -E 'LOAD' | grep -q '0x4000'
+            load_headers=$(readelf -lW "${so}" | awk '$1 == "LOAD"')
+            echo "${load_headers}"
+            if [ -z "${load_headers}" ]; then
+              echo "ERROR: No LOAD segments found in ${so}" >&2
+              exit 1
+            fi
+            while read -r line; do
+              align_hex=$(echo "${line}" | awk '{print $NF}')
+              align_dec=$((align_hex))
+              if [ "${align_dec}" -lt 16384 ] || [ $((align_dec % 16384)) -ne 0 ]; then
+                echo "ERROR: ${so} has LOAD segment with alignment ${align_hex} (${align_dec} bytes), expected multiple of 16384 (0x4000)" >&2
+                exit 1
+              fi
+            done <<< "${load_headers}"
           done
       - uses: gradle/actions/setup-gradle@v4
         with:
