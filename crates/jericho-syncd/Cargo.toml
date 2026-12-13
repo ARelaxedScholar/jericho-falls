@@ -1,0 +1,19 @@
+[package]
+name = "jericho-syncd"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Optional zero-knowledge blind-blob HTTP sync relay for Jericho Falls."
+
+[[bin]]
+name = "jericho-syncd"
+path = "src/main.rs"
+
+[dependencies]
+axum.workspace = true
+sha2.workspace = true
+tokio.workspace = true
+
+[lints]
+workspace = true

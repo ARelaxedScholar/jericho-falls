@@ -21,11 +21,12 @@ cargo ndk \
   -o android/app/src/main/jniLibs \
   build -p jericho-ffi --release
 
-# Regenerate Kotlin bindings from a host-compiled library so metadata stays in sync.
-cargo build -p jericho-ffi --release
+# Regenerate Kotlin bindings from an unstripped host debug library so UniFFI
+# metadata symbols remain intact (release builds set `strip = "symbols"`).
+cargo build -p jericho-ffi
 cargo run -p jericho-ffi --features bindgen-cli --bin uniffi-bindgen -- \
   generate \
-  --library target/release/libjericho_ffi.so \
+  --library target/debug/libjericho_ffi.so \
   --language kotlin \
   --no-format \
   --out-dir android/app/src/main/java

@@ -10,6 +10,10 @@ description = "Pure, synchronous, sans-I/O Moondrop protocol core (codecs, profi
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+hkdf.workspace = true
+sha2.workspace = true
+chacha20poly1305.workspace = true
+flate2.workspace = true
 
 # Optional formal-verification gate (`cargo test -p jericho-core --features edelweiss`).
 # edelweiss is a Verus-backed library; `freeze`/`verify` additionally need a

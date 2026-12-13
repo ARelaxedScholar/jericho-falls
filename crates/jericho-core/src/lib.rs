@@ -50,9 +50,13 @@ pub mod error;
 pub mod fit;
 pub mod gain_readback;
 pub mod iso226;
+pub mod learner;
 pub mod peq;
 pub mod profiles;
 pub mod session;
+pub mod stats;
+pub mod vault;
+pub mod voice;
 
 pub use autoeq::{PeqParseError, parse_autoeq_txt, serialize_autoeq_txt};
 pub use calibration::{
@@ -74,12 +78,28 @@ pub use iso226::{
     compute_iso226_compensation_bands, iso226_compensation_delta_db, iso226_contour_spl_db,
     iso226_relative_compensation_db,
 };
+pub use learner::{
+    AutoSwitchRecommendation, PreferenceStore, PreferenceTier, TrackMetadata,
+    TrackPreferenceLearner,
+};
 pub use peq::{FilterType, PeqBand, PeqProfile};
 pub use profiles::{DeviceProfile, Transport};
 pub use session::{
     DEFAULT_SPATIAL_HEAD_TRACKING_DEG, DeviceSession, LinkState, MAX_HEAD_TRACKING_DEG, PeqStep,
     SessionEffect, SessionInput, SessionState, TraceEntry, TransportFingerprint,
     clamp_head_tracking_angle, route_from_fingerprint,
+};
+pub use stats::{
+    DailyDeviceBucket, ListeningStatsTracker, ListeningSummaryReport, StatsStore, merge_gcounter,
+};
+pub use vault::{
+    CryptoError, LwwRecord, RelayCredentials, SyncVaultSnapshot, VAULT_PADDING_QUANTUM,
+    VAULT_SCHEMA_VERSION, decrypt_and_merge_vault, decrypt_vault_snapshot,
+    derive_relay_credentials, encrypt_vault_snapshot, merge_snapshots,
+};
+pub use voice::{
+    AgentEndpointConfig, VoiceEvent, VoiceIntentDecision, VoicePackError, VoicePackManifest,
+    parse_jfvoice_manifest, route_voice_utterance,
 };
 
 /// Crate version shared with `jericho-ffi` and `jericho-cli`.

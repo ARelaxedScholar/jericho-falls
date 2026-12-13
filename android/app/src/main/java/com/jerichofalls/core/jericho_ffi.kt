@@ -737,6 +737,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_jericho_ffi_checksum_func_compute_peq_response_db(
     ): Int
+    external fun uniffi_jericho_ffi_checksum_func_derive_relay_credentials(
+    ): Int
     external fun uniffi_jericho_ffi_checksum_func_fit_composite_to_hardware_bands(
     ): Int
     external fun uniffi_jericho_ffi_checksum_func_jericho_core_version(
@@ -744,6 +746,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_jericho_ffi_checksum_func_parse_autoeq_txt(
     ): Int
     external fun uniffi_jericho_ffi_checksum_func_route_from_fingerprint(
+    ): Int
+    external fun uniffi_jericho_ffi_checksum_func_route_voice_utterance(
     ): Int
     external fun uniffi_jericho_ffi_checksum_func_serialize_autoeq_txt(
     ): Int
@@ -830,6 +834,8 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_jericho_ffi_fn_func_compute_peq_response_db(`profile`: RustBuffer.ByValue,`frequenciesHz`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
+    external fun uniffi_jericho_ffi_fn_func_derive_relay_credentials(`masterKeyBytes`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
     external fun uniffi_jericho_ffi_fn_func_fit_composite_to_hardware_bands(`virtualLayers`: RustBuffer.ByValue,`maxHardwareBands`: Byte,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_jericho_ffi_fn_func_jericho_core_version(uniffi_out_err: Pointer, 
@@ -837,6 +843,8 @@ internal object UniffiLib {
     external fun uniffi_jericho_ffi_fn_func_parse_autoeq_txt(`rawText`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_jericho_ffi_fn_func_route_from_fingerprint(`fingerprint`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_jericho_ffi_fn_func_route_voice_utterance(`transcript`: RustBuffer.ByValue,`agents`: RustBuffer.ByValue,`presetNames`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_jericho_ffi_fn_func_serialize_autoeq_txt(`profile`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
@@ -967,6 +975,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_jericho_ffi_checksum_func_compute_peq_response_db() and 0xFFFF) != 2386) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_jericho_ffi_checksum_func_derive_relay_credentials() and 0xFFFF) != 51560) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_jericho_ffi_checksum_func_fit_composite_to_hardware_bands() and 0xFFFF) != 10522) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -977,6 +988,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_jericho_ffi_checksum_func_route_from_fingerprint() and 0xFFFF) != 46336) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_jericho_ffi_checksum_func_route_voice_utterance() and 0xFFFF) != 17043) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_jericho_ffi_checksum_func_serialize_autoeq_txt() and 0xFFFF) != 25821) {
@@ -1911,6 +1925,67 @@ public object FfiConverterTypeDeviceSession: FfiConverter<DeviceSession, Long> {
 
 
 /**
+ * Registered Multi-Agent Voice Bridge endpoint (`SPEC.md` §5.5).
+ */
+data class FfiAgentEndpointConfig (
+    var `agentId`: kotlin.String
+    , 
+    var `displayName`: kotlin.String
+    , 
+    var `aliases`: List<kotlin.String>
+    , 
+    var `callEndpoint`: kotlin.String?
+    , 
+    var `messageEndpoint`: kotlin.String?
+    , 
+    var `callEarbudPreAction`: kotlin.Boolean
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiAgentEndpointConfig: FfiConverterRustBuffer<FfiAgentEndpointConfig> {
+    override fun read(buf: ByteBuffer): FfiAgentEndpointConfig {
+        return FfiAgentEndpointConfig(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterSequenceString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FfiAgentEndpointConfig) = (
+            FfiConverterString.allocationSize(value.`agentId`) +
+            FfiConverterString.allocationSize(value.`displayName`) +
+            FfiConverterSequenceString.allocationSize(value.`aliases`) +
+            FfiConverterOptionalString.allocationSize(value.`callEndpoint`) +
+            FfiConverterOptionalString.allocationSize(value.`messageEndpoint`) +
+            FfiConverterBoolean.allocationSize(value.`callEarbudPreAction`)
+    )
+
+    override fun write(value: FfiAgentEndpointConfig, buf: ByteBuffer) {
+            FfiConverterString.write(value.`agentId`, buf)
+            FfiConverterString.write(value.`displayName`, buf)
+            FfiConverterSequenceString.write(value.`aliases`, buf)
+            FfiConverterOptionalString.write(value.`callEndpoint`, buf)
+            FfiConverterOptionalString.write(value.`messageEndpoint`, buf)
+            FfiConverterBoolean.write(value.`callEarbudPreAction`, buf)
+    }
+}
+
+
+
+/**
  * Result of composing and applying the 3-layer EQ stack to hardware.
  */
 data class FfiApplyEqResult (
@@ -2242,6 +2317,47 @@ public object FfiConverterTypeFfiPeqProfile: FfiConverterRustBuffer<FfiPeqProfil
     override fun write(value: FfiPeqProfile, buf: ByteBuffer) {
             FfiConverterFloat.write(value.`preampDb`, buf)
             FfiConverterSequenceTypeFfiPeqBand.write(value.`bands`, buf)
+    }
+}
+
+
+
+/**
+ * Relay credentials safe to transmit to `jericho-syncd` (never exposes `enc_key`).
+ */
+data class FfiRelayCredentials (
+    var `vaultId`: kotlin.String
+    , 
+    var `authToken`: kotlin.String
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiRelayCredentials: FfiConverterRustBuffer<FfiRelayCredentials> {
+    override fun read(buf: ByteBuffer): FfiRelayCredentials {
+        return FfiRelayCredentials(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FfiRelayCredentials) = (
+            FfiConverterString.allocationSize(value.`vaultId`) +
+            FfiConverterString.allocationSize(value.`authToken`)
+    )
+
+    override fun write(value: FfiRelayCredentials, buf: ByteBuffer) {
+            FfiConverterString.write(value.`vaultId`, buf)
+            FfiConverterString.write(value.`authToken`, buf)
     }
 }
 
@@ -3087,6 +3203,294 @@ public object FfiConverterTypeFfiTransport: FfiConverterRustBuffer<FfiTransport>
 
 
 
+/**
+ * Deterministic decision returned by [`route_voice_utterance`].
+ */
+sealed class FfiVoiceIntentDecision {
+    
+    data class SetAnc(
+        val `mode`: com.jerichofalls.core.FfiAncMode) : FfiVoiceIntentDecision()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class SetGameMode(
+        val `enabled`: kotlin.Boolean) : FfiVoiceIntentDecision()
+        
+    {
+        
+
+        companion object
+    }
+    
+    object ReportBattery : FfiVoiceIntentDecision()
+    
+    
+    data class SwitchPreset(
+        val `presetName`: kotlin.String) : FfiVoiceIntentDecision()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class SwitchListener(
+        val `listenerName`: kotlin.String) : FfiVoiceIntentDecision()
+        
+    {
+        
+
+        companion object
+    }
+    
+    object CalibrationOff : FfiVoiceIntentDecision()
+    
+    
+    object UndoEq : FfiVoiceIntentDecision()
+    
+    
+    data class SavePresetAs(
+        val `presetName`: kotlin.String) : FfiVoiceIntentDecision()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class CallAgent(
+        val `agentId`: kotlin.String, 
+        val `displayName`: kotlin.String, 
+        val `applyPreAction`: kotlin.Boolean) : FfiVoiceIntentDecision()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class MessageAgent(
+        val `agentId`: kotlin.String, 
+        val `displayName`: kotlin.String, 
+        val `message`: kotlin.String) : FfiVoiceIntentDecision()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class Unrecognized(
+        val `transcript`: kotlin.String) : FfiVoiceIntentDecision()
+        
+    {
+        
+
+        companion object
+    }
+    
+
+    
+
+    
+    
+
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiVoiceIntentDecision : FfiConverterRustBuffer<FfiVoiceIntentDecision>{
+    override fun read(buf: ByteBuffer): FfiVoiceIntentDecision {
+        return when(buf.getInt()) {
+            1 -> FfiVoiceIntentDecision.SetAnc(
+                FfiConverterTypeFfiAncMode.read(buf),
+                )
+            2 -> FfiVoiceIntentDecision.SetGameMode(
+                FfiConverterBoolean.read(buf),
+                )
+            3 -> FfiVoiceIntentDecision.ReportBattery
+            4 -> FfiVoiceIntentDecision.SwitchPreset(
+                FfiConverterString.read(buf),
+                )
+            5 -> FfiVoiceIntentDecision.SwitchListener(
+                FfiConverterString.read(buf),
+                )
+            6 -> FfiVoiceIntentDecision.CalibrationOff
+            7 -> FfiVoiceIntentDecision.UndoEq
+            8 -> FfiVoiceIntentDecision.SavePresetAs(
+                FfiConverterString.read(buf),
+                )
+            9 -> FfiVoiceIntentDecision.CallAgent(
+                FfiConverterString.read(buf),
+                FfiConverterString.read(buf),
+                FfiConverterBoolean.read(buf),
+                )
+            10 -> FfiVoiceIntentDecision.MessageAgent(
+                FfiConverterString.read(buf),
+                FfiConverterString.read(buf),
+                FfiConverterString.read(buf),
+                )
+            11 -> FfiVoiceIntentDecision.Unrecognized(
+                FfiConverterString.read(buf),
+                )
+            else -> throw RuntimeException("invalid enum value, something is very wrong!!")
+        }
+    }
+
+    override fun allocationSize(value: FfiVoiceIntentDecision): ULong = when(value) {
+        is FfiVoiceIntentDecision.SetAnc -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterTypeFfiAncMode.allocationSize(value.`mode`)
+            )
+        }
+        is FfiVoiceIntentDecision.SetGameMode -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterBoolean.allocationSize(value.`enabled`)
+            )
+        }
+        is FfiVoiceIntentDecision.ReportBattery -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is FfiVoiceIntentDecision.SwitchPreset -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.`presetName`)
+            )
+        }
+        is FfiVoiceIntentDecision.SwitchListener -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.`listenerName`)
+            )
+        }
+        is FfiVoiceIntentDecision.CalibrationOff -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is FfiVoiceIntentDecision.UndoEq -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is FfiVoiceIntentDecision.SavePresetAs -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.`presetName`)
+            )
+        }
+        is FfiVoiceIntentDecision.CallAgent -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.`agentId`)
+                + FfiConverterString.allocationSize(value.`displayName`)
+                + FfiConverterBoolean.allocationSize(value.`applyPreAction`)
+            )
+        }
+        is FfiVoiceIntentDecision.MessageAgent -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.`agentId`)
+                + FfiConverterString.allocationSize(value.`displayName`)
+                + FfiConverterString.allocationSize(value.`message`)
+            )
+        }
+        is FfiVoiceIntentDecision.Unrecognized -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.`transcript`)
+            )
+        }
+    }
+
+    override fun write(value: FfiVoiceIntentDecision, buf: ByteBuffer) {
+        when(value) {
+            is FfiVoiceIntentDecision.SetAnc -> {
+                buf.putInt(1)
+                FfiConverterTypeFfiAncMode.write(value.`mode`, buf)
+                Unit
+            }
+            is FfiVoiceIntentDecision.SetGameMode -> {
+                buf.putInt(2)
+                FfiConverterBoolean.write(value.`enabled`, buf)
+                Unit
+            }
+            is FfiVoiceIntentDecision.ReportBattery -> {
+                buf.putInt(3)
+                Unit
+            }
+            is FfiVoiceIntentDecision.SwitchPreset -> {
+                buf.putInt(4)
+                FfiConverterString.write(value.`presetName`, buf)
+                Unit
+            }
+            is FfiVoiceIntentDecision.SwitchListener -> {
+                buf.putInt(5)
+                FfiConverterString.write(value.`listenerName`, buf)
+                Unit
+            }
+            is FfiVoiceIntentDecision.CalibrationOff -> {
+                buf.putInt(6)
+                Unit
+            }
+            is FfiVoiceIntentDecision.UndoEq -> {
+                buf.putInt(7)
+                Unit
+            }
+            is FfiVoiceIntentDecision.SavePresetAs -> {
+                buf.putInt(8)
+                FfiConverterString.write(value.`presetName`, buf)
+                Unit
+            }
+            is FfiVoiceIntentDecision.CallAgent -> {
+                buf.putInt(9)
+                FfiConverterString.write(value.`agentId`, buf)
+                FfiConverterString.write(value.`displayName`, buf)
+                FfiConverterBoolean.write(value.`applyPreAction`, buf)
+                Unit
+            }
+            is FfiVoiceIntentDecision.MessageAgent -> {
+                buf.putInt(10)
+                FfiConverterString.write(value.`agentId`, buf)
+                FfiConverterString.write(value.`displayName`, buf)
+                FfiConverterString.write(value.`message`, buf)
+                Unit
+            }
+            is FfiVoiceIntentDecision.Unrecognized -> {
+                buf.putInt(11)
+                FfiConverterString.write(value.`transcript`, buf)
+                Unit
+            }
+        }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+}
+
+
+
+
+
 
 
 /**
@@ -3120,6 +3524,17 @@ sealed class JerichoException: kotlin.Exception() {
      * AutoEq `.txt` parsing failed.
      */
     class Parse(
+        
+        val `message`: kotlin.String
+        ) : JerichoException() {
+        override val message
+            get() = "message=${ `message` }"
+    }
+    
+    /**
+     * E2EE sync vault crypto error.
+     */
+    class Crypto(
         
         val `message`: kotlin.String
         ) : JerichoException() {
@@ -3173,8 +3588,11 @@ public object FfiConverterTypeJerichoError : FfiConverterRustBuffer<JerichoExcep
             3 -> JerichoException.Parse(
                 FfiConverterString.read(buf),
                 )
-            4 -> JerichoException.UnknownFingerprint()
-            5 -> JerichoException.LockPoisoned()
+            4 -> JerichoException.Crypto(
+                FfiConverterString.read(buf),
+                )
+            5 -> JerichoException.UnknownFingerprint()
+            6 -> JerichoException.LockPoisoned()
             else -> throw RuntimeException("invalid error enum value, something is very wrong!!")
         }
     }
@@ -3192,6 +3610,11 @@ public object FfiConverterTypeJerichoError : FfiConverterRustBuffer<JerichoExcep
                 + FfiConverterString.allocationSize(value.`message`)
             )
             is JerichoException.Parse -> (
+                // Add the size for the Int that specifies the variant plus the size needed for all fields
+                4UL
+                + FfiConverterString.allocationSize(value.`message`)
+            )
+            is JerichoException.Crypto -> (
                 // Add the size for the Int that specifies the variant plus the size needed for all fields
                 4UL
                 + FfiConverterString.allocationSize(value.`message`)
@@ -3224,12 +3647,17 @@ public object FfiConverterTypeJerichoError : FfiConverterRustBuffer<JerichoExcep
                 FfiConverterString.write(value.`message`, buf)
                 Unit
             }
-            is JerichoException.UnknownFingerprint -> {
+            is JerichoException.Crypto -> {
                 buf.putInt(4)
+                FfiConverterString.write(value.`message`, buf)
+                Unit
+            }
+            is JerichoException.UnknownFingerprint -> {
+                buf.putInt(5)
                 Unit
             }
             is JerichoException.LockPoisoned -> {
-                buf.putInt(5)
+                buf.putInt(6)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
@@ -3265,6 +3693,38 @@ public object FfiConverterOptionalUByte: FfiConverterRustBuffer<kotlin.UByte?> {
         } else {
             buf.put(1)
             FfiConverterUByte.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalString: FfiConverterRustBuffer<kotlin.String?> {
+    override fun read(buf: ByteBuffer): kotlin.String? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterString.read(buf)
+    }
+
+    override fun allocationSize(value: kotlin.String?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterString.allocationSize(value)
+        }
+    }
+
+    override fun write(value: kotlin.String?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterString.write(value, buf)
         }
     }
 }
@@ -3491,6 +3951,34 @@ public object FfiConverterSequenceString: FfiConverterRustBuffer<List<kotlin.Str
 /**
  * @suppress
  */
+public object FfiConverterSequenceTypeFfiAgentEndpointConfig: FfiConverterRustBuffer<List<FfiAgentEndpointConfig>> {
+    override fun read(buf: ByteBuffer): List<FfiAgentEndpointConfig> {
+        val len = buf.getInt()
+        return List<FfiAgentEndpointConfig>(len) {
+            FfiConverterTypeFfiAgentEndpointConfig.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<FfiAgentEndpointConfig>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeFfiAgentEndpointConfig.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<FfiAgentEndpointConfig>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeFfiAgentEndpointConfig.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterSequenceTypeFfiPeqBand: FfiConverterRustBuffer<List<FfiPeqBand>> {
     override fun read(buf: ByteBuffer): List<FfiPeqBand> {
         val len = buf.getInt()
@@ -3599,6 +4087,22 @@ public object FfiConverterSequenceTypeFfiSessionEffect: FfiConverterRustBuffer<L
     
 
         /**
+         * Derive relay credentials (`vault_id` + `auth_token`, never `enc_key`) from a
+         * 32-byte master sync key.
+         */
+    @Throws(JerichoException::class) fun `deriveRelayCredentials`(`masterKeyBytes`: kotlin.ByteArray): FfiRelayCredentials {
+            return FfiConverterTypeFfiRelayCredentials.lift(
+    uniffiRustCallWithError(JerichoException) { _status ->
+    UniffiLib.uniffi_jericho_ffi_fn_func_derive_relay_credentials(
+    
+        
+        FfiConverterByteArray.lower(`masterKeyBytes`),_status)
+}
+    )
+    }
+    
+
+        /**
          * Fit N virtual PEQ layers onto at most `max_hardware_bands` peaking filters.
          */ fun `fitCompositeToHardwareBands`(`virtualLayers`: List<FfiPeqProfile>, `maxHardwareBands`: kotlin.UByte): FfiPeqProfile {
             return FfiConverterTypeFfiPeqProfile.lift(
@@ -3650,6 +4154,22 @@ public object FfiConverterSequenceTypeFfiSessionEffect: FfiConverterRustBuffer<L
     
         
         FfiConverterTypeFfiTransportFingerprint.lower(`fingerprint`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * Parse a spoken utterance into a hardware command or Multi-Agent Bridge intent.
+         */ fun `routeVoiceUtterance`(`transcript`: kotlin.String, `agents`: List<FfiAgentEndpointConfig>, `presetNames`: List<kotlin.String>): FfiVoiceIntentDecision {
+            return FfiConverterTypeFfiVoiceIntentDecision.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_jericho_ffi_fn_func_route_voice_utterance(
+    
+        
+        FfiConverterString.lower(`transcript`),
+        FfiConverterSequenceTypeFfiAgentEndpointConfig.lower(`agents`),
+        FfiConverterSequenceString.lower(`presetNames`),_status)
 }
     )
     }

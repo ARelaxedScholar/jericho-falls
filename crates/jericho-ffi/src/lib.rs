@@ -17,10 +17,11 @@
 use std::sync::{Arc, RwLock};
 
 use jericho_core::{
-    AncMode, BudBattery, CalibrationQuizResult, CompositeEqResult, DeviceProfile,
-    DeviceSession as CoreDeviceSession, FilterType, GainLevel, LinkState,
-    ListenerCalibrationProfile, PeqBand, PeqDelta, PeqParseError, PeqProfile, PeqStep,
-    ProtocolError, SessionEffect, SessionInput, SessionState, Transport, TransportFingerprint,
+    AgentEndpointConfig, AncMode, BudBattery, CalibrationQuizResult, CompositeEqResult,
+    CryptoError, DeviceProfile, DeviceSession as CoreDeviceSession, FilterType, GainLevel,
+    LinkState, ListenerCalibrationProfile, PeqBand, PeqDelta, PeqParseError, PeqProfile, PeqStep,
+    ProtocolError, RelayCredentials, SessionEffect, SessionInput, SessionState, Transport,
+    TransportFingerprint, VoiceIntentDecision,
 };
 use thiserror::Error;
 
@@ -52,12 +53,23 @@ pub enum JerichoError {
     /// AutoEq `.txt` parsing failed.
     #[error("AutoEq parse error: {message}")]
     Parse { message: String },
+    /// E2EE sync vault crypto error.
+    #[error("crypto error: {message}")]
+    Crypto { message: String },
     /// No verified device profile matched the supplied transport fingerprint.
     #[error("unrecognized transport fingerprint")]
     UnknownFingerprint,
     /// Internal session lock was poisoned.
     #[error("session state lock poisoned")]
     LockPoisoned,
+}
+
+impl From<CryptoError> for JerichoError {
+    fn from(value: CryptoError) -> Self {
+        Self::Crypto {
+            message: value.to_string(),
+        }
+    }
 }
 
 impl From<ProtocolError> for JerichoError {
@@ -775,6 +787,126 @@ pub fn parse_autoeq_txt(raw_text: String) -> Result<FfiPeqProfile, JerichoError>
 pub fn serialize_autoeq_txt(profile: FfiPeqProfile) -> String {
     let core_profile: PeqProfile = profile.into();
     jericho_core::serialize_autoeq_txt(&core_profile)
+}
+
+/// Relay credentials safe to transmit to `jericho-syncd` (never exposes `enc_key`).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiRelayCredentials {
+    pub vault_id: String,
+    pub auth_token: String,
+}
+
+impl From<RelayCredentials> for FfiRelayCredentials {
+    fn from(v: RelayCredentials) -> Self {
+        Self {
+            vault_id: v.vault_id,
+            auth_token: v.auth_token,
+        }
+    }
+}
+
+/// Registered Multi-Agent Voice Bridge endpoint (`SPEC.md` §5.5).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiAgentEndpointConfig {
+    pub agent_id: String,
+    pub display_name: String,
+    pub aliases: Vec<String>,
+    pub call_endpoint: Option<String>,
+    pub message_endpoint: Option<String>,
+    pub call_earbud_pre_action: bool,
+}
+
+impl From<FfiAgentEndpointConfig> for AgentEndpointConfig {
+    fn from(v: FfiAgentEndpointConfig) -> Self {
+        Self {
+            agent_id: v.agent_id,
+            display_name: v.display_name,
+            aliases: v.aliases,
+            call_endpoint: v.call_endpoint,
+            message_endpoint: v.message_endpoint,
+            call_earbud_pre_action: v.call_earbud_pre_action,
+        }
+    }
+}
+
+/// Deterministic decision returned by [`route_voice_utterance`].
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum FfiVoiceIntentDecision {
+    SetAnc { mode: FfiAncMode },
+    SetGameMode { enabled: bool },
+    ReportBattery,
+    SwitchPreset { preset_name: String },
+    SwitchListener { listener_name: String },
+    CalibrationOff,
+    UndoEq,
+    SavePresetAs { preset_name: String },
+    CallAgent {
+        agent_id: String,
+        display_name: String,
+        apply_pre_action: bool,
+    },
+    MessageAgent {
+        agent_id: String,
+        display_name: String,
+        message: String,
+    },
+    Unrecognized { transcript: String },
+}
+
+impl From<VoiceIntentDecision> for FfiVoiceIntentDecision {
+    fn from(v: VoiceIntentDecision) -> Self {
+        match v {
+            VoiceIntentDecision::SetAnc(mode) => Self::SetAnc { mode: mode.into() },
+            VoiceIntentDecision::SetGameMode(enabled) => Self::SetGameMode { enabled },
+            VoiceIntentDecision::ReportBattery => Self::ReportBattery,
+            VoiceIntentDecision::SwitchPreset { preset_name } => Self::SwitchPreset { preset_name },
+            VoiceIntentDecision::SwitchListener { listener_name } => {
+                Self::SwitchListener { listener_name }
+            }
+            VoiceIntentDecision::CalibrationOff => Self::CalibrationOff,
+            VoiceIntentDecision::UndoEq => Self::UndoEq,
+            VoiceIntentDecision::SavePresetAs { preset_name } => Self::SavePresetAs { preset_name },
+            VoiceIntentDecision::CallAgent {
+                agent_id,
+                display_name,
+                apply_pre_action,
+            } => Self::CallAgent {
+                agent_id,
+                display_name,
+                apply_pre_action,
+            },
+            VoiceIntentDecision::MessageAgent {
+                agent_id,
+                display_name,
+                message,
+            } => Self::MessageAgent {
+                agent_id,
+                display_name,
+                message,
+            },
+            VoiceIntentDecision::Unrecognized { transcript } => Self::Unrecognized { transcript },
+        }
+    }
+}
+
+/// Parse a spoken utterance into a hardware command or Multi-Agent Bridge intent.
+#[uniffi::export]
+pub fn route_voice_utterance(
+    transcript: String,
+    agents: Vec<FfiAgentEndpointConfig>,
+    preset_names: Vec<String>,
+) -> FfiVoiceIntentDecision {
+    let core_agents: Vec<AgentEndpointConfig> = agents.into_iter().map(Into::into).collect();
+    jericho_core::route_voice_utterance(&transcript, &core_agents, &preset_names).into()
+}
+
+/// Derive relay credentials (`vault_id` + `auth_token`, never `enc_key`) from a
+/// 32-byte master sync key.
+#[uniffi::export]
+pub fn derive_relay_credentials(
+    master_key_bytes: Vec<u8>,
+) -> Result<FfiRelayCredentials, JerichoError> {
+    Ok(jericho_core::derive_relay_credentials(&master_key_bytes)?.into())
 }
 
 #[cfg(test)]

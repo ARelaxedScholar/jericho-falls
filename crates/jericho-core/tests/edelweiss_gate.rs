@@ -13,6 +13,9 @@
 //!   (PEQ write ordering `0A 03 -> 0A 06 -> 0A 05`, Dual-MAC session isolation,
 //!   stale LE address rotation, spatial audio `30°` head-tracking default, and
 //!   single-bud battery sentinel preservation).
+//! * `verus/e2ee_crdt/` — Release Gate 2 (`v0.2`) E2EE HKDF domain key
+//!   separation (`enc_key` never exported) and LWW / G-Counter CRDT semilattice
+//!   merge laws (commutativity, associativity, idempotence, monotonicity).
 //!
 //! The **on-disk** `spec.rs` is passed as the spec override, so a lockfile
 //! that no longer matches the checked-in spec is rejected as stale
@@ -44,7 +47,7 @@ use std::process::Command;
 const PINNED_VERUS_VERSION: &str = "0.2026.12.06.d8ac11a";
 
 /// Frozen proof directories under `crates/jericho-core/verus/`.
-const PROOF_DIRS: [&str; 3] = ["gain_readback", "dsp_bounds", "device_session"];
+const PROOF_DIRS: [&str; 4] = ["gain_readback", "dsp_bounds", "device_session", "e2ee_crdt"];
 
 fn proof_dir(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -191,6 +194,11 @@ fn frozen_dsp_bounds_proof_verifies() {
 #[test]
 fn frozen_device_session_proof_verifies() {
     assert_frozen_proof_verifies("device_session");
+}
+
+#[test]
+fn frozen_e2ee_crdt_proof_verifies() {
+    assert_frozen_proof_verifies("e2ee_crdt");
 }
 
 #[test]

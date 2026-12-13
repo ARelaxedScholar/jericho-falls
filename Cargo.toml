@@ -4,6 +4,7 @@ members = [
     "crates/jericho-core",
     "crates/jericho-ffi",
     "crates/jericho-cli",
+    "crates/jericho-syncd",
 ]
 
 [workspace.package]
@@ -21,8 +22,13 @@ proptest = "1"
 edelweiss = "0.3"
 clap = { version = "4.6", features = ["derive"] }
 uniffi = "0.33"
-tokio = { version = "1", features = ["rt", "rt-multi-thread", "macros", "io-util", "time"] }
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "macros", "io-util", "time", "net"] }
 libc = "0.2"
+hkdf = "0.12"
+sha2 = "0.10"
+chacha20poly1305 = "0.10"
+flate2 = "1"
+axum = "0.8"
 
 # Fail-closed lint gate. `jericho-core` mirrors this list in
 # `src/lib.rs` via `#![cfg_attr(not(test), deny(...))]`; its integration-test
