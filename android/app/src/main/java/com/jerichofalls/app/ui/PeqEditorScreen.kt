@@ -46,6 +46,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -138,6 +139,7 @@ fun PeqEditorScreen(
     onSaveCustomPreset: (SavedPeqPreset) -> Unit,
     onDeleteCustomPreset: (String) -> Unit,
     onSendPeqFrames: (List<ByteArray>) -> Unit,
+    onReconnect: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     fun profileToEditableBands(profile: FfiPeqProfile?): List<EditableBand> {
@@ -171,11 +173,12 @@ fun PeqEditorScreen(
     var showSaveDialog by remember { mutableStateOf(false) }
     var newPresetName by remember { mutableStateOf("") }
     var autoeqInput by remember { mutableStateOf("") }
-    var statusText by remember {
+    var statusText by remember(isConnected) {
         mutableStateOf(
-            if (isConnected) "Live hardware DSP" else "Offline preview",
+            if (isConnected) "Live hardware DSP" else "OFFLINE · Not connected",
         )
     }
+    val peqAlpha = if (isConnected) 1f else 0.45f
 
     val style = LocalJerichoStyle.current
     val cardBorder = jerichoCardBorder(style)
@@ -321,10 +324,52 @@ fun PeqEditorScreen(
             }
         }
 
+        // Unmistakable Disconnected Banner with 1-tap Reconnect right on PEQ.
+        if (!isConnected) {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = style.cardShape,
+                border = cardBorder,
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.8f),
+                ),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Earbuds Disconnected",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                        )
+                        Text(
+                            text = "EQ changes will not be heard until connected.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.85f),
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Button(
+                        onClick = onReconnect,
+                        shape = style.buttonShape,
+                    ) {
+                        Text("Connect")
+                    }
+                }
+            }
+        }
+
         // Single-line Presets Bar (+ Save / Delete inline).
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .alpha(peqAlpha)
                 .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -368,7 +413,9 @@ fun PeqEditorScreen(
 
         // Interactive Curve Canvas with Selected-Band Shaded Bell Overlay + Double-Tap to Zero.
         Card(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .alpha(peqAlpha),
             shape = style.cardShape,
             border = cardBorder,
             colors = CardDefaults.cardColors(
@@ -456,7 +503,9 @@ fun PeqEditorScreen(
         if (viewMode == PeqViewMode.Faders) {
             // 5-Channel Vertical Console Fader Bank (swipe up/down any band, double-tap to zero).
             Card(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .alpha(peqAlpha),
                 shape = style.cardShape,
                 border = cardBorder,
                 colors = CardDefaults.cardColors(
@@ -531,7 +580,9 @@ fun PeqEditorScreen(
 
             // Compact Parametric Band Controls (Gain, Frequency, Q + precision nudge).
             Card(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .alpha(peqAlpha),
                 shape = style.cardShape,
                 border = cardBorder,
                 colors = CardDefaults.cardColors(

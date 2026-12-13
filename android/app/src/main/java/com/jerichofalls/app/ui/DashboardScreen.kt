@@ -46,6 +46,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -201,9 +202,57 @@ fun DashboardScreen(
             }
         }
 
+        if (!isConnected && hasBtPermission) {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = style.cardShape,
+                border = cardBorder,
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.75f),
+                ),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Earbuds Disconnected",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                        )
+                        Text(
+                            text = "Hardware controls are paused until connected.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.85f),
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Button(
+                        onClick = {
+                            onRefreshDevices()
+                            val target = bondedDevices.firstOrNull { it.isMoondrop }
+                            if (target != null) onConnectDevice(target) else showDeviceSheet = true
+                        },
+                        shape = style.buttonShape,
+                    ) {
+                        Text("Connect")
+                    }
+                }
+            }
+        }
+
+        val hardwareAlpha = if (isConnected) 1f else 0.42f
+
         // Visual Left / Right Battery Ring Cards.
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .alpha(hardwareAlpha),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             BatteryRingCard(
@@ -220,7 +269,9 @@ fun DashboardScreen(
 
         // Noise Control Segmented Card.
         Card(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .alpha(hardwareAlpha),
             shape = style.cardShape,
             border = cardBorder,
             colors = CardDefaults.cardColors(
@@ -240,6 +291,7 @@ fun DashboardScreen(
                     ST2_ANC_MODES.forEachIndexed { idx, mode ->
                         SegmentedButton(
                             shape = SegmentedButtonDefaults.itemShape(idx, ST2_ANC_MODES.size),
+                            enabled = isConnected,
                             onClick = {
                                 selectedAnc = mode
                                 onSetAnc(mode)
@@ -254,7 +306,9 @@ fun DashboardScreen(
 
         // Hardware Gain Segmented Card.
         Card(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .alpha(hardwareAlpha),
             shape = style.cardShape,
             border = cardBorder,
             colors = CardDefaults.cardColors(
@@ -275,6 +329,7 @@ fun DashboardScreen(
                     levels.forEachIndexed { idx, level ->
                         SegmentedButton(
                             shape = SegmentedButtonDefaults.itemShape(idx, levels.size),
+                            enabled = isConnected,
                             onClick = { onSetGain(level) },
                             selected = currentGain == level,
                             label = { Text(gainLabel(level)) },
@@ -286,7 +341,9 @@ fun DashboardScreen(
 
         // Dual-Device (Multipoint) Hardware Toggle Card.
         Card(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .alpha(hardwareAlpha),
             shape = style.cardShape,
             border = cardBorder,
             colors = CardDefaults.cardColors(
@@ -329,7 +386,9 @@ fun DashboardScreen(
         // 1-Tap Quick EQ Preset Card (zero tab switching needed).
         val quickPresets = remember(customPresets) { CommunityPresets.ALL + customPresets }
         Card(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .alpha(hardwareAlpha),
             shape = style.cardShape,
             border = cardBorder,
             colors = CardDefaults.cardColors(
@@ -354,6 +413,7 @@ fun DashboardScreen(
                     quickPresets.forEach { preset ->
                         FilterChip(
                             selected = activePresetId == preset.id,
+                            enabled = isConnected,
                             onClick = { onQuickSelectPreset(preset) },
                             label = { Text(preset.name) },
                         )

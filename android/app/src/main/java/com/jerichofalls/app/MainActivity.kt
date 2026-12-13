@@ -440,6 +440,11 @@ private fun JerichoAppShell(
                         customPresets = store.deleteCustomPreset(id)
                     },
                     onSendPeqFrames = { frames -> sendPeqFrames(frames) },
+                    onReconnect = {
+                        refreshBondedDevices(allowAutoConnect = false)
+                        val target = allBondedDevices.firstOrNull { it.isMoondrop }
+                        if (target != null) connectTo(target)
+                    },
                     modifier = modifier,
                 )
                 AppTab.Calibration -> CalibrationQuizScreen(
