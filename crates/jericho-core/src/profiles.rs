@@ -80,22 +80,24 @@ impl DeviceProfile {
     pub const fn protocol_id(self) -> &'static str {
         match self {
             Self::SpaceTravel1 => GaiaV4RfcommCodec::PROTOCOL_ID,
-            Self::SpaceTravel2Rfcomm => SpaceTravel2RfcommCodec::PROTOCOL_ID,
+            Self::SpaceTravel2Rfcomm | Self::Pudding => SpaceTravel2RfcommCodec::PROTOCOL_ID,
             Self::SpaceTravel2 => Moondrop9EcaCodec::PROTOCOL_ID,
-            Self::GoldenAges2 | Self::Pudding => GaiaV3BleCodec::PROTOCOL_ID,
+            Self::GoldenAges2 => GaiaV3BleCodec::PROTOCOL_ID,
         }
     }
 
     /// Hardware PEQ band cap.
     ///
-    /// §4.2 locks five bands for Space Travel Gen 1 and Space Travel 2 Classic
-    /// SPP/RFCOMM (hardware-verified on firmware `1.6.0`). BLE GATT packing on
-    /// `9ECA0000` and Pudding PEQ packing remain `[VERIFY]`, hence `None`.
+    /// §4.2 locks five bands for Space Travel Gen 1, Space Travel 2 Classic
+    /// SPP/RFCOMM (`fw 1.6.0`), and Moondrop Pudding (`fw 3.5.6`, Issue #2).
+    /// BLE GATT packing on `9ECA0000` remains `[VERIFY]`, hence `None`.
     #[must_use]
     pub const fn peq_band_count(self) -> Option<u8> {
         match self {
-            Self::SpaceTravel1 | Self::SpaceTravel2Rfcomm => Some(constants::PEQ_BAND_COUNT),
-            Self::SpaceTravel2 | Self::GoldenAges2 | Self::Pudding => None,
+            Self::SpaceTravel1 | Self::SpaceTravel2Rfcomm | Self::Pudding => {
+                Some(constants::PEQ_BAND_COUNT)
+            }
+            Self::SpaceTravel2 | Self::GoldenAges2 => None,
         }
     }
 

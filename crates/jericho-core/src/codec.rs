@@ -1553,6 +1553,36 @@ impl SpaceTravel2RfcommCodec {
             &[value],
         )
     }
+
+    /// Encode Pudding RFCOMM ANC V2 query (`FF 04 00 00 00 1D 40 03`).
+    pub fn encode_query_anc_v2_rfcomm(&self) -> Result<Vec<u8>, ProtocolError> {
+        Self::build_frame(0x40, constants::GAIA_CMD_ANC_V2_GET_CURRENT_MODE, &[])
+    }
+
+    /// Encode Pudding RFCOMM ANC V2 mode write (`FF 04 00 01 00 1D 40 04 <mode>`).
+    pub fn encode_set_anc_v2_rfcomm(&self, mode: AncMode) -> Result<Vec<u8>, ProtocolError> {
+        let v2 = match mode {
+            AncMode::Off => AncV2Mode::Off,
+            AncMode::AncOn => AncV2Mode::AncOn,
+            AncMode::Transparency => AncV2Mode::Transparency,
+            AncMode::WindReduction => AncV2Mode::WindReduction,
+        };
+        Self::build_frame(
+            0x40,
+            constants::GAIA_CMD_ANC_V2_SET_CURRENT_MODE,
+            &[v2.to_wire_byte()],
+        )
+    }
+
+    /// Encode Pudding RFCOMM indicator LED read (`FF 04 00 00 00 1D 26 01`).
+    pub fn encode_query_led_rfcomm(&self) -> Result<Vec<u8>, ProtocolError> {
+        Self::build_frame(0x26, constants::GAIA_CMD_LED_GET, &[])
+    }
+
+    /// Encode Pudding RFCOMM indicator LED write (`FF 04 00 01 00 1D 26 02 <00|01>`).
+    pub fn encode_set_led_rfcomm(&self, enabled: bool) -> Result<Vec<u8>, ProtocolError> {
+        Self::build_frame(0x26, constants::GAIA_CMD_LED_SET, &[u8::from(enabled)])
+    }
 }
 
 impl ProtocolCodec for SpaceTravel2RfcommCodec {
@@ -1700,31 +1730,60 @@ impl ProtocolCodec for SpaceTravel2RfcommCodec {
 
         match (*feature, *command) {
             (constants::ST2_RF_FEATURE_BATTERY_REPLY, constants::ST2_RF_CMD_BATTERY_READ) => {
-                let [left_tag, left_value, right_tag, right_value] = payload else {
-                    return Err(ProtocolError::InvalidPayloadLength {
+                // Space Travel 2 returns 4 bytes (`01 LL 02 RR`); Moondrop Pudding
+                // (`fw 3.5.6`, Issue #2) returns 6 bytes (`01 LL 02 RR 03 CC`).
+                match payload {
+                    [left_tag, left_value, right_tag, right_value] => {
+                        if *left_tag != constants::ST2_RF_BATTERY_CHANNEL_LEFT {
+                            return Err(ProtocolError::UnknownWireValue {
+                                field: field::ST2_RF_BATTERY_CHANNEL,
+                                value: *left_tag,
+                            });
+                        }
+                        if *right_tag != constants::ST2_RF_BATTERY_CHANNEL_RIGHT {
+                            return Err(ProtocolError::UnknownWireValue {
+                                field: field::ST2_RF_BATTERY_CHANNEL,
+                                value: *right_tag,
+                            });
+                        }
+                        Ok(Some(ProtocolEvent::Battery(BatterySnapshot {
+                            left: Self::battery_value(*left_value)?,
+                            right: Self::battery_value(*right_value)?,
+                            case: None,
+                        })))
+                    }
+                    [left_tag, left_value, right_tag, right_value, case_tag, case_value] => {
+                        if *left_tag != constants::ST2_RF_BATTERY_CHANNEL_LEFT {
+                            return Err(ProtocolError::UnknownWireValue {
+                                field: field::ST2_RF_BATTERY_CHANNEL,
+                                value: *left_tag,
+                            });
+                        }
+                        if *right_tag != constants::ST2_RF_BATTERY_CHANNEL_RIGHT {
+                            return Err(ProtocolError::UnknownWireValue {
+                                field: field::ST2_RF_BATTERY_CHANNEL,
+                                value: *right_tag,
+                            });
+                        }
+                        if *case_tag != constants::GAIA_BATTERY_ID_CASE {
+                            return Err(ProtocolError::UnknownWireValue {
+                                field: field::ST2_RF_BATTERY_CHANNEL,
+                                value: *case_tag,
+                            });
+                        }
+                        Ok(Some(ProtocolEvent::Battery(BatterySnapshot {
+                            left: Self::battery_value(*left_value)?,
+                            right: Self::battery_value(*right_value)?,
+                            case: Some(Self::battery_value(*case_value)?),
+                        })))
+                    }
+                    _ => Err(ProtocolError::InvalidPayloadLength {
                         feature: *feature,
                         command: *command,
                         expected: 4,
                         actual: payload.len(),
-                    });
-                };
-                if *left_tag != constants::ST2_RF_BATTERY_CHANNEL_LEFT {
-                    return Err(ProtocolError::UnknownWireValue {
-                        field: field::ST2_RF_BATTERY_CHANNEL,
-                        value: *left_tag,
-                    });
+                    }),
                 }
-                if *right_tag != constants::ST2_RF_BATTERY_CHANNEL_RIGHT {
-                    return Err(ProtocolError::UnknownWireValue {
-                        field: field::ST2_RF_BATTERY_CHANNEL,
-                        value: *right_tag,
-                    });
-                }
-                Ok(Some(ProtocolEvent::Battery(BatterySnapshot {
-                    left: Self::battery_value(*left_value)?,
-                    right: Self::battery_value(*right_value)?,
-                    case: None,
-                })))
             }
             (constants::ST2_RF_FEATURE_GAIN_REPLY, constants::ST2_RF_CMD_GAIN_READ) => {
                 let [level] = payload else {
@@ -1783,6 +1842,31 @@ impl ProtocolCodec for SpaceTravel2RfcommCodec {
                     });
                 }
                 Ok(Some(ProtocolEvent::PeqReadBack(payload.to_vec())))
+            }
+            // Pudding (`fw 3.5.6`, Issue #2) emits a `0B 06` ACK after `0A 06` PEQ writes.
+            (constants::ST2_RF_FEATURE_PEQ_REPLY, constants::GAIA_CMD_PEQ_WRITE) => {
+                Ok(Some(ProtocolEvent::Acknowledged))
+            }
+            // Pudding ANC V2 reply (`41 03` / `41 04 <mode>`).
+            (
+                0x41,
+                constants::GAIA_CMD_ANC_V2_GET_CURRENT_MODE
+                | constants::GAIA_CMD_ANC_V2_SET_CURRENT_MODE,
+            ) => {
+                let [mode_byte] = payload else {
+                    return Err(ProtocolError::InvalidPayloadLength {
+                        feature: *feature,
+                        command: *command,
+                        expected: 1,
+                        actual: payload.len(),
+                    });
+                };
+                let mode = AncV2Mode::from_wire_byte(*mode_byte)?.to_anc_mode();
+                Ok(Some(ProtocolEvent::AncMode(mode)))
+            }
+            // Pudding indicator LED reply (`27 01` / `27 02`).
+            (0x27, constants::GAIA_CMD_LED_GET | constants::GAIA_CMD_LED_SET) => {
+                Ok(Some(ProtocolEvent::Acknowledged))
             }
             (constants::ST2_RF_FEATURE_FIRMWARE_REPLY, constants::ST2_RF_CMD_FIRMWARE_REPLY) => {
                 if payload.is_empty() {

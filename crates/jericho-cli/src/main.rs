@@ -15,8 +15,8 @@ use std::time::Duration;
 
 use clap::{Parser, Subcommand, ValueEnum};
 use jericho_core::codec::{
-    AncMode, BudBattery, GaiaAncPath, GaiaV3BleCodec, GaiaV4RfcommCodec, GainLevel,
-    Moondrop9EcaCodec, ProtocolCodec, ProtocolEvent, SpaceTravel2RfcommCodec,
+    AncMode, BudBattery, GaiaV3BleCodec, GaiaV4RfcommCodec, GainLevel, Moondrop9EcaCodec,
+    ProtocolCodec, ProtocolEvent, SpaceTravel2RfcommCodec,
 };
 use jericho_core::constants;
 use jericho_core::fit::fit_composite_to_hardware_bands;
@@ -266,8 +266,9 @@ fn codec_for(profile: DeviceProfile) -> Box<dyn ProtocolCodec> {
         DeviceProfile::SpaceTravel1 => Box::new(GaiaV4RfcommCodec::new()),
         DeviceProfile::SpaceTravel2 => Box::new(Moondrop9EcaCodec::new()),
         DeviceProfile::GoldenAges2 => Box::new(GaiaV3BleCodec::new()),
-        DeviceProfile::Pudding => Box::new(GaiaV3BleCodec::with_anc_path(GaiaAncPath::AncV2)),
-        DeviceProfile::SpaceTravel2Rfcomm => Box::new(SpaceTravel2RfcommCodec::new()),
+        DeviceProfile::SpaceTravel2Rfcomm | DeviceProfile::Pudding => {
+            Box::new(SpaceTravel2RfcommCodec::new())
+        }
     }
 }
 

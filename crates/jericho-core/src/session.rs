@@ -32,8 +32,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::codec::{
-    BatterySnapshot, BudBattery, GaiaAncPath, GaiaV3BleCodec, GaiaV4RfcommCodec,
-    Moondrop9EcaCodec, ProtocolCodec, ProtocolEvent, SpaceTravel2RfcommCodec,
+    BatterySnapshot, BudBattery, GaiaV3BleCodec, GaiaV4RfcommCodec, Moondrop9EcaCodec,
+    ProtocolCodec, ProtocolEvent, SpaceTravel2RfcommCodec,
 };
 use crate::constants;
 use crate::eq::{CompositeEqResult, EqCompositor};
@@ -564,10 +564,7 @@ impl DeviceSession {
             DeviceProfile::SpaceTravel1 => GaiaV4RfcommCodec::new().decode_frame(raw),
             DeviceProfile::SpaceTravel2 => Moondrop9EcaCodec::new().decode_frame(raw),
             DeviceProfile::GoldenAges2 => GaiaV3BleCodec::new().decode_frame(raw),
-            DeviceProfile::Pudding => {
-                GaiaV3BleCodec::with_anc_path(GaiaAncPath::AncV2).decode_frame(raw)
-            }
-            DeviceProfile::SpaceTravel2Rfcomm => {
+            DeviceProfile::SpaceTravel2Rfcomm | DeviceProfile::Pudding => {
                 SpaceTravel2RfcommCodec::new().decode_frame(raw)
             }
         };

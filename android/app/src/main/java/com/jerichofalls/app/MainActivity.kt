@@ -630,7 +630,7 @@ private fun JerichoAppShell(
                 val transport = activeTransport ?: return@SettingsBottomSheet
                 // Safe, read-only verified queries for the active protocol family.
                 val probes = when (activeProfile) {
-                    FfiDeviceProfile.GOLDEN_AGES2, FfiDeviceProfile.PUDDING -> listOf(
+                    FfiDeviceProfile.GOLDEN_AGES2 -> listOf(
                         byteArrayOf(0x00, 0x1D, 0x00, 0x01), // BASIC.GET_SUPPORTED_FEATURES
                         byteArrayOf(0x00, 0x1D, 0x1A, 0x01, 0x01, 0x02, 0x03), // 3-way battery
                         byteArrayOf(0x00, 0x1D, 0x1E, 0x01), // Gain read

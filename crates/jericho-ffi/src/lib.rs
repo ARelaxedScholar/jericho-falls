@@ -21,7 +21,6 @@ use jericho_core::{
     CompositeEqResult, CryptoError, DeviceProfile, DeviceSession as CoreDeviceSession, FilterType,
     GaiaV3BleCodec, GaiaV4RfcommCodec, GainLevel, LinkState, ListenerCalibrationProfile,
     Moondrop9EcaCodec,
-    codec::GaiaAncPath,
     PeqBand, PeqDelta, PeqParseError, PeqProfile, PeqStep, ProtocolCodec, ProtocolError,
     ProtocolEvent, RelayCredentials, SessionEffect, SessionInput, SessionState,
     SpaceTravel2RfcommCodec, Transport, TransportFingerprint, VoiceIntentDecision,
@@ -832,10 +831,7 @@ impl DeviceSession {
             DeviceProfile::SpaceTravel1 => GaiaV4RfcommCodec::new().encode_query_battery()?,
             DeviceProfile::SpaceTravel2 => Moondrop9EcaCodec::new().encode_query_battery()?,
             DeviceProfile::GoldenAges2 => GaiaV3BleCodec::new().encode_query_battery()?,
-            DeviceProfile::Pudding => {
-                GaiaV3BleCodec::with_anc_path(GaiaAncPath::AncV2).encode_query_battery_with_case()
-            }
-            DeviceProfile::SpaceTravel2Rfcomm => {
+            DeviceProfile::SpaceTravel2Rfcomm | DeviceProfile::Pudding => {
                 SpaceTravel2RfcommCodec::new().encode_query_battery()?
             }
         };
@@ -852,8 +848,9 @@ impl DeviceSession {
                 Moondrop9EcaCodec::new().encode_set_anc_mode(core_mode)?
             }
             DeviceProfile::GoldenAges2 => GaiaV3BleCodec::new().encode_set_anc_mode(core_mode)?,
-            DeviceProfile::Pudding => GaiaV3BleCodec::with_anc_path(GaiaAncPath::AncV2)
-                .encode_set_anc_mode(core_mode)?,
+            DeviceProfile::Pudding => {
+                SpaceTravel2RfcommCodec::new().encode_set_anc_v2_rfcomm(core_mode)?
+            }
             DeviceProfile::SpaceTravel2Rfcomm => {
                 SpaceTravel2RfcommCodec::new().encode_set_anc_mode(core_mode)?
             }
@@ -875,10 +872,10 @@ impl DeviceSession {
             })?;
         let frames = match guard.profile() {
             DeviceProfile::SpaceTravel1 => GaiaV4RfcommCodec::new().encode_apply_peq(fitted)?,
-            DeviceProfile::SpaceTravel2 | DeviceProfile::GoldenAges2 | DeviceProfile::Pudding => {
+            DeviceProfile::SpaceTravel2 | DeviceProfile::GoldenAges2 => {
                 Moondrop9EcaCodec::new().encode_apply_peq(fitted)?
             }
-            DeviceProfile::SpaceTravel2Rfcomm => {
+            DeviceProfile::SpaceTravel2Rfcomm | DeviceProfile::Pudding => {
                 SpaceTravel2RfcommCodec::new().encode_apply_peq(fitted)?
             }
         };
@@ -896,10 +893,7 @@ impl DeviceSession {
             DeviceProfile::SpaceTravel1 => GaiaV4RfcommCodec::new().encode_set_gain(core_level)?,
             DeviceProfile::SpaceTravel2 => Moondrop9EcaCodec::new().encode_set_gain(core_level)?,
             DeviceProfile::GoldenAges2 => GaiaV3BleCodec::new().encode_set_gain(core_level)?,
-            DeviceProfile::Pudding => {
-                GaiaV3BleCodec::with_anc_path(GaiaAncPath::AncV2).encode_set_gain(core_level)?
-            }
-            DeviceProfile::SpaceTravel2Rfcomm => {
+            DeviceProfile::SpaceTravel2Rfcomm | DeviceProfile::Pudding => {
                 SpaceTravel2RfcommCodec::new().encode_set_gain(core_level)?
             }
         };
@@ -910,10 +904,10 @@ impl DeviceSession {
     pub fn encode_query_gain(&self) -> Result<Vec<u8>, JerichoError> {
         let guard = self.inner.read().map_err(|_| JerichoError::LockPoisoned)?;
         let frame = match guard.profile() {
-            DeviceProfile::SpaceTravel2Rfcomm => SpaceTravel2RfcommCodec::new().encode_query_gain()?,
-            DeviceProfile::GoldenAges2 | DeviceProfile::Pudding => {
-                GaiaV3BleCodec::new().encode_query_gain()
+            DeviceProfile::SpaceTravel2Rfcomm | DeviceProfile::Pudding => {
+                SpaceTravel2RfcommCodec::new().encode_query_gain()?
             }
+            DeviceProfile::GoldenAges2 => GaiaV3BleCodec::new().encode_query_gain(),
             DeviceProfile::SpaceTravel1 | DeviceProfile::SpaceTravel2 => {
                 return Err(ProtocolError::unverified(jericho_core::constants::field::COMMAND_ID).into());
             }
@@ -925,13 +919,12 @@ impl DeviceSession {
     pub fn encode_query_firmware(&self) -> Result<Vec<u8>, JerichoError> {
         let guard = self.inner.read().map_err(|_| JerichoError::LockPoisoned)?;
         let frame = match guard.profile() {
-            DeviceProfile::SpaceTravel2Rfcomm => {
+            DeviceProfile::SpaceTravel2Rfcomm | DeviceProfile::Pudding => {
                 SpaceTravel2RfcommCodec::new().encode_query_firmware()?
             }
             DeviceProfile::SpaceTravel1
             | DeviceProfile::SpaceTravel2
-            | DeviceProfile::GoldenAges2
-            | DeviceProfile::Pudding => {
+            | DeviceProfile::GoldenAges2 => {
                 return Err(ProtocolError::unverified(jericho_core::constants::field::COMMAND_ID).into());
             }
         };
@@ -942,13 +935,12 @@ impl DeviceSession {
     pub fn encode_query_multipoint(&self) -> Result<Vec<u8>, JerichoError> {
         let guard = self.inner.read().map_err(|_| JerichoError::LockPoisoned)?;
         let frame = match guard.profile() {
-            DeviceProfile::SpaceTravel2Rfcomm => {
+            DeviceProfile::SpaceTravel2Rfcomm | DeviceProfile::Pudding => {
                 SpaceTravel2RfcommCodec::new().encode_query_multipoint()?
             }
             DeviceProfile::SpaceTravel1
             | DeviceProfile::SpaceTravel2
-            | DeviceProfile::GoldenAges2
-            | DeviceProfile::Pudding => {
+            | DeviceProfile::GoldenAges2 => {
                 return Err(
                     ProtocolError::unverified(jericho_core::constants::field::ST2_RF_MULTIPOINT)
                         .into(),
@@ -962,13 +954,12 @@ impl DeviceSession {
     pub fn encode_set_multipoint(&self, enabled: bool) -> Result<Vec<u8>, JerichoError> {
         let guard = self.inner.read().map_err(|_| JerichoError::LockPoisoned)?;
         let frame = match guard.profile() {
-            DeviceProfile::SpaceTravel2Rfcomm => {
+            DeviceProfile::SpaceTravel2Rfcomm | DeviceProfile::Pudding => {
                 SpaceTravel2RfcommCodec::new().encode_set_multipoint(enabled)?
             }
             DeviceProfile::SpaceTravel1
             | DeviceProfile::SpaceTravel2
-            | DeviceProfile::GoldenAges2
-            | DeviceProfile::Pudding => {
+            | DeviceProfile::GoldenAges2 => {
                 return Err(
                     ProtocolError::unverified(jericho_core::constants::field::ST2_RF_MULTIPOINT)
                         .into(),
@@ -978,26 +969,27 @@ impl DeviceSession {
         Ok(frame)
     }
 
-    /// Encode a GAIA `BASIC.GET_SUPPORTED_FEATURES` query (`00 1D 00 01`) for GAIA V3/V4 profiles.
+    /// Encode a GAIA `BASIC.GET_SUPPORTED_FEATURES` query (`00 1D 00 01`) for GAIA BLE profiles.
     pub fn encode_query_supported_features(&self) -> Result<Vec<u8>, JerichoError> {
         let guard = self.inner.read().map_err(|_| JerichoError::LockPoisoned)?;
         match guard.profile() {
-            DeviceProfile::GoldenAges2 | DeviceProfile::Pudding => {
+            DeviceProfile::GoldenAges2 => {
                 Ok(GaiaV3BleCodec::new().encode_query_supported_features())
             }
             DeviceProfile::SpaceTravel1
             | DeviceProfile::SpaceTravel2
-            | DeviceProfile::SpaceTravel2Rfcomm => {
+            | DeviceProfile::SpaceTravel2Rfcomm
+            | DeviceProfile::Pudding => {
                 Err(ProtocolError::unverified(jericho_core::constants::field::COMMAND_ID).into())
             }
         }
     }
 
-    /// Encode a Pudding indicator LED read (`00 1D 26 01`).
+    /// Encode a Pudding indicator LED read (`FF 04 00 00 00 1D 26 01`).
     pub fn encode_query_led(&self) -> Result<Vec<u8>, JerichoError> {
         let guard = self.inner.read().map_err(|_| JerichoError::LockPoisoned)?;
         match guard.profile() {
-            DeviceProfile::Pudding => Ok(GaiaV3BleCodec::with_anc_path(GaiaAncPath::AncV2).encode_query_led()),
+            DeviceProfile::Pudding => Ok(SpaceTravel2RfcommCodec::new().encode_query_led_rfcomm()?),
             DeviceProfile::SpaceTravel1
             | DeviceProfile::SpaceTravel2
             | DeviceProfile::SpaceTravel2Rfcomm
@@ -1007,12 +999,12 @@ impl DeviceSession {
         }
     }
 
-    /// Encode a Pudding indicator LED toggle (`00 1D 26 02 <00|01>`).
+    /// Encode a Pudding indicator LED toggle (`FF 04 00 01 00 1D 26 02 <00|01>`).
     pub fn encode_set_led(&self, enabled: bool) -> Result<Vec<u8>, JerichoError> {
         let guard = self.inner.read().map_err(|_| JerichoError::LockPoisoned)?;
         match guard.profile() {
             DeviceProfile::Pudding => {
-                Ok(GaiaV3BleCodec::with_anc_path(GaiaAncPath::AncV2).encode_set_led(enabled))
+                Ok(SpaceTravel2RfcommCodec::new().encode_set_led_rfcomm(enabled)?)
             }
             DeviceProfile::SpaceTravel1
             | DeviceProfile::SpaceTravel2
