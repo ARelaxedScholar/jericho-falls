@@ -172,6 +172,7 @@ private fun JerichoAppShell(
     var currentGain by remember { mutableStateOf(FfiGainLevel.MEDIUM) }
     var currentAncMode by remember { mutableStateOf(FfiAncMode.OFF) }
     var multipointEnabled by remember { mutableStateOf<Boolean?>(null) }
+    var ledEnabled by remember { mutableStateOf(true) }
     var firmwareVersion by remember { mutableStateOf<String?>(null) }
 
     val btAdapter = remember {
@@ -334,12 +335,14 @@ private fun JerichoAppShell(
                     isConnected = true
                     isConnecting = false
                     connectionStatus = "Connected"
-                    // Sync real hardware state on connect (battery, gain, multipoint, firmware).
+                    // Sync real hardware state on connect (capabilities, battery, gain, multipoint, LED, firmware).
                     scope.launch(Dispatchers.IO) {
                         val initFrames = listOfNotNull(
+                            runCatching { session.encodeQuerySupportedFeatures() }.getOrNull(),
                             runCatching { session.encodeQueryBattery() }.getOrNull(),
                             runCatching { session.encodeQueryGain() }.getOrNull(),
                             runCatching { session.encodeQueryMultipoint() }.getOrNull(),
+                            runCatching { session.encodeQueryLed() }.getOrNull(),
                             runCatching { session.encodeQueryFirmware() }.getOrNull(),
                         )
                         for (frame in initFrames) {
@@ -531,6 +534,16 @@ private fun JerichoAppShell(
                                     runCatching { session.encodeQueryMultipoint() }
                                         .onSuccess { query -> transport.send(query) }
                                 }
+                            }
+                    },
+                    showLedToggle = activeProfile == FfiDeviceProfile.PUDDING,
+                    ledEnabled = ledEnabled,
+                    onSetLed = { enabled: Boolean ->
+                        ledEnabled = enabled
+                        val transport = activeTransport ?: return@DashboardScreen
+                        runCatching { session.encodeSetLed(enabled) }
+                            .onSuccess { frame ->
+                                scope.launch(Dispatchers.IO) { transport.send(frame) }
                             }
                     },
                     onQuickSelectPreset = { preset ->

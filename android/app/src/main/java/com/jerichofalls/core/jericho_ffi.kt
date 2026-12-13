@@ -769,11 +769,17 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_jericho_ffi_checksum_method_devicesession_encode_query_gain(
     ): Int
+    external fun uniffi_jericho_ffi_checksum_method_devicesession_encode_query_led(
+    ): Int
     external fun uniffi_jericho_ffi_checksum_method_devicesession_encode_query_multipoint(
+    ): Int
+    external fun uniffi_jericho_ffi_checksum_method_devicesession_encode_query_supported_features(
     ): Int
     external fun uniffi_jericho_ffi_checksum_method_devicesession_encode_set_anc_mode(
     ): Int
     external fun uniffi_jericho_ffi_checksum_method_devicesession_encode_set_gain(
+    ): Int
+    external fun uniffi_jericho_ffi_checksum_method_devicesession_encode_set_led(
     ): Int
     external fun uniffi_jericho_ffi_checksum_method_devicesession_encode_set_multipoint(
     ): Int
@@ -846,11 +852,17 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_jericho_ffi_fn_method_devicesession_encode_query_gain(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
+    external fun uniffi_jericho_ffi_fn_method_devicesession_encode_query_led(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
     external fun uniffi_jericho_ffi_fn_method_devicesession_encode_query_multipoint(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_jericho_ffi_fn_method_devicesession_encode_query_supported_features(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_jericho_ffi_fn_method_devicesession_encode_set_anc_mode(`ptr`: Long,`mode`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_jericho_ffi_fn_method_devicesession_encode_set_gain(`ptr`: Long,`level`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_jericho_ffi_fn_method_devicesession_encode_set_led(`ptr`: Long,`enabled`: Byte,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_jericho_ffi_fn_method_devicesession_encode_set_multipoint(`ptr`: Long,`enabled`: Byte,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
@@ -1067,13 +1079,22 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_jericho_ffi_checksum_method_devicesession_encode_query_gain() and 0xFFFF) != 21425) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_jericho_ffi_checksum_method_devicesession_encode_query_led() and 0xFFFF) != 9016) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_jericho_ffi_checksum_method_devicesession_encode_query_multipoint() and 0xFFFF) != 29656) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_jericho_ffi_checksum_method_devicesession_encode_query_supported_features() and 0xFFFF) != 22896) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_jericho_ffi_checksum_method_devicesession_encode_set_anc_mode() and 0xFFFF) != 49992) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_jericho_ffi_checksum_method_devicesession_encode_set_gain() and 0xFFFF) != 6273) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_jericho_ffi_checksum_method_devicesession_encode_set_led() and 0xFFFF) != 10757) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_jericho_ffi_checksum_method_devicesession_encode_set_multipoint() and 0xFFFF) != 32360) {
@@ -1617,9 +1638,19 @@ public interface DeviceSessionInterface {
     fun `encodeQueryGain`(): kotlin.ByteArray
     
     /**
+     * Encode a Pudding indicator LED read (`00 1D 26 01`).
+     */
+    fun `encodeQueryLed`(): kotlin.ByteArray
+    
+    /**
      * Encode a multipoint (dual-device) read frame (`28 01`) for this session's active device profile.
      */
     fun `encodeQueryMultipoint`(): kotlin.ByteArray
+    
+    /**
+     * Encode a GAIA `BASIC.GET_SUPPORTED_FEATURES` query (`00 1D 00 01`) for GAIA V3/V4 profiles.
+     */
+    fun `encodeQuerySupportedFeatures`(): kotlin.ByteArray
     
     /**
      * Encode an ANC mode write frame for this session's active device profile.
@@ -1630,6 +1661,11 @@ public interface DeviceSessionInterface {
      * Encode a hardware gain write frame for this session's active device profile.
      */
     fun `encodeSetGain`(`level`: FfiGainLevel): kotlin.ByteArray
+    
+    /**
+     * Encode a Pudding indicator LED toggle (`00 1D 26 02 <00|01>`).
+     */
+    fun `encodeSetLed`(`enabled`: kotlin.Boolean): kotlin.ByteArray
     
     /**
      * Encode a multipoint (dual-device) toggle write frame (`28 02 <00|01>`).
@@ -1955,6 +1991,23 @@ open class DeviceSession: Disposable, AutoCloseable, DeviceSessionInterface
 
     
     /**
+     * Encode a Pudding indicator LED read (`00 1D 26 01`).
+     */
+    @Throws(JerichoException::class)override fun `encodeQueryLed`(): kotlin.ByteArray {
+            return FfiConverterByteArray.lift(
+    callWithHandle {
+    uniffiRustCallWithError(JerichoException) { _status ->
+    UniffiLib.uniffi_jericho_ffi_fn_method_devicesession_encode_query_led(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
      * Encode a multipoint (dual-device) read frame (`28 01`) for this session's active device profile.
      */
     @Throws(JerichoException::class)override fun `encodeQueryMultipoint`(): kotlin.ByteArray {
@@ -1962,6 +2015,23 @@ open class DeviceSession: Disposable, AutoCloseable, DeviceSessionInterface
     callWithHandle {
     uniffiRustCallWithError(JerichoException) { _status ->
     UniffiLib.uniffi_jericho_ffi_fn_method_devicesession_encode_query_multipoint(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Encode a GAIA `BASIC.GET_SUPPORTED_FEATURES` query (`00 1D 00 01`) for GAIA V3/V4 profiles.
+     */
+    @Throws(JerichoException::class)override fun `encodeQuerySupportedFeatures`(): kotlin.ByteArray {
+            return FfiConverterByteArray.lift(
+    callWithHandle {
+    uniffiRustCallWithError(JerichoException) { _status ->
+    UniffiLib.uniffi_jericho_ffi_fn_method_devicesession_encode_query_supported_features(
         it,
         _status)
 }
@@ -2000,6 +2070,24 @@ open class DeviceSession: Disposable, AutoCloseable, DeviceSessionInterface
         it,
         
         FfiConverterTypeFfiGainLevel.lower(`level`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Encode a Pudding indicator LED toggle (`00 1D 26 02 <00|01>`).
+     */
+    @Throws(JerichoException::class)override fun `encodeSetLed`(`enabled`: kotlin.Boolean): kotlin.ByteArray {
+            return FfiConverterByteArray.lift(
+    callWithHandle {
+    uniffiRustCallWithError(JerichoException) { _status ->
+    UniffiLib.uniffi_jericho_ffi_fn_method_devicesession_encode_set_led(
+        it,
+        
+        FfiConverterBoolean.lower(`enabled`),_status)
 }
     }
     )

@@ -7,8 +7,12 @@ import android.bluetooth.BluetoothGattCallback
 import android.bluetooth.BluetoothGattCharacteristic
 import android.bluetooth.BluetoothGattDescriptor
 import android.bluetooth.BluetoothProfile
+import android.bluetooth.le.ScanCallback
+import android.bluetooth.le.ScanResult
+import android.bluetooth.le.ScanSettings
 import android.content.Context
 import android.os.Build
+import android.os.ParcelUuid
 import com.jerichofalls.core.FfiTransport
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -20,6 +24,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.UUID
 
 /**
@@ -54,12 +59,26 @@ class BleGattTransport(
 
         private const val REQUESTED_MTU = 517
         private const val OP_TIMEOUT_MS = 5_000L
+        private const val LE_SCAN_TIMEOUT_MS = 4_500L
+
+        private val MOONDROP_BLE_NAME_HINTS = listOf(
+            "moondrop",
+            "golden ages",
+            "ga2",
+            "space travel",
+            "梦回",
+        )
     }
 
     override val kind: FfiTransport = FfiTransport.BLE_GATT
 
     private val _events = MutableSharedFlow<TransportEvent>(extraBufferCapacity = 64)
     override val events: SharedFlow<TransportEvent> = _events.asSharedFlow()
+
+    @Volatile
+    private var cachedLeAddress: String? = null
+    @Volatile
+    private var handshakeVerified: Boolean = false
 
     private sealed interface GattOp {
         val result: CompletableDeferred<Result<Unit>>
@@ -95,10 +114,15 @@ class BleGattTransport(
     @SuppressLint("MissingPermission")
     override suspend fun connect(address: String) = withContext(Dispatchers.IO) {
         disconnect()
+        handshakeVerified = false
         _events.emit(TransportEvent.Connecting(kind))
 
+        // Golden Ages 2 & Bluetrum dual-mode buds advertise GATT on a separate
+        // LE random address rather than the bonded Classic PUBLIC MAC. Prefer a
+        // cached or freshly scanned LE address, falling back to `address`.
+        val targetAddress = cachedLeAddress ?: scanForMoondropLeAddress() ?: address
         val device = try {
-            adapter.getRemoteDevice(address)
+            adapter.getRemoteDevice(targetAddress)
         } catch (_: IllegalArgumentException) {
             _events.emit(TransportEvent.Disconnected(kind, status = -1))
             return@withContext
@@ -110,6 +134,55 @@ class BleGattTransport(
             gattCallback,
             android.bluetooth.BluetoothDevice.TRANSPORT_LE,
         )
+    }
+
+    /**
+     * Short bounded BLE scan to discover a dual-mode Moondrop earbud's random LE
+     * address (advertising GAIA `00001100`, Bluetrum `9ECA0000`, or a Moondrop name).
+     */
+    @SuppressLint("MissingPermission")
+    private suspend fun scanForMoondropLeAddress(): String? {
+        val scanner = adapter.bluetoothLeScanner ?: return null
+        val found = CompletableDeferred<String?>()
+        val gaiaParcel = ParcelUuid(GAIA_BLE_SERVICE_UUID)
+        val ecaParcel = ParcelUuid(ECA_SERVICE_UUID)
+
+        val callback = object : ScanCallback() {
+            override fun onScanResult(callbackType: Int, result: ScanResult) {
+                val record = result.scanRecord
+                val uuids = record?.serviceUuids.orEmpty()
+                val matchesUuid = uuids.any { u ->
+                    u == gaiaParcel || u == ecaParcel ||
+                        u.uuid.toString().uppercase().startsWith(MOONDROP_SERVICE_PREFIX)
+                }
+                val advName = (record?.deviceName ?: result.device?.name).orEmpty().lowercase()
+                val matchesName = MOONDROP_BLE_NAME_HINTS.any { hint -> hint in advName }
+                if (matchesUuid || matchesName) {
+                    val addr = result.device?.address
+                    if (!addr.isNullOrBlank()) {
+                        cachedLeAddress = addr
+                        found.complete(addr)
+                    }
+                }
+            }
+
+            override fun onScanFailed(errorCode: Int) {
+                found.complete(null)
+            }
+        }
+
+        val settings = ScanSettings.Builder()
+            .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
+            .build()
+
+        return try {
+            scanner.startScan(null, settings, callback)
+            withTimeoutOrNull(LE_SCAN_TIMEOUT_MS) { found.await() }
+        } catch (_: Throwable) {
+            null
+        } finally {
+            runCatching { scanner.stopScan(callback) }
+        }
     }
 
     override suspend fun send(frame: ByteArray): Result<Unit> {
@@ -244,6 +317,12 @@ class BleGattTransport(
                     if (this@BleGattTransport.gatt === gatt) {
                         this@BleGattTransport.gatt = null
                     }
+                    // If the LE address failed before handshake verification, evict it so the
+                    // next reconnect rescans for a rotated random address.
+                    if (!handshakeVerified) {
+                        cachedLeAddress = null
+                    }
+                    handshakeVerified = false
                     // Forward exact status (e.g. status == 0 for clean pre-handshake disconnect).
                     _events.tryEmit(TransportEvent.Disconnected(kind, status = status))
                 }
@@ -286,6 +365,7 @@ class BleGattTransport(
                         opQueue.send(GattOp.EnableNotifications(notifyChar))
                     }
                 }
+                handshakeVerified = true
             }
 
             _events.tryEmit(

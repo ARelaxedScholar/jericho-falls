@@ -977,6 +977,51 @@ impl DeviceSession {
         };
         Ok(frame)
     }
+
+    /// Encode a GAIA `BASIC.GET_SUPPORTED_FEATURES` query (`00 1D 00 01`) for GAIA V3/V4 profiles.
+    pub fn encode_query_supported_features(&self) -> Result<Vec<u8>, JerichoError> {
+        let guard = self.inner.read().map_err(|_| JerichoError::LockPoisoned)?;
+        match guard.profile() {
+            DeviceProfile::GoldenAges2 | DeviceProfile::Pudding => {
+                Ok(GaiaV3BleCodec::new().encode_query_supported_features())
+            }
+            DeviceProfile::SpaceTravel1
+            | DeviceProfile::SpaceTravel2
+            | DeviceProfile::SpaceTravel2Rfcomm => {
+                Err(ProtocolError::unverified(jericho_core::constants::field::COMMAND_ID).into())
+            }
+        }
+    }
+
+    /// Encode a Pudding indicator LED read (`00 1D 26 01`).
+    pub fn encode_query_led(&self) -> Result<Vec<u8>, JerichoError> {
+        let guard = self.inner.read().map_err(|_| JerichoError::LockPoisoned)?;
+        match guard.profile() {
+            DeviceProfile::Pudding => Ok(GaiaV3BleCodec::with_anc_path(GaiaAncPath::AncV2).encode_query_led()),
+            DeviceProfile::SpaceTravel1
+            | DeviceProfile::SpaceTravel2
+            | DeviceProfile::SpaceTravel2Rfcomm
+            | DeviceProfile::GoldenAges2 => {
+                Err(ProtocolError::unverified(jericho_core::constants::field::COMMAND_ID).into())
+            }
+        }
+    }
+
+    /// Encode a Pudding indicator LED toggle (`00 1D 26 02 <00|01>`).
+    pub fn encode_set_led(&self, enabled: bool) -> Result<Vec<u8>, JerichoError> {
+        let guard = self.inner.read().map_err(|_| JerichoError::LockPoisoned)?;
+        match guard.profile() {
+            DeviceProfile::Pudding => {
+                Ok(GaiaV3BleCodec::with_anc_path(GaiaAncPath::AncV2).encode_set_led(enabled))
+            }
+            DeviceProfile::SpaceTravel1
+            | DeviceProfile::SpaceTravel2
+            | DeviceProfile::SpaceTravel2Rfcomm
+            | DeviceProfile::GoldenAges2 => {
+                Err(ProtocolError::unverified(jericho_core::constants::field::COMMAND_ID).into())
+            }
+        }
+    }
 }
 
 /// Route a discovered service/SDP fingerprint to a [`FfiDeviceProfile`].

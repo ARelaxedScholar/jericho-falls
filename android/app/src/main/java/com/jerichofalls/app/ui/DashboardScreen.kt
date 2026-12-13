@@ -103,6 +103,9 @@ fun DashboardScreen(
     onSetAnc: (FfiAncMode) -> Unit,
     onSetGain: (FfiGainLevel) -> Unit,
     onSetMultipoint: (Boolean) -> Unit,
+    showLedToggle: Boolean = false,
+    ledEnabled: Boolean = true,
+    onSetLed: (Boolean) -> Unit = {},
     onQuickSelectPreset: (SavedPeqPreset) -> Unit,
     onOpenCalibration: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -248,7 +251,7 @@ fun DashboardScreen(
 
         val hardwareAlpha = if (isConnected) 1f else 0.42f
 
-        // Visual Left / Right Battery Ring Cards.
+        // Visual Left / Right (/ Case on 3-way devices like Pudding) Battery Ring Cards.
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -265,6 +268,13 @@ fun DashboardScreen(
                 battery = sessionState.rightBattery,
                 modifier = Modifier.weight(1f),
             )
+            sessionState.caseBattery?.let { caseBat ->
+                BatteryRingCard(
+                    side = "Case",
+                    battery = caseBat,
+                    modifier = Modifier.weight(1f),
+                )
+            }
         }
 
         // Noise Control Segmented Card.
@@ -380,6 +390,46 @@ fun DashboardScreen(
                     enabled = isConnected,
                     onCheckedChange = onSetMultipoint,
                 )
+            }
+        }
+
+        if (showLedToggle) {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .alpha(hardwareAlpha),
+                shape = style.cardShape,
+                border = cardBorder,
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                ),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = formatSectionLabel("Indicator LED", style),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Medium,
+                        )
+                        Text(
+                            text = if (ledEnabled) "Earbud status LED enabled." else "Earbud status LED off.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Switch(
+                        checked = ledEnabled,
+                        enabled = isConnected,
+                        onCheckedChange = onSetLed,
+                    )
+                }
             }
         }
 
