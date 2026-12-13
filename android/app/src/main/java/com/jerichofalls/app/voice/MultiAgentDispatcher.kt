@@ -109,7 +109,7 @@ object MultiAgentDispatcher {
                 if (url.isNullOrBlank()) {
                     "No call endpoint configured for ${decision.displayName}."
                 } else {
-                    postWebhook(url, target.bearerToken, "call", decision.displayName, transcript)
+                    postWebhook(url, target?.bearerToken.orEmpty(), "call", decision.displayName, transcript)
                 }
             }
             is FfiVoiceIntentDecision.MessageAgent -> {
@@ -118,7 +118,7 @@ object MultiAgentDispatcher {
                 if (url.isNullOrBlank()) {
                     "No message endpoint configured for ${decision.displayName}."
                 } else {
-                    postWebhook(url, target.bearerToken, "message", decision.displayName, decision.message)
+                    postWebhook(url, target?.bearerToken.orEmpty(), "message", decision.displayName, decision.message)
                 }
             }
             is FfiVoiceIntentDecision.SetAnc -> "Routed hardware ANC -> ${decision.mode}"
