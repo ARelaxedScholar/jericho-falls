@@ -88,8 +88,12 @@ impl DeviceProfile {
 
     /// Hardware PEQ band cap.
     ///
-    /// §4.2 locks five bands for Space Travel Gen 1, Space Travel 2 Classic
-    /// SPP/RFCOMM (`fw 1.6.0`), and Moondrop Pudding (`fw 3.5.6`, Issue #2).
+    /// §4.2 records a 5-band (39-byte) block accepted and read back from Space
+    /// Travel Gen 1, Space Travel 2 Classic SPP/RFCOMM (`fw 1.6.0`) and Moondrop
+    /// Pudding (`fw 3.5.6`, Issue #2). That is a verified *accepted width*, not a
+    /// verified ceiling: the Pudding read-back echoed our own write, so a wider
+    /// block remains untested. Emitting 5 is the fail-closed choice until the
+    /// Auto-Mapper `PEQ_0_9` probe returns a wider block.
     /// BLE GATT packing on `9ECA0000` remains `[VERIFY]`, hence `None`.
     #[must_use]
     pub const fn peq_band_count(self) -> Option<u8> {

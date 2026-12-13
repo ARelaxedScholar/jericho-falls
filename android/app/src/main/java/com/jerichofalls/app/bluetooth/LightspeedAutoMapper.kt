@@ -41,6 +41,25 @@ object LightspeedAutoMapper {
                 bleAdvertisedUuids.forEach { appendLine("- `$it`") }
                 appendLine()
             }
+            // Decoded PEQ shape first: a 39-byte block is 5 bands, a 74-byte block
+            // is 10. This is the only reliable way to learn the hardware band
+            // count without trusting what we ourselves wrote.
+            val peqLines = exchanges
+                .filter { it.label.startsWith("PEQ_") }
+                .flatMap { ex -> ex.rxHexFrames.mapNotNull { parsePeqReply(ex.label, it) } }
+            if (peqLines.isNotEmpty()) {
+                appendLine("### PEQ Band Map (read-only)")
+                peqLines.forEach { appendLine("- $it") }
+                val bands = exchanges
+                    .filter { it.label.startsWith("PEQ_") }
+                    .flatMap { ex -> ex.rxHexFrames.mapNotNull { peqBandCount(it) } }
+                    .maxOrNull()
+                if (bands != null) {
+                    appendLine()
+                    appendLine("Highest band count reported by hardware: **$bands**.")
+                }
+                appendLine()
+            }
             appendLine("### Lightspeed Probe (TX -> RX)")
             if (exchanges.isEmpty()) {
                 appendLine("_Not connected during probe._")
@@ -232,3 +251,60 @@ object LightspeedAutoMapper {
     private fun ByteArray.toSpacedHex(): String =
         joinToString(" ") { b -> "%02X".format(b.toInt() and 0xFF) }
 }
+
+/** Bytes per packed hardware band (`PROTOCOL_VECTORS.md` §4.2). */
+private const val PEQ_BAND_BYTES = 7
+
+/** Header / band-range / preamp prefix in the PEQ block (§4.2). */
+private const val PEQ_BLOCK_HEADER_LEN = 4
+
+private const val PEQ_REPLY_FEATURE = 0x0B
+private const val PEQ_REPLY_COMMAND = 0x05
+
+/**
+ * Extract the PEQ block payload from a raw `0B 05` reply frame.
+ *
+ * Handles both envelopes (RFCOMM `FF 04 .. 1D 0B 05 <block>` and BLE
+ * `00 1D 0B 05 <block>`) by locating the `0B 05` opcode pair. Returns
+ * `null` when the frame carries no PEQ read reply.
+ */
+private fun peqReplyPayload(rxHex: String): List<Int>? {
+    val bytes = rxHex.trim().split(' ').mapNotNull { it.toIntOrNull(16) }
+    val idx = bytes.indices.firstOrNull { i ->
+        i + 1 < bytes.size &&
+            bytes[i] == PEQ_REPLY_FEATURE &&
+            bytes[i + 1] == PEQ_REPLY_COMMAND
+    } ?: return null
+    return bytes.drop(idx + 2)
+}
+
+/** Band count implied by a PEQ read reply, or `null` if the length doesn't fit. */
+private fun peqBandCount(rxHex: String): Int? {
+    val payload = peqReplyPayload(rxHex) ?: return null
+    val body = payload.size - PEQ_BLOCK_HEADER_LEN
+    if (body <= 0 || body % PEQ_BAND_BYTES != 0) return null
+    return body / PEQ_BAND_BYTES
+}
+
+/** Human-readable summary of one PEQ read reply for the probe report. */
+private fun parsePeqReply(label: String, rxHex: String): String? {
+    val payload = peqReplyPayload(rxHex) ?: return null
+    if (payload.size < PEQ_BLOCK_HEADER_LEN) {
+        return "$label: ${payload.size}-byte reply (too short for a PEQ block)"
+    }
+    val start = payload[0]
+    val end = payload[1]
+    val body = payload.size - PEQ_BLOCK_HEADER_LEN
+    val bands = peqBandCount(rxHex)
+    return buildString {
+        append(label).append(": ").append(payload.size).append("-byte block, header ")
+        append("%02X..%02X".format(start, end))
+        if (bands != null) {
+            append(" -> ").append(bands).append(" bands")
+        } else {
+            append(" -> ").append(body).append(" body bytes (not a multiple of ")
+            append(PEQ_BAND_BYTES).append(")")
+        }
+    }
+}
+

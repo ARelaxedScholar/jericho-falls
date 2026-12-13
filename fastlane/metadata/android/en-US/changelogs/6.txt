@@ -1,0 +1,3 @@
+- Auto-Map probe now decodes the earbuds' PEQ read replies and reports the actual hardware band count, so 5-band vs 10-band hardware can be settled by tapping the button once
+- Probe report leads with the decoded PEQ band map, so it survives report truncation
+- Corrected internal protocol notes: a 5-band PEQ block is the verified accepted width, not a proven ceiling

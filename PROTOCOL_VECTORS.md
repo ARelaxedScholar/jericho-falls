@@ -360,6 +360,21 @@ Total = 4 + (5 * 7) = 39 bytes
 | `4 + (i * 7) + 3..4` | `2 B` | `BAND[i].GAIN_DB` | `i16` fixed-point (e.g., `(gain_db * 100.0).round() as i16` or `* 10.0`) — confirm scale & endianness | `[VERIFY]` |
 | `4 + (i * 7) + 5..6` | `2 B` | `BAND[i].Q_FACTOR` | `u16` fixed-point (e.g., `(q * 100.0).round() as u16` or `* 1000.0`) — confirm scale & endianness | `[VERIFY]` |
 
+**Band-count evidence status — `[VERIFIED]` accepted packing, `[VERIFY]` ceiling.**
+The only block width ever exercised is 5 bands. A 39-byte block (header `00 04`,
+i.e. bands `0..4`) has been written to and read back from a live Moondrop Pudding
+(`fw 3.5.6`, Issue #2), which proves the hardware **accepts and stores** a 5-band
+curve. It does **not** prove the hardware rejects a 10-band one: that read-back
+followed our own write, so it can only echo what we sent.
+The Lightspeed Auto-Mapper therefore asks three read-only questions —
+`0A 05 00 04`, `0A 05 05 09`, and `0A 05 00 09` — and decodes the reply length:
+39 bytes ⇒ 5 bands, 74 bytes ⇒ 10 bands. Until such a capture is recorded, no
+profile may emit a payload wider than 39 bytes and `peq_band_count()` stays `5`.
+External notes do not settle it either: `FxxkMoondrop/ADAPTATION.md` documents a
+9ECA per-point PEQ API (`GET_PEQ_CONFIG` / `GET_PEQ_POINT` / `SET_PEQ_POINT` /
+`COMMIT_PEQ`) without a band count and marks that client unverified on hardware,
+and `PuddingPods` contains no EQ section at all.
+
 ---
 
 ## 5. Golden Hex Test Vectors (`cargo test` Fixtures)
