@@ -29,21 +29,37 @@ import com.jerichofalls.core.FfiBudBattery
 import com.jerichofalls.core.FfiGainLevel
 import com.jerichofalls.core.FfiListenerCalibrationProfile
 import com.jerichofalls.core.FfiSessionInput
+import com.jerichofalls.core.FfiSessionState
+
+data class BondedDeviceItem(
+    val name: String,
+    val address: String,
+)
 
 /**
  * Daily-Driver Dashboard (`SPEC.md` §5.1):
+ * - Paired Bluetooth device picker with live Classic RFCOMM connection.
  * - Single-bud battery readout rendering "In Case" / "Offline" (never `0%`).
- * - Non-blocking Ear Calibration invite banner.
- * - ANC mode switcher, Gain selector, and Spatial Audio toggle (30° default).
+ * - Live ANC mode switcher, Hardware Gain selector, and Spatial Audio toggle.
  */
 @Composable
 fun DashboardScreen(
     session: DeviceSession,
+    sessionState: FfiSessionState,
+    connectionStatus: String,
+    hasBtPermission: Boolean,
+    bondedDevices: List<BondedDeviceItem>,
     activeListener: FfiListenerCalibrationProfile?,
+    onRequestPermissions: () -> Unit,
+    onRefreshDevices: () -> Unit,
+    onConnectDevice: (String) -> Unit,
+    onQueryBattery: () -> Unit,
+    onSetAnc: (FfiAncMode) -> Unit,
+    onSetGain: (FfiGainLevel) -> Unit,
+    onStateChanged: () -> Unit,
     onOpenCalibration: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var sessionState by remember { mutableStateOf(session.currentState()) }
     var selectedAnc by remember { mutableStateOf(FfiAncMode.OFF) }
     var selectedGain by remember { mutableStateOf(FfiGainLevel.MEDIUM) }
 
@@ -59,7 +75,57 @@ fun DashboardScreen(
             style = MaterialTheme.typography.headlineSmall,
         )
 
-        // Non-blocking first-open Ear Calibration banner (SPEC §5.1 / Milestone 4).
+        // Connection & Paired Device Card.
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("Earbuds Connection", style = MaterialTheme.typography.titleMedium)
+                    OutlinedButton(onClick = onRefreshDevices) {
+                        Text("Refresh")
+                    }
+                }
+                Text(text = connectionStatus, style = MaterialTheme.typography.bodySmall)
+
+                if (!hasBtPermission) {
+                    Button(
+                        onClick = onRequestPermissions,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("Grant Bluetooth Permission")
+                    }
+                } else if (bondedDevices.isEmpty()) {
+                    Text(
+                        text = "No paired Bluetooth devices found. Pair your Space Travel 2 in Android Bluetooth settings first.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                } else {
+                    bondedDevices.take(5).forEach { device ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(device.name, style = MaterialTheme.typography.bodyMedium)
+                                Text(device.address, style = MaterialTheme.typography.labelSmall)
+                            }
+                            Button(onClick = { onConnectDevice(device.address) }) {
+                                Text("Connect")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Non-blocking first-open Ear Calibration banner (SPEC §5.1).
         if (activeListener == null) {
             Card(modifier = Modifier.fillMaxWidth()) {
                 Row(
@@ -97,7 +163,16 @@ fun DashboardScreen(
                 modifier = Modifier.padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text("Battery", style = MaterialTheme.typography.titleMedium)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("Battery", style = MaterialTheme.typography.titleMedium)
+                    OutlinedButton(onClick = onQueryBattery) {
+                        Text("Read Now")
+                    }
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -112,7 +187,7 @@ fun DashboardScreen(
             }
         }
 
-        // ANC Switcher Card.
+        // ANC Switcher Card (transmits verified ST2 RFCOMM 10 04 commands live).
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(
                 modifier = Modifier.padding(16.dp),
@@ -126,7 +201,10 @@ fun DashboardScreen(
                     FfiAncMode.entries.forEach { mode ->
                         FilterChip(
                             selected = selectedAnc == mode,
-                            onClick = { selectedAnc = mode },
+                            onClick = {
+                                selectedAnc = mode
+                                onSetAnc(mode)
+                            },
                             label = { Text(ancLabel(mode)) },
                         )
                     }
@@ -134,7 +212,7 @@ fun DashboardScreen(
             }
         }
 
-        // Gain Card.
+        // Gain Card (transmits verified ST2 RFCOMM 1E 02 commands live).
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(
                 modifier = Modifier.padding(16.dp),
@@ -148,7 +226,10 @@ fun DashboardScreen(
                     FfiGainLevel.entries.forEach { level ->
                         FilterChip(
                             selected = selectedGain == level,
-                            onClick = { selectedGain = level },
+                            onClick = {
+                                selectedGain = level
+                                onSetGain(level)
+                            },
                             label = { Text(level.name.lowercase().replaceFirstChar(Char::uppercase)) },
                         )
                     }
@@ -185,21 +266,10 @@ fun DashboardScreen(
                                 angleOverride = null,
                             ),
                         )
-                        sessionState = session.currentState()
+                        onStateChanged()
                     },
                 )
             }
-        }
-
-        // Quick session status footer.
-        Button(
-            onClick = { sessionState = session.currentState() },
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Text(
-                "Primary: ${sessionState.primaryTransport.name} | " +
-                    "PEQ Cap: ${sessionState.peqBandCap} bands",
-            )
         }
     }
 }

@@ -759,6 +759,12 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_jericho_ffi_checksum_method_devicesession_current_state(
     ): Int
+    external fun uniffi_jericho_ffi_checksum_method_devicesession_encode_query_battery(
+    ): Int
+    external fun uniffi_jericho_ffi_checksum_method_devicesession_encode_set_anc_mode(
+    ): Int
+    external fun uniffi_jericho_ffi_checksum_method_devicesession_encode_set_gain(
+    ): Int
     external fun uniffi_jericho_ffi_checksum_method_devicesession_export_sanitized_trace(
     ): Int
     external fun uniffi_jericho_ffi_checksum_method_devicesession_on_frame_received(
@@ -813,6 +819,12 @@ internal object UniffiLib {
     external fun uniffi_jericho_ffi_fn_method_devicesession_apply_peq_delta(`ptr`: Long,`delta`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_jericho_ffi_fn_method_devicesession_current_state(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_jericho_ffi_fn_method_devicesession_encode_query_battery(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_jericho_ffi_fn_method_devicesession_encode_set_anc_mode(`ptr`: Long,`mode`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_jericho_ffi_fn_method_devicesession_encode_set_gain(`ptr`: Long,`level`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_jericho_ffi_fn_method_devicesession_export_sanitized_trace(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
@@ -1006,6 +1018,15 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_jericho_ffi_checksum_method_devicesession_current_state() and 0xFFFF) != 27063) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_jericho_ffi_checksum_method_devicesession_encode_query_battery() and 0xFFFF) != 16268) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_jericho_ffi_checksum_method_devicesession_encode_set_anc_mode() and 0xFFFF) != 49992) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_jericho_ffi_checksum_method_devicesession_encode_set_gain() and 0xFFFF) != 6273) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_jericho_ffi_checksum_method_devicesession_export_sanitized_trace() and 0xFFFF) != 519) {
@@ -1512,6 +1533,21 @@ public interface DeviceSessionInterface {
     fun `currentState`(): FfiSessionState
     
     /**
+     * Encode a battery query frame for this session's active device profile.
+     */
+    fun `encodeQueryBattery`(): kotlin.ByteArray
+    
+    /**
+     * Encode an ANC mode write frame for this session's active device profile.
+     */
+    fun `encodeSetAncMode`(`mode`: FfiAncMode): kotlin.ByteArray
+    
+    /**
+     * Encode a hardware gain write frame for this session's active device profile.
+     */
+    fun `encodeSetGain`(`level`: FfiGainLevel): kotlin.ByteArray
+    
+    /**
      * Export a sanitized JSON trace for Protocol Lab diagnostics.
      */
     fun `exportSanitizedTrace`(): kotlin.String
@@ -1723,6 +1759,59 @@ open class DeviceSession: Disposable, AutoCloseable, DeviceSessionInterface
     UniffiLib.uniffi_jericho_ffi_fn_method_devicesession_current_state(
         it,
         _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Encode a battery query frame for this session's active device profile.
+     */
+    @Throws(JerichoException::class)override fun `encodeQueryBattery`(): kotlin.ByteArray {
+            return FfiConverterByteArray.lift(
+    callWithHandle {
+    uniffiRustCallWithError(JerichoException) { _status ->
+    UniffiLib.uniffi_jericho_ffi_fn_method_devicesession_encode_query_battery(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Encode an ANC mode write frame for this session's active device profile.
+     */
+    @Throws(JerichoException::class)override fun `encodeSetAncMode`(`mode`: FfiAncMode): kotlin.ByteArray {
+            return FfiConverterByteArray.lift(
+    callWithHandle {
+    uniffiRustCallWithError(JerichoException) { _status ->
+    UniffiLib.uniffi_jericho_ffi_fn_method_devicesession_encode_set_anc_mode(
+        it,
+        
+        FfiConverterTypeFfiAncMode.lower(`mode`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Encode a hardware gain write frame for this session's active device profile.
+     */
+    @Throws(JerichoException::class)override fun `encodeSetGain`(`level`: FfiGainLevel): kotlin.ByteArray {
+            return FfiConverterByteArray.lift(
+    callWithHandle {
+    uniffiRustCallWithError(JerichoException) { _status ->
+    UniffiLib.uniffi_jericho_ffi_fn_method_devicesession_encode_set_gain(
+        it,
+        
+        FfiConverterTypeFfiGainLevel.lower(`level`),_status)
 }
     }
     )

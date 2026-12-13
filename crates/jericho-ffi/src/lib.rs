@@ -18,10 +18,11 @@ use std::sync::{Arc, RwLock};
 
 use jericho_core::{
     AgentEndpointConfig, AncMode, BudBattery, CalibrationQuizResult, CompositeEqResult,
-    CryptoError, DeviceProfile, DeviceSession as CoreDeviceSession, FilterType, GainLevel,
-    LinkState, ListenerCalibrationProfile, PeqBand, PeqDelta, PeqParseError, PeqProfile, PeqStep,
-    ProtocolError, RelayCredentials, SessionEffect, SessionInput, SessionState, Transport,
-    TransportFingerprint, VoiceIntentDecision,
+    CryptoError, DeviceProfile, DeviceSession as CoreDeviceSession, FilterType,
+    GaiaV4RfcommCodec, GainLevel, LinkState, ListenerCalibrationProfile, Moondrop9EcaCodec,
+    PeqBand, PeqDelta, PeqParseError, PeqProfile, PeqStep, ProtocolCodec, ProtocolError,
+    RelayCredentials, SessionEffect, SessionInput, SessionState, SpaceTravel2RfcommCodec,
+    Transport, TransportFingerprint, VoiceIntentDecision,
 };
 use thiserror::Error;
 
@@ -722,6 +723,53 @@ impl DeviceSession {
     pub fn export_sanitized_trace(&self) -> Result<String, JerichoError> {
         let guard = self.inner.read().map_err(|_| JerichoError::LockPoisoned)?;
         Ok(guard.export_sanitized_trace())
+    }
+
+    /// Encode a battery query frame for this session's active device profile.
+    pub fn encode_query_battery(&self) -> Result<Vec<u8>, JerichoError> {
+        let guard = self.inner.read().map_err(|_| JerichoError::LockPoisoned)?;
+        let frame = match guard.profile() {
+            DeviceProfile::SpaceTravel1 => GaiaV4RfcommCodec::new().encode_query_battery()?,
+            DeviceProfile::SpaceTravel2 | DeviceProfile::GoldenAges2 => {
+                Moondrop9EcaCodec::new().encode_query_battery()?
+            }
+            DeviceProfile::SpaceTravel2Rfcomm => {
+                SpaceTravel2RfcommCodec::new().encode_query_battery()?
+            }
+        };
+        Ok(frame)
+    }
+
+    /// Encode an ANC mode write frame for this session's active device profile.
+    pub fn encode_set_anc_mode(&self, mode: FfiAncMode) -> Result<Vec<u8>, JerichoError> {
+        let guard = self.inner.read().map_err(|_| JerichoError::LockPoisoned)?;
+        let core_mode: AncMode = mode.into();
+        let frame = match guard.profile() {
+            DeviceProfile::SpaceTravel1 => GaiaV4RfcommCodec::new().encode_set_anc_mode(core_mode)?,
+            DeviceProfile::SpaceTravel2 | DeviceProfile::GoldenAges2 => {
+                Moondrop9EcaCodec::new().encode_set_anc_mode(core_mode)?
+            }
+            DeviceProfile::SpaceTravel2Rfcomm => {
+                SpaceTravel2RfcommCodec::new().encode_set_anc_mode(core_mode)?
+            }
+        };
+        Ok(frame)
+    }
+
+    /// Encode a hardware gain write frame for this session's active device profile.
+    pub fn encode_set_gain(&self, level: FfiGainLevel) -> Result<Vec<u8>, JerichoError> {
+        let guard = self.inner.read().map_err(|_| JerichoError::LockPoisoned)?;
+        let core_level: GainLevel = level.into();
+        let frame = match guard.profile() {
+            DeviceProfile::SpaceTravel1 => GaiaV4RfcommCodec::new().encode_set_gain(core_level)?,
+            DeviceProfile::SpaceTravel2 | DeviceProfile::GoldenAges2 => {
+                Moondrop9EcaCodec::new().encode_set_gain(core_level)?
+            }
+            DeviceProfile::SpaceTravel2Rfcomm => {
+                SpaceTravel2RfcommCodec::new().encode_set_gain(core_level)?
+            }
+        };
+        Ok(frame)
     }
 }
 

@@ -69,27 +69,37 @@ class RfcommTransport(
             return@withContext
         }
 
-        try {
+        val connectedSocket = try {
             sock.connect()
-            socket = sock
-            _events.emit(TransportEvent.Connected(kind))
-            _events.emit(
-                TransportEvent.HandshakeReady(
-                    transport = kind,
-                    hasGaiaRfcommChannel16 = (explicitChannel == GAIA_RFCOMM_CHANNEL_16),
-                ),
-            )
-            startReaderLoop(sock)
+            sock
         } catch (_: IOException) {
             runCatching { sock.close() }
-            socket = null
-            _events.emit(TransportEvent.Disconnected(kind, status = -1))
+            // Fallback to insecure SPP RFCOMM socket if secure SDP connect fails.
+            val fallback = runCatching {
+                device.createInsecureRfcommSocketToServiceRecord(SPP_UUID).also { it.connect() }
+            }.getOrNull()
+            if (fallback == null) {
+                socket = null
+                _events.emit(TransportEvent.Disconnected(kind, status = -1))
+                return@withContext
+            }
+            fallback
         }
+
+        socket = connectedSocket
+        _events.emit(TransportEvent.Connected(kind))
+        _events.emit(
+            TransportEvent.HandshakeReady(
+                transport = kind,
+                hasGaiaRfcommChannel16 = (explicitChannel == GAIA_RFCOMM_CHANNEL_16),
+            ),
+        )
+        startReaderLoop(connectedSocket)
     }
 
     @SuppressLint("MissingPermission")
     private fun createSocket(device: BluetoothDevice, channel: Int?): BluetoothSocket {
-        if (channel != null) {
+        if (channel != null && channel != ST2_RFCOMM_CHANNEL_1) {
             val method = device.javaClass.getMethod("createRfcommSocket", Int::class.javaPrimitiveType)
             return method.invoke(device, channel) as BluetoothSocket
         }
