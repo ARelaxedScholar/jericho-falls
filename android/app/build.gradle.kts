@@ -87,6 +87,9 @@ dependencies {
     // JNA runtime required by UniFFI Kotlin bindings (`com.jerichofalls.core`).
     implementation("net.java.dev.jna:jna:5.16.0@aar")
 
+    // Pure Kotlin + AIDL client bridge to standalone free `Jericho Falls AI` APK (zero AI .so in base APK).
+    implementation(project(":feature-edgeai"))
+
     // JVM unit tests (0 bytes in APK) — verifies live UniFFI checksums & FFI smoke paths in CI.
     testImplementation("junit:junit:4.13.2")
     testImplementation("net.java.dev.jna:jna:5.16.0")

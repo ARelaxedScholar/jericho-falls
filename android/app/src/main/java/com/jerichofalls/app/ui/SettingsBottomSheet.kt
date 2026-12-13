@@ -544,6 +544,9 @@ fun SettingsBottomSheet(
             // Zero-Knowledge E2EE Sync & Track-Aware Insights (Milestones 5 & 6).
             SyncAndInsightsCard()
 
+            // Optional Standalone Free Edge AI Companion (Milestone 7).
+            EdgeAiAssistantCard(session = session)
+
             // Opt-In Developer Protocol Lab Toggle.
             Card(
                 modifier = Modifier.fillMaxWidth(),

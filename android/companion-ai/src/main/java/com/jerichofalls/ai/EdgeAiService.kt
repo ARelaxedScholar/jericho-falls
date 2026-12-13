@@ -31,9 +31,11 @@ class EdgeAiService : Service() {
             downloader.listInstalledModelIds().toMutableList()
 
         override fun proposePeqDeltaJson(userPrompt: String?, currentCurveJson: String?): String {
-            // Returns an empty no-op PeqDelta JSON until a verified LiteRT-LM weight
-            // bundle is downloaded via ModelWeightDownloader.
-            return """{"preamp_delta_db":0.0,"bands":[]}"""
+            val prompt = userPrompt.orEmpty()
+            return NaturalLanguagePeqEngine.proposeDeltaJson(
+                userPrompt = prompt,
+                installedModelIds = downloader.listInstalledModelIds(),
+            )
         }
 
         override fun startBuiltinMicListener(wakePhrase: String?): Boolean {

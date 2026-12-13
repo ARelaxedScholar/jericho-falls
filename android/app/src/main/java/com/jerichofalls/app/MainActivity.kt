@@ -27,6 +27,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -475,7 +477,14 @@ private fun JerichoAppShell(
     }
 
     val tabs = AppTab.entries
-    val currentTab = tabs[selectedTabIndex]
+    val pagerState = rememberPagerState(initialPage = selectedTabIndex, pageCount = { tabs.size })
+    LaunchedEffect(pagerState.currentPage) {
+        selectedTabIndex = pagerState.currentPage
+    }
+    fun selectTab(index: Int) {
+        selectedTabIndex = index
+        scope.launch { pagerState.animateScrollToPage(index) }
+    }
 
     Scaffold(
         bottomBar = {
@@ -492,7 +501,7 @@ private fun JerichoAppShell(
                                 .height(56.dp),
                         ) {
                             tabs.forEachIndexed { index, tab ->
-                                val selected = selectedTabIndex == index
+                                val selected = pagerState.currentPage == index
                                 val tabLabel = when (tab) {
                                     AppTab.Dashboard -> "HOME"
                                     AppTab.Eq -> "SOUND"
@@ -501,7 +510,7 @@ private fun JerichoAppShell(
                                 Column(
                                     modifier = Modifier
                                         .weight(1f)
-                                        .clickable { selectedTabIndex = index },
+                                        .clickable { selectTab(index) },
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                 ) {
                                     Box(
@@ -549,7 +558,11 @@ private fun JerichoAppShell(
                 ProtocolLabScreen(session = session)
             }
         } else {
-            when (currentTab) {
+            HorizontalPager(
+                state = pagerState,
+                modifier = modifier,
+            ) { page ->
+                when (tabs[page]) {
                 AppTab.Dashboard -> DashboardScreen(
                     session = session,
                     sessionState = sessionState,
@@ -640,10 +653,9 @@ private fun JerichoAppShell(
                         session.setLayer1Profile(preset.profile)
                         pushCompositeIfConnected()
                     },
-                    onOpenPeqTab = { selectedTabIndex = 1 },
-                    onOpenCalibration = { selectedTabIndex = AppTab.Calibration.ordinal },
+                    onOpenPeqTab = { selectTab(AppTab.Eq.ordinal) },
+                    onOpenCalibration = { selectTab(AppTab.Calibration.ordinal) },
                     onOpenSettings = { showSettingsSheet = true },
-                    modifier = modifier,
                 )
                 AppTab.Eq -> PeqEditorScreen(
                     session = session,
@@ -677,7 +689,6 @@ private fun JerichoAppShell(
                         val target = allBondedDevices.firstOrNull { it.isMoondrop }
                         if (target != null) connectTo(target)
                     },
-                    modifier = modifier,
                 )
                 AppTab.Calibration -> CalibrationQuizScreen(
                     session = session,
@@ -707,8 +718,8 @@ private fun JerichoAppShell(
                             pushCompositeIfConnected()
                         }
                     },
-                    modifier = modifier,
                 )
+                }
             }
         }
     }
