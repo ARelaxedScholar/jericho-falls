@@ -87,6 +87,15 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: 8.11.1
+      - name: Regenerate Kotlin UniFFI bindings (prevents API checksum mismatch crashes)
+        run: |
+          cargo build -p jericho-ffi
+          cargo run -p jericho-ffi --features bindgen-cli --bin uniffi-bindgen -- \
+            generate \
+            --library target/debug/libjericho_ffi.so \
+            --language kotlin \
+            --no-format \
+            --out-dir android/app/src/main/java
       - name: Assemble Debug, Release APKs & Play Store AAB
         working-directory: android
         run: |

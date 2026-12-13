@@ -1079,13 +1079,13 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_jericho_ffi_checksum_method_devicesession_encode_query_gain() and 0xFFFF) != 21425) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_jericho_ffi_checksum_method_devicesession_encode_query_led() and 0xFFFF) != 9016) {
+    if ((lib.uniffi_jericho_ffi_checksum_method_devicesession_encode_query_led() and 0xFFFF) != 38279) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_jericho_ffi_checksum_method_devicesession_encode_query_multipoint() and 0xFFFF) != 29656) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_jericho_ffi_checksum_method_devicesession_encode_query_supported_features() and 0xFFFF) != 22896) {
+    if ((lib.uniffi_jericho_ffi_checksum_method_devicesession_encode_query_supported_features() and 0xFFFF) != 12451) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_jericho_ffi_checksum_method_devicesession_encode_set_anc_mode() and 0xFFFF) != 49992) {
@@ -1094,7 +1094,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_jericho_ffi_checksum_method_devicesession_encode_set_gain() and 0xFFFF) != 6273) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_jericho_ffi_checksum_method_devicesession_encode_set_led() and 0xFFFF) != 10757) {
+    if ((lib.uniffi_jericho_ffi_checksum_method_devicesession_encode_set_led() and 0xFFFF) != 62391) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_jericho_ffi_checksum_method_devicesession_encode_set_multipoint() and 0xFFFF) != 32360) {
@@ -1638,7 +1638,7 @@ public interface DeviceSessionInterface {
     fun `encodeQueryGain`(): kotlin.ByteArray
     
     /**
-     * Encode a Pudding indicator LED read (`00 1D 26 01`).
+     * Encode a Pudding indicator LED read (`FF 04 00 00 00 1D 26 01`).
      */
     fun `encodeQueryLed`(): kotlin.ByteArray
     
@@ -1648,7 +1648,7 @@ public interface DeviceSessionInterface {
     fun `encodeQueryMultipoint`(): kotlin.ByteArray
     
     /**
-     * Encode a GAIA `BASIC.GET_SUPPORTED_FEATURES` query (`00 1D 00 01`) for GAIA V3/V4 profiles.
+     * Encode a GAIA `BASIC.GET_SUPPORTED_FEATURES` query (`00 1D 00 01`) for GAIA BLE profiles.
      */
     fun `encodeQuerySupportedFeatures`(): kotlin.ByteArray
     
@@ -1663,7 +1663,7 @@ public interface DeviceSessionInterface {
     fun `encodeSetGain`(`level`: FfiGainLevel): kotlin.ByteArray
     
     /**
-     * Encode a Pudding indicator LED toggle (`00 1D 26 02 <00|01>`).
+     * Encode a Pudding indicator LED toggle (`FF 04 00 01 00 1D 26 02 <00|01>`).
      */
     fun `encodeSetLed`(`enabled`: kotlin.Boolean): kotlin.ByteArray
     
@@ -1991,7 +1991,7 @@ open class DeviceSession: Disposable, AutoCloseable, DeviceSessionInterface
 
     
     /**
-     * Encode a Pudding indicator LED read (`00 1D 26 01`).
+     * Encode a Pudding indicator LED read (`FF 04 00 00 00 1D 26 01`).
      */
     @Throws(JerichoException::class)override fun `encodeQueryLed`(): kotlin.ByteArray {
             return FfiConverterByteArray.lift(
@@ -2025,7 +2025,7 @@ open class DeviceSession: Disposable, AutoCloseable, DeviceSessionInterface
 
     
     /**
-     * Encode a GAIA `BASIC.GET_SUPPORTED_FEATURES` query (`00 1D 00 01`) for GAIA V3/V4 profiles.
+     * Encode a GAIA `BASIC.GET_SUPPORTED_FEATURES` query (`00 1D 00 01`) for GAIA BLE profiles.
      */
     @Throws(JerichoException::class)override fun `encodeQuerySupportedFeatures`(): kotlin.ByteArray {
             return FfiConverterByteArray.lift(
@@ -2078,7 +2078,7 @@ open class DeviceSession: Disposable, AutoCloseable, DeviceSessionInterface
 
     
     /**
-     * Encode a Pudding indicator LED toggle (`00 1D 26 02 <00|01>`).
+     * Encode a Pudding indicator LED toggle (`FF 04 00 01 00 1D 26 02 <00|01>`).
      */
     @Throws(JerichoException::class)override fun `encodeSetLed`(`enabled`: kotlin.Boolean): kotlin.ByteArray {
             return FfiConverterByteArray.lift(
