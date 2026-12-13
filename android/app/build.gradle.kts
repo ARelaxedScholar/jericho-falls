@@ -12,8 +12,8 @@ android {
         applicationId = "com.jerichofalls.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "0.3.0-alpha"
+        versionCode = 5
+        versionName = "0.3.1-alpha"
 
         ndk {
             // Release Gate 1 targets modern 64-bit ARM + x86_64 emulator.
@@ -35,6 +35,7 @@ android {
         if (hasReleaseSigning) {
             create("release") {
                 storeFile = file(keystorePath!!)
+                storeType = "PKCS12"
                 storePassword = keystorePassword
                 keyAlias = keyAliasName
                 keyPassword = keyPasswordValue
@@ -57,6 +58,13 @@ android {
         }
         debug {
             isMinifyEnabled = false
+            // Sign debug APKs with the same stable key as release when the keystore
+            // secrets are present, so `app-debug.apk` installs *over* the previous
+            // release instead of failing with "package conflicts with an existing
+            // package" (each CI runner otherwise auto-generates a fresh debug key).
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
         }
     }
 

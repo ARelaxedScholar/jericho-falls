@@ -124,6 +124,47 @@ jobs:
           JERICHO_KEY_PASSWORD: ${{ secrets.JERICHO_KEY_PASSWORD }}
         run: |
           gradle :app:assembleDebug :app:assembleRelease :app:bundleRelease :companion-ai:assembleDebug --no-daemon
+      - name: Verify in-place-updatable signing (debug & release share one key)
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          APKSIGNER=$(find "${SDK}/build-tools" -name apksigner -type f 2>/dev/null | sort -V | tail -1 || true)
+          if [ -z "${APKSIGNER}" ] || [ ! -x "${APKSIGNER}" ]; then
+            echo "apksigner not available on this runner; skipping signer consistency check"
+            exit 0
+          fi
+          cert_sha() {
+            "${APKSIGNER}" verify --print-certs "$1" 2>/dev/null \
+              | grep -i 'certificate SHA-256 digest' | head -1 | awk '{print $NF}'
+          }
+          DEBUG_APK="android/app/build/outputs/apk/debug/app-debug.apk"
+          REL_APK="android/app/build/outputs/apk/release/app-release.apk"
+          # Every distributed APK must be signed with the same stable key. A fresh
+          # auto-generated debug key on each runner is what made Android reject
+          # updates with "package conflicts with an existing package".
+          if [ ! -f "${DEBUG_APK}" ]; then
+            echo "ERROR: ${DEBUG_APK} missing" >&2; exit 1
+          fi
+          DEBUG_SHA=$(cert_sha "${DEBUG_APK}")
+          if [ -z "${DEBUG_SHA}" ]; then
+            echo "ERROR: app-debug.apk is unsigned" >&2; exit 1
+          fi
+          echo "app-debug.apk signer:   ${DEBUG_SHA}"
+          if [ -f "${REL_APK}" ]; then
+            REL_SHA=$(cert_sha "${REL_APK}")
+            echo "app-release.apk signer: ${REL_SHA}"
+            if [ -z "${REL_SHA}" ]; then
+              echo "ERROR: app-release.apk is unsigned despite a configured keystore" >&2; exit 1
+            fi
+            if [ "${DEBUG_SHA}" != "${REL_SHA}" ]; then
+              echo "ERROR: debug and release APKs are signed with different keys;" >&2
+              echo "       updates installed over each other would fail to install." >&2
+              exit 1
+            fi
+            echo "OK: debug and release APKs share one signing key (in-place updates work)."
+          else
+            echo "Note: no signed release APK (keystore secrets absent) — debug-only check."
+          fi
       - name: Enforce < 5 MB Base Release APK ceiling (SPEC §3.3)
         run: |
           if [ -f "android/app/build/outputs/apk/release/app-release.apk" ]; then
