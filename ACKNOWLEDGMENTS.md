@@ -11,6 +11,7 @@ We gratefully acknowledge the upstream open-source reverse-engineering documenta
   - `PuddingPods` (documented Moondrop Pudding `MD-TWS-056` protocol notes)
 - **Hardware Captures & Testing:**
   - `@ziyadizuhir-png` (MOONDROP Pudding `MD-TWS-056` / `fw 3.5.6` live RFCOMM capture & 5-band PEQ / 3-way battery verification, Issue #2)
+  - `Rukariio` (MOONDROP EDGE `fw 1.4.0` live RFCOMM Lightspeed probe, single-channel over-ear battery & 5-band PEQ verification; MOONDROP Block `MD-TWS-030` probe confirming audio-only A2DP behavior)
 - **Audio & Psychoacoustic Standards:**
   - ISO 226:2023 (*Acoustics: Normal equal-loudness-level contours*)
   - Robert Bristow-Johnson (*Audio EQ Cookbook* RBJ biquad filter equations)
