@@ -713,7 +713,6 @@ private fun JerichoAppShell(
                     isConnected = isConnected,
                     isAudioOnly = isAudioOnlyDevice,
                     softwareDspEnabled = softwareDspEnabled,
-                    hardwareBandCount = sessionState.peqBandCap.toInt().coerceAtLeast(5),
                     onToggleSoftwareDsp = { enabled ->
                         softwareDspEnabled = enabled
                         applySoftwareDsp(enabled = enabled)
