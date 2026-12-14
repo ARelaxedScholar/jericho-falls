@@ -79,6 +79,7 @@ private data class EditableBand(
     val freqHz: Int,
     val gainDb: Float,
     val q: Float,
+    val filterType: FfiFilterType = FfiFilterType.PEAKING,
 )
 
 private enum class PeqViewMode(val label: String) {
@@ -169,6 +170,7 @@ fun PeqEditorScreen(
                     freqHz = src.freqHz.toInt().coerceIn(20, 16000),
                     gainDb = src.gainDb.coerceIn(-12f, 12f),
                     q = src.q.coerceIn(0.4f, 4.0f),
+                    filterType = src.filterType,
                 )
             } else {
                 fallback
@@ -228,7 +230,7 @@ fun PeqEditorScreen(
         preampDb = pre,
         bands = bList.map { b ->
             FfiPeqBand(
-                filterType = FfiFilterType.PEAKING,
+                filterType = b.filterType,
                 freqHz = b.freqHz.toUShort(),
                 gainDb = b.gainDb,
                 q = b.q,
@@ -259,7 +261,7 @@ fun PeqEditorScreen(
             preampDb = 0f,
             bands = listOf(
                 FfiPeqBand(
-                    filterType = FfiFilterType.PEAKING,
+                    filterType = activeBand.filterType,
                     freqHz = activeBand.freqHz.toUShort(),
                     gainDb = activeBand.gainDb,
                     q = activeBand.q,
@@ -994,7 +996,7 @@ fun PeqEditorScreen(
                 OutlinedButton(
                     onClick = {
                         autoeqInput = serializeAutoeqTxt(currentProfile)
-                        statusText = "Exported 5-band PEQ"
+                        statusText = "Exported ${currentProfile.bands.size}-band PEQ"
                     },
                     modifier = Modifier.weight(1f),
                 ) {

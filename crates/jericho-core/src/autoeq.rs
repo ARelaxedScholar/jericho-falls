@@ -284,9 +284,15 @@ pub fn parse_autoeq_txt(raw_text: &str) -> Result<PeqProfile, PeqParseError> {
         };
         let filter_type = if filter_code.eq_ignore_ascii_case("pk") {
             FilterType::Peaking
-        } else if filter_code.eq_ignore_ascii_case("ls") {
+        } else if filter_code.eq_ignore_ascii_case("ls")
+            || filter_code.eq_ignore_ascii_case("lsc")
+            || filter_code.eq_ignore_ascii_case("lsq")
+        {
             FilterType::LowShelf
-        } else if filter_code.eq_ignore_ascii_case("hs") {
+        } else if filter_code.eq_ignore_ascii_case("hs")
+            || filter_code.eq_ignore_ascii_case("hsc")
+            || filter_code.eq_ignore_ascii_case("hsq")
+        {
             FilterType::HighShelf
         } else {
             return Err(PeqParseError::InvalidFilter {
@@ -475,9 +481,40 @@ mod tests {
     }
 
     #[test]
+    fn parses_equalizer_apo_lsc_hsc_document() {
+        let apo = "\
+Preamp: -7.9 dB
+Filter 1: ON LSC Fc 66 Hz Gain 1.3 dB Q 0.700
+Filter 2: ON PK Fc 129 Hz Gain -1.6 dB Q 0.540
+Filter 3: ON PK Fc 2130 Hz Gain 3.6 dB Q 1.240
+Filter 4: ON PK Fc 4011 Hz Gain -2.5 dB Q 2.000
+Filter 5: ON PK Fc 6408 Hz Gain -12.0 dB Q 2.000
+Filter 6: ON PK Fc 7953 Hz Gain 12.0 dB Q 2.000
+Filter 7: ON HSC Fc 9249 Hz Gain -2.0 dB Q 0.700
+Filter 8: ON PK Fc 11064 Hz Gain 7.2 dB Q 2.000
+";
+        let profile = parse_autoeq_txt(apo).expect("valid Equalizer APO document");
+        assert!((profile.preamp_db + 7.9).abs() < 1.0e-5);
+        assert_eq!(profile.bands.len(), 8);
+        assert_eq!(profile.bands[0].filter_type, FilterType::LowShelf);
+        assert_eq!(profile.bands[0].freq_hz, 66);
+        assert_eq!(profile.bands[6].filter_type, FilterType::HighShelf);
+        assert_eq!(profile.bands[6].freq_hz, 9249);
+        assert_eq!(profile.bands[7].filter_type, FilterType::Peaking);
+        assert_eq!(profile.bands[7].freq_hz, 11064);
+
+        // LSQ / HSQ aliases also map to LowShelf / HighShelf.
+        let q_shelves = "Filter 1: ON LSQ Fc 80 Hz Gain 2.0 dB Q 0.71\n\
+                         Filter 2: ON HSQ Fc 8000 Hz Gain -1.5 dB Q 0.71\n";
+        let parsed = parse_autoeq_txt(q_shelves).expect("LSQ/HSQ shelves");
+        assert_eq!(parsed.bands[0].filter_type, FilterType::LowShelf);
+        assert_eq!(parsed.bands[1].filter_type, FilterType::HighShelf);
+    }
+
+    #[test]
     fn rejects_off_and_unknown_filter_types() {
         assert!(parse_autoeq_txt("Filter 1: OFF PK Fc 100 Hz Gain 0 dB Q 1\n").is_err());
-        assert!(parse_autoeq_txt("Filter 1: ON LSC Fc 100 Hz Gain 0 dB Q 1\n").is_err());
+        assert!(parse_autoeq_txt("Filter 1: ON LPQ Fc 100 Hz Gain 0 dB Q 1\n").is_err());
         assert!(parse_autoeq_txt("Filter 0: ON PK Fc 100 Hz Gain 0 dB Q 1\n").is_err());
         assert!(parse_autoeq_txt("Filter one: ON PK Fc 100 Hz Gain 0 dB Q 1\n").is_err());
     }
