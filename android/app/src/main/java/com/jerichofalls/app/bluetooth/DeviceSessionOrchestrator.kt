@@ -14,6 +14,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * Coordinates [RfcommTransport] and [BleGattTransport] around the formally
@@ -40,6 +42,7 @@ class DeviceSessionOrchestrator(
     private val _lastEffects = MutableStateFlow<List<FfiSessionEffect>>(emptyList())
     val lastEffects: StateFlow<List<FfiSessionEffect>> = _lastEffects.asStateFlow()
 
+    private val eventMutex = Mutex()
     private var collectors: List<Job> = emptyList()
 
     /** Start collecting events from both Classic RFCOMM and BLE GATT transports. */
@@ -87,7 +90,7 @@ class DeviceSessionOrchestrator(
     /** Export a sanitized JSON trace for Protocol Lab diagnostics (`SPEC.md` §5.9). */
     fun exportSanitizedTrace(): String = session.exportSanitizedTrace()
 
-    private suspend fun handleTransportEvent(event: TransportEvent) {
+    private suspend fun handleTransportEvent(event: TransportEvent) = eventMutex.withLock {
         val effects: List<FfiSessionEffect> = when (event) {
             is TransportEvent.Connecting -> {
                 session.step(FfiSessionInput.TransportConnecting(event.transport))

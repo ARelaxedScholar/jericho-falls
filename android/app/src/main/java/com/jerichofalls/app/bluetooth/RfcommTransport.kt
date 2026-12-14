@@ -70,6 +70,10 @@ class RfcommTransport(
             lastConnectDetail = "invalid-address"
             _events.emit(TransportEvent.Disconnected(kind, status = -1))
             return@withContext
+        } catch (_: SecurityException) {
+            lastConnectDetail = "permission-denied"
+            _events.emit(TransportEvent.Disconnected(kind, status = -1))
+            return@withContext
         }
 
         val sock = try {
@@ -90,6 +94,12 @@ class RfcommTransport(
             sock.connect()
             lastConnectDetail = primaryMode
             sock
+        } catch (_: SecurityException) {
+            runCatching { sock.close() }
+            socket = null
+            lastConnectDetail = "permission-denied"
+            _events.emit(TransportEvent.Disconnected(kind, status = -1))
+            return@withContext
         } catch (primaryErr: IOException) {
             runCatching { sock.close() }
             // Fallback to insecure SPP RFCOMM socket if secure SDP connect fails.

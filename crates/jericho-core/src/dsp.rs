@@ -52,6 +52,7 @@
 //! ```
 
 use std::f64::consts::PI;
+use std::sync::OnceLock;
 
 use crate::peq::{FilterType, PeqBand, PeqProfile};
 
@@ -108,21 +109,15 @@ pub struct BiquadCoefficients {
 }
 
 impl BiquadCoefficients {
-    /// Complex magnitude response in dB at `freq_hz`.
-    ///
-    /// The result is always finite. Frequencies outside `(0, Nyquist)` are
-    /// clamped into the safe evaluation interval; a degenerate denominator
-    /// (which cannot occur for a valid RBJ section) yields `0 dB`.
+    /// Complex magnitude response in dB at a precomputed `(sin(w), cos(w), sin(2w), cos(2w))` point.
     #[must_use]
-    pub fn magnitude_db(&self, freq_hz: f64) -> f64 {
-        if !freq_hz.is_finite() {
-            return 0.0;
-        }
-        let safe_freq = freq_hz.clamp(MIN_EVAL_FREQ_HZ, NYQUIST_HZ * (1.0 - 1.0e-9));
-        let w = 2.0 * PI * safe_freq / SAMPLE_RATE_HZ;
-        let (sin_w, cos_w) = w.sin_cos();
-        let (sin_2w, cos_2w) = (2.0 * w).sin_cos();
-
+    pub(crate) fn magnitude_db_precomputed(
+        &self,
+        sin_w: f64,
+        cos_w: f64,
+        sin_2w: f64,
+        cos_2w: f64,
+    ) -> f64 {
         // b0 + b1 e^-jw + b2 e^-2jw
         let num_re = self.b0 + self.b1 * cos_w + self.b2 * cos_2w;
         let num_im = -(self.b1 * sin_w + self.b2 * sin_2w);
@@ -143,6 +138,23 @@ impl BiquadCoefficients {
         } else {
             0.0
         }
+    }
+
+    /// Complex magnitude response in dB at `freq_hz`.
+    ///
+    /// The result is always finite. Frequencies outside `(0, Nyquist)` are
+    /// clamped into the safe evaluation interval; a degenerate denominator
+    /// (which cannot occur for a valid RBJ section) yields `0 dB`.
+    #[must_use]
+    pub fn magnitude_db(&self, freq_hz: f64) -> f64 {
+        if !freq_hz.is_finite() {
+            return 0.0;
+        }
+        let safe_freq = freq_hz.clamp(MIN_EVAL_FREQ_HZ, NYQUIST_HZ * (1.0 - 1.0e-9));
+        let w = 2.0 * PI * safe_freq / SAMPLE_RATE_HZ;
+        let (sin_w, cos_w) = w.sin_cos();
+        let (sin_2w, cos_2w) = (2.0 * w).sin_cos();
+        self.magnitude_db_precomputed(sin_w, cos_w, sin_2w, cos_2w)
     }
 }
 
@@ -276,6 +288,80 @@ pub fn log_frequency_grid() -> [f64; GRID_POINTS] {
             MIN_FREQ_HZ * (MAX_FREQ_HZ / MIN_FREQ_HZ).powf(position)
         }
     })
+}
+
+/// Precomputed unit-circle trig values for one frequency point on [`log_frequency_grid`].
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct GridTrig {
+    pub(crate) sin_w: f64,
+    pub(crate) cos_w: f64,
+    pub(crate) sin_2w: f64,
+    pub(crate) cos_2w: f64,
+}
+
+/// Cached unit-circle trig values for the 128-point log frequency grid.
+pub(crate) fn log_grid_trig() -> &'static [GridTrig; GRID_POINTS] {
+    static GRID_TRIG: OnceLock<[GridTrig; GRID_POINTS]> = OnceLock::new();
+    GRID_TRIG.get_or_init(|| {
+        let grid = log_frequency_grid();
+        std::array::from_fn(|index| {
+            let freq_hz = grid.get(index).copied().unwrap_or(MIN_FREQ_HZ);
+            let safe_freq = freq_hz.clamp(MIN_EVAL_FREQ_HZ, NYQUIST_HZ * (1.0 - 1.0e-9));
+            let w = 2.0 * PI * safe_freq / SAMPLE_RATE_HZ;
+            let (sin_w, cos_w) = w.sin_cos();
+            let (sin_2w, cos_2w) = (2.0 * w).sin_cos();
+            GridTrig {
+                sin_w,
+                cos_w,
+                sin_2w,
+                cos_2w,
+            }
+        })
+    })
+}
+
+/// Evaluate `profile` on [`log_frequency_grid`] using precomputed trig tables.
+#[must_use]
+pub(crate) fn compute_peq_response_on_log_grid(profile: &PeqProfile) -> [f64; GRID_POINTS] {
+    let preamp = if profile.preamp_db.is_finite() {
+        f64::from(profile.preamp_db)
+    } else {
+        0.0
+    };
+    let coefficients: Vec<BiquadCoefficients> = profile
+        .bands
+        .iter()
+        .filter_map(|band| {
+            let band = sanitize_band(band)?;
+            biquad_coefficients(
+                band.filter_type,
+                f64::from(band.freq_hz),
+                f64::from(band.gain_db),
+                f64::from(band.q),
+            )
+        })
+        .collect();
+
+    let trig_table = log_grid_trig();
+    let mut out = [preamp; GRID_POINTS];
+    for coeff in &coefficients {
+        for (slot, trig) in out.iter_mut().zip(trig_table.iter()) {
+            *slot += coeff.magnitude_db_precomputed(
+                trig.sin_w,
+                trig.cos_w,
+                trig.sin_2w,
+                trig.cos_2w,
+            );
+        }
+    }
+    for value in &mut out {
+        if value.is_finite() {
+            *value = value.clamp(-MAX_RESPONSE_DB, MAX_RESPONSE_DB);
+        } else {
+            *value = 0.0;
+        }
+    }
+    out
 }
 
 /// Sum the preamp and every band's magnitude response in dB.

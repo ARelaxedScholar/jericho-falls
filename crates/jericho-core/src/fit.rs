@@ -28,8 +28,11 @@
 //! and clamped to `[-24, +24] dB` as a safety bound. Band gains are always
 //! hard-clamped to `[-12.0, +12.0] dB`.
 
+use std::sync::OnceLock;
+
 use crate::dsp::{
-    MAX_FREQ_HZ, MIN_FREQ_HZ, biquad_coefficients, compute_peq_response_db, log_frequency_grid,
+    GRID_POINTS, MAX_FREQ_HZ, MIN_FREQ_HZ, biquad_coefficients, compute_peq_response_on_log_grid,
+    log_grid_trig,
 };
 use crate::peq::{FilterType, PeqBand, PeqProfile};
 
@@ -59,6 +62,11 @@ const FIT_GAIN_STEP_DECI_DB: i32 = 5;
 
 /// Number of candidate gains on `[-120, +120]` at [`FIT_GAIN_STEP_DECI_DB`].
 const FIT_GAIN_CANDIDATES: usize = 49;
+
+/// Number of strictly positive candidate gains (`+0.5, +1.0, ..., +12.0 dB`).
+/// Because RBJ peaking filters satisfy `|H(-g, w)| = 1 / |H(+g, w)|`, the
+/// negative-gain dB responses are exact negations of the positive-gain ones.
+const FIT_POS_GAIN_CANDIDATES: usize = (FIT_GAIN_CANDIDATES - 1) / 2;
 
 /// Maximum coordinate-descent sweeps.
 const FIT_SWEEPS: usize = 8;
@@ -146,11 +154,82 @@ fn zero_gain_index() -> usize {
     (FIT_GAIN_CANDIDATES - 1) / 2
 }
 
-fn target_curve(layers: &[PeqProfile], grid: &[f64]) -> Vec<f64> {
-    let mut target = vec![0.0; grid.len()];
+#[derive(Debug)]
+struct GainCandidate {
+    /// Zero-mean magnitude response `c[k] - mean(c)` on the 128-point log grid.
+    centered: [f64; GRID_POINTS],
+    /// Sum of squared centered entries `sum_k centered[k]^2`.
+    norm_sq: f64,
+}
+
+#[derive(Debug)]
+struct BandCandidates {
+    /// Positive-gain candidates indexed by `[q_index][pos_gain_index]`.
+    by_q: Vec<Vec<GainCandidate>>,
+}
+
+#[derive(Debug)]
+struct BandResponseTable {
+    centers: Vec<u16>,
+    bands: Vec<BandCandidates>,
+}
+
+fn build_band_response_table(band_count: usize) -> BandResponseTable {
+    let trig_table = log_grid_trig();
+    let centers = fit_center_frequencies(band_count);
+    let zero_idx = zero_gain_index();
+    let inv_grid = 1.0 / GRID_POINTS as f64;
+
+    let mut bands = Vec::with_capacity(centers.len());
+    for &center in &centers {
+        let mut by_q = Vec::with_capacity(FIT_Q_CANDIDATES.len());
+        for q in FIT_Q_CANDIDATES {
+            let mut per_pos_gain = Vec::with_capacity(FIT_POS_GAIN_CANDIDATES);
+            for pos_idx in 0..FIT_POS_GAIN_CANDIDATES {
+                let gain = gain_for_index(zero_idx + 1 + pos_idx);
+                let mut raw = [0.0_f64; GRID_POINTS];
+                if let Some(coefficients) =
+                    biquad_coefficients(FilterType::Peaking, f64::from(center), gain, q)
+                {
+                    for (slot, trig) in raw.iter_mut().zip(trig_table.iter()) {
+                        *slot = coefficients.magnitude_db_precomputed(
+                            trig.sin_w,
+                            trig.cos_w,
+                            trig.sin_2w,
+                            trig.cos_2w,
+                        );
+                    }
+                }
+                let mean = raw.iter().sum::<f64>() * inv_grid;
+                let mut centered = [0.0_f64; GRID_POINTS];
+                let mut norm_sq = 0.0_f64;
+                for (slot, &val) in centered.iter_mut().zip(raw.iter()) {
+                    let c = val - mean;
+                    *slot = c;
+                    norm_sq += c * c;
+                }
+                per_pos_gain.push(GainCandidate { centered, norm_sq });
+            }
+            by_q.push(per_pos_gain);
+        }
+        bands.push(BandCandidates { by_q });
+    }
+
+    BandResponseTable { centers, bands }
+}
+
+fn band_response_table(band_count: usize) -> Option<&'static BandResponseTable> {
+    static CACHE: [OnceLock<BandResponseTable>; MAX_FIT_BANDS] =
+        [const { OnceLock::new() }; MAX_FIT_BANDS];
+    let slot = band_count.checked_sub(1).and_then(|idx| CACHE.get(idx))?;
+    Some(slot.get_or_init(|| build_band_response_table(band_count)))
+}
+
+fn target_curve_on_log_grid(layers: &[PeqProfile]) -> [f64; GRID_POINTS] {
+    let mut target = [0.0_f64; GRID_POINTS];
     for layer in layers {
-        let response = compute_peq_response_db(layer, grid);
-        for (slot, value) in target.iter_mut().zip(response.iter()) {
+        let response = compute_peq_response_on_log_grid(layer);
+        for (slot, &value) in target.iter_mut().zip(response.iter()) {
             *slot += value;
         }
     }
@@ -160,6 +239,33 @@ fn target_curve(layers: &[PeqProfile], grid: &[f64]) -> Vec<f64> {
         }
     }
     target
+}
+
+fn apply_band_response(
+    residual: &mut [f64; GRID_POINTS],
+    band_candidates: &BandCandidates,
+    q_index: usize,
+    gain_index: usize,
+    sign: f64,
+) {
+    let zero_idx = zero_gain_index();
+    let (pos_idx, effective_sign) = if gain_index > zero_idx {
+        (gain_index - zero_idx - 1, sign)
+    } else if gain_index < zero_idx {
+        (zero_idx - gain_index - 1, -sign)
+    } else {
+        return;
+    };
+
+    if let Some(candidate) = band_candidates
+        .by_q
+        .get(q_index)
+        .and_then(|q_list| q_list.get(pos_idx))
+    {
+        for (slot, &val) in residual.iter_mut().zip(candidate.centered.iter()) {
+            *slot += effective_sign * val;
+        }
+    }
 }
 
 fn preamp_only(target: &[f64]) -> PeqProfile {
@@ -186,91 +292,85 @@ pub fn fit_composite_to_hardware_bands(
     layers: &[PeqProfile],
     max_hardware_bands: u8,
 ) -> PeqProfile {
-    let grid = log_frequency_grid();
-    let target = target_curve(layers, &grid);
+    let target = target_curve_on_log_grid(layers);
     let band_count = fitted_band_count(max_hardware_bands);
-    if band_count == 0 {
+    let Some(table) = band_response_table(band_count) else {
         return preamp_only(&target);
-    }
+    };
 
-    let centers = fit_center_frequencies(band_count);
-    let mut responses: Vec<Vec<Vec<Vec<f64>>>> = Vec::with_capacity(centers.len());
-    for center in &centers {
-        let mut per_q: Vec<Vec<Vec<f64>>> = Vec::with_capacity(FIT_Q_CANDIDATES.len());
-        for q in FIT_Q_CANDIDATES {
-            let mut per_gain: Vec<Vec<f64>> = Vec::with_capacity(FIT_GAIN_CANDIDATES);
-            for index in 0..FIT_GAIN_CANDIDATES {
-                let gain = gain_for_index(index);
-                let coefficients =
-                    biquad_coefficients(FilterType::Peaking, f64::from(*center), gain, q);
-                let response = match coefficients {
-                    Some(coefficients) => grid
-                        .iter()
-                        .map(|&freq_hz| coefficients.magnitude_db(freq_hz))
-                        .collect(),
-                    None => vec![0.0; grid.len()],
-                };
-                per_gain.push(response);
-            }
-            per_q.push(per_gain);
-        }
-        responses.push(per_q);
-    }
+    let zero_idx = zero_gain_index();
+    let inv_grid = 1.0 / GRID_POINTS as f64;
+    let mut selected = [(DEFAULT_Q_INDEX, zero_idx); MAX_FIT_BANDS];
+    let mut residual = target;
 
-    let mut selected: Vec<(usize, usize)> = vec![(DEFAULT_Q_INDEX, zero_gain_index()); band_count];
     for _ in 0..FIT_SWEEPS {
         let mut changed = false;
-        for (band_index, band_responses) in responses.iter().enumerate() {
+        for (band_index, band_candidates) in table.bands.iter().enumerate() {
             let (current_q, current_gain) = selected
                 .get(band_index)
                 .copied()
-                .unwrap_or((DEFAULT_Q_INDEX, zero_gain_index()));
-            let mut residual = target.clone();
-            for (other_index, other_band) in responses.iter().enumerate() {
-                if other_index == band_index {
-                    continue;
-                }
-                let (other_q, other_gain) = selected
-                    .get(other_index)
-                    .copied()
-                    .unwrap_or((DEFAULT_Q_INDEX, zero_gain_index()));
-                if let Some(other_response) = other_band
-                    .get(other_q)
-                    .and_then(|responses_for_q| responses_for_q.get(other_gain))
-                {
-                    for (slot, value) in residual.iter_mut().zip(other_response.iter()) {
-                        *slot -= value;
-                    }
-                }
+                .unwrap_or((DEFAULT_Q_INDEX, zero_idx));
+
+            // Remove the current band's contribution from the running residual.
+            apply_band_response(&mut residual, band_candidates, current_q, current_gain, 1.0);
+
+            // Center the residual once per band visit.
+            let r_mean = residual.iter().sum::<f64>() * inv_grid;
+            let mut r_tilde = [0.0_f64; GRID_POINTS];
+            let mut r_norm_sq = 0.0_f64;
+            for (slot, &r_val) in r_tilde.iter_mut().zip(residual.iter()) {
+                let c = r_val - r_mean;
+                *slot = c;
+                r_norm_sq += c * c;
             }
 
             let mut best_q = current_q;
             let mut best_gain = current_gain;
             let mut best_error = f64::INFINITY;
-            for (q_index, responses_for_q) in band_responses.iter().enumerate() {
-                for (candidate_index, candidate_response) in responses_for_q.iter().enumerate() {
-                    let mut sum = 0.0;
-                    let mut sum_sq = 0.0;
-                    let mut count = 0usize;
-                    for (residual_value, candidate_value) in
-                        residual.iter().zip(candidate_response.iter())
-                    {
-                        let difference = residual_value - candidate_value;
-                        sum += difference;
-                        sum_sq += difference * difference;
-                        count += 1;
+
+            for (q_index, q_candidates) in band_candidates.by_q.iter().enumerate() {
+                let mut dots = [0.0_f64; FIT_POS_GAIN_CANDIDATES];
+                for (dot_slot, candidate) in dots.iter_mut().zip(q_candidates.iter()) {
+                    let mut dot = 0.0_f64;
+                    for (&r_val, &c_val) in r_tilde.iter().zip(candidate.centered.iter()) {
+                        dot += r_val * c_val;
                     }
-                    if count == 0 {
-                        continue;
-                    }
-                    let error = sum_sq - sum * sum / count as f64;
+                    *dot_slot = dot;
+                }
+
+                // Evaluate negative gains in ascending order (-12.0 .. -0.5 dB).
+                for (neg_index, (&dot, candidate)) in
+                    dots.iter().zip(q_candidates.iter()).rev().enumerate()
+                {
+                    let error = r_norm_sq + 2.0 * dot + candidate.norm_sq;
                     if error < best_error - 1.0e-12 {
                         best_error = error;
                         best_q = q_index;
-                        best_gain = candidate_index;
+                        best_gain = neg_index;
+                    }
+                }
+
+                // Evaluate zero gain (0.0 dB).
+                if r_norm_sq < best_error - 1.0e-12 {
+                    best_error = r_norm_sq;
+                    best_q = q_index;
+                    best_gain = zero_idx;
+                }
+
+                // Evaluate positive gains in ascending order (+0.5 .. +12.0 dB).
+                for (pos_idx, (&dot, candidate)) in dots.iter().zip(q_candidates.iter()).enumerate()
+                {
+                    let error = r_norm_sq - 2.0 * dot + candidate.norm_sq;
+                    if error < best_error - 1.0e-12 {
+                        best_error = error;
+                        best_q = q_index;
+                        best_gain = zero_idx + 1 + pos_idx;
                     }
                 }
             }
+
+            // Re-apply the chosen band's contribution to the running residual.
+            apply_band_response(&mut residual, band_candidates, best_q, best_gain, -1.0);
 
             if best_q != current_q || best_gain != current_gain {
                 if let Some(slot) = selected.get_mut(band_index) {
@@ -284,7 +384,8 @@ pub fn fit_composite_to_hardware_bands(
         }
     }
 
-    let bands: Vec<PeqBand> = centers
+    let bands: Vec<PeqBand> = table
+        .centers
         .iter()
         .zip(selected.iter())
         .map(|(center, (q_index, gain_index))| {
@@ -306,13 +407,13 @@ pub fn fit_composite_to_hardware_bands(
         preamp_db: 0.0,
         bands,
     };
-    let fitted_response = compute_peq_response_db(&fitted, &grid);
+    let fitted_response = compute_peq_response_on_log_grid(&fitted);
     let residual_sum: f64 = target
         .iter()
         .zip(fitted_response.iter())
         .map(|(target_value, fitted_value)| target_value - fitted_value)
         .sum();
-    let preamp = (residual_sum / grid.len() as f64).clamp(-PREAMP_LIMIT_DB, PREAMP_LIMIT_DB);
+    let preamp = (residual_sum * inv_grid).clamp(-PREAMP_LIMIT_DB, PREAMP_LIMIT_DB);
 
     PeqProfile {
         preamp_db: preamp as f32,
@@ -357,9 +458,8 @@ mod tests {
     }
 
     fn max_abs_error(target: &[PeqProfile], fitted: &PeqProfile) -> f64 {
-        let grid = log_frequency_grid();
-        let target_response = target_curve(target, &grid);
-        let fitted_response = compute_peq_response_db(fitted, &grid);
+        let target_response = target_curve_on_log_grid(target);
+        let fitted_response = compute_peq_response_on_log_grid(fitted);
         target_response
             .iter()
             .zip(fitted_response.iter())
@@ -483,6 +583,86 @@ mod tests {
             assert!((20..=20_000).contains(&band.freq_hz));
             assert!((0.1..=10.0).contains(&band.q));
         }
+    }
+
+    #[test]
+    #[ignore = "release-mode latency benchmark; run with `cargo test --release -p jericho-core bench_fit_composite_latency -- --ignored --nocapture`"]
+    fn bench_fit_composite_latency() {
+        let mut seed: u64 = 0x5EED_F00D_CAFE_BABE;
+        let mut next_u64 = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+
+        let mut cases = Vec::with_capacity(64);
+        for case_idx in 0..64 {
+            let max_bands = (5 + (case_idx % 12)) as u8; // 5..=16
+            let total_deltas = 5 + (next_u64() as usize % 36); // 5..=40
+            let mut layers = vec![
+                PeqProfile {
+                    preamp_db: -1.5,
+                    bands: Vec::new(),
+                },
+                PeqProfile {
+                    preamp_db: 0.0,
+                    bands: Vec::new(),
+                },
+                PeqProfile {
+                    preamp_db: -0.5,
+                    bands: Vec::new(),
+                },
+            ];
+            for d in 0..total_deltas {
+                let layer_idx = d % 3;
+                let filter_type = match next_u64() % 3 {
+                    0 => FilterType::Peaking,
+                    1 => FilterType::LowShelf,
+                    _ => FilterType::HighShelf,
+                };
+                let freq_hz = (20 + (next_u64() % 19_981)) as u16;
+                let gain_db = ((next_u64() % 241) as f32 - 120.0) / 10.0;
+                let q = 0.5 + ((next_u64() % 25) as f32) / 10.0;
+                layers[layer_idx].bands.push(PeqBand {
+                    filter_type,
+                    freq_hz,
+                    gain_db,
+                    q,
+                });
+            }
+            cases.push((layers, max_bands));
+        }
+
+        let mut durations_us = Vec::with_capacity(cases.len());
+        let mut max_err_db = 0.0_f64;
+        for (layers, max_bands) in &cases {
+            let start = std::time::Instant::now();
+            let fitted = std::hint::black_box(fit_composite_to_hardware_bands(
+                std::hint::black_box(layers),
+                *max_bands,
+            ));
+            let elapsed_us = start.elapsed().as_micros();
+            durations_us.push(elapsed_us);
+            assert!(fitted.bands.len() <= usize::from(*max_bands));
+            max_err_db = max_err_db.max(max_abs_error(layers, &fitted));
+        }
+
+        durations_us.sort_unstable();
+        let median_us = durations_us[durations_us.len() / 2];
+        let p95_us = durations_us[(durations_us.len() * 95) / 100];
+        let max_us = durations_us[durations_us.len() - 1];
+        println!(
+            "fit_composite_to_hardware_bands (n={}): median={} us ({:.3} ms), p95={} us ({:.3} ms), max={} us ({:.3} ms), worst_err={:.3} dB",
+            durations_us.len(),
+            median_us,
+            median_us as f64 / 1000.0,
+            p95_us,
+            p95_us as f64 / 1000.0,
+            max_us,
+            max_us as f64 / 1000.0,
+            max_err_db
+        );
     }
 
     proptest! {

@@ -126,14 +126,30 @@ class BleGattTransport(
         } catch (_: IllegalArgumentException) {
             _events.emit(TransportEvent.Disconnected(kind, status = -1))
             return@withContext
+        } catch (_: SecurityException) {
+            _events.emit(TransportEvent.Disconnected(kind, status = -1))
+            return@withContext
         }
 
-        gatt = device.connectGatt(
-            context,
-            false,
-            gattCallback,
-            android.bluetooth.BluetoothDevice.TRANSPORT_LE,
-        )
+        val connectedGatt = try {
+            device.connectGatt(
+                context,
+                false,
+                gattCallback,
+                android.bluetooth.BluetoothDevice.TRANSPORT_LE,
+            )
+        } catch (_: SecurityException) {
+            gatt = null
+            _events.emit(TransportEvent.Disconnected(kind, status = -1))
+            return@withContext
+        }
+
+        if (connectedGatt == null) {
+            gatt = null
+            _events.emit(TransportEvent.Disconnected(kind, status = -1))
+            return@withContext
+        }
+        gatt = connectedGatt
     }
 
     /**
@@ -142,27 +158,40 @@ class BleGattTransport(
      */
     @SuppressLint("MissingPermission")
     private suspend fun scanForMoondropLeAddress(): String? {
-        val scanner = adapter.bluetoothLeScanner ?: return null
+        val scanner = try {
+            adapter.bluetoothLeScanner
+        } catch (_: SecurityException) {
+            null
+        } ?: return null
         val found = CompletableDeferred<String?>()
         val gaiaParcel = ParcelUuid(GAIA_BLE_SERVICE_UUID)
         val ecaParcel = ParcelUuid(ECA_SERVICE_UUID)
 
         val callback = object : ScanCallback() {
             override fun onScanResult(callbackType: Int, result: ScanResult) {
-                val record = result.scanRecord
-                val uuids = record?.serviceUuids.orEmpty()
-                val matchesUuid = uuids.any { u ->
-                    u == gaiaParcel || u == ecaParcel ||
-                        u.uuid.toString().uppercase().startsWith(MOONDROP_SERVICE_PREFIX)
-                }
-                val advName = (record?.deviceName ?: result.device?.name).orEmpty().lowercase()
-                val matchesName = MOONDROP_BLE_NAME_HINTS.any { hint -> hint in advName }
-                if (matchesUuid || matchesName) {
-                    val addr = result.device?.address
-                    if (!addr.isNullOrBlank()) {
-                        cachedLeAddress = addr
-                        found.complete(addr)
+                try {
+                    val record = result.scanRecord
+                    val uuids = record?.serviceUuids.orEmpty()
+                    val matchesUuid = uuids.any { u ->
+                        u == gaiaParcel || u == ecaParcel ||
+                            u.uuid.toString().uppercase().startsWith(MOONDROP_SERVICE_PREFIX)
                     }
+                    val deviceName = try {
+                        result.device?.name
+                    } catch (_: SecurityException) {
+                        null
+                    }
+                    val advName = (record?.deviceName ?: deviceName).orEmpty().lowercase()
+                    val matchesName = MOONDROP_BLE_NAME_HINTS.any { hint -> hint in advName }
+                    if (matchesUuid || matchesName) {
+                        val addr = result.device?.address
+                        if (!addr.isNullOrBlank()) {
+                            cachedLeAddress = addr
+                            found.complete(addr)
+                        }
+                    }
+                } catch (_: SecurityException) {
+                    found.complete(null)
                 }
             }
 
@@ -178,10 +207,18 @@ class BleGattTransport(
         return try {
             scanner.startScan(null, settings, callback)
             withTimeoutOrNull(LE_SCAN_TIMEOUT_MS) { found.await() }
+        } catch (_: SecurityException) {
+            null
         } catch (_: Throwable) {
             null
         } finally {
-            runCatching { scanner.stopScan(callback) }
+            try {
+                scanner.stopScan(callback)
+            } catch (_: SecurityException) {
+                // Permission revoked while scan was active; ignore cleanly.
+            } catch (_: Throwable) {
+                // Ignore teardown errors.
+            }
         }
     }
 
@@ -199,9 +236,46 @@ class BleGattTransport(
         activeOpResult?.complete(Result.failure(IllegalStateException("GATT disconnected")))
         activeOpResult = null
         if (active != null) {
-            runCatching { active.disconnect() }
-            runCatching { active.close() }
+            try {
+                active.disconnect()
+            } catch (_: SecurityException) {
+                // Permission revoked before disconnect; proceed to close/cleanup.
+            } catch (_: Throwable) {
+                // Ignore teardown errors.
+            }
+            try {
+                active.close()
+            } catch (_: SecurityException) {
+                // Permission revoked before close; ignore cleanly.
+            } catch (_: Throwable) {
+                // Ignore teardown errors.
+            }
         }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun handleSecurityException(activeGatt: BluetoothGatt? = gatt) {
+        writeCharacteristic = null
+        activeOpResult?.complete(
+            Result.failure(SecurityException("Bluetooth permission missing or revoked")),
+        )
+        activeOpResult = null
+        if (activeGatt != null) {
+            try {
+                activeGatt.close()
+            } catch (_: SecurityException) {
+                // Ignore close failure under revoked permission.
+            } catch (_: Throwable) {
+                // Ignore teardown errors.
+            }
+            if (this.gatt === activeGatt) {
+                this.gatt = null
+            }
+        } else {
+            this.gatt = null
+        }
+        handshakeVerified = false
+        _events.tryEmit(TransportEvent.Disconnected(kind, status = -1))
     }
 
     @SuppressLint("MissingPermission")
@@ -215,32 +289,39 @@ class BleGattTransport(
         val pending = CompletableDeferred<Result<Unit>>()
         activeOpResult = pending
 
-        val started = when (op) {
-            is GattOp.WriteCharacteristic -> {
-                val ch = writeCharacteristic
-                if (ch == null) {
-                    activeOpResult = null
-                    op.result.complete(
-                        Result.failure(IllegalStateException("No verified writable GATT characteristic discovered")),
+        val started = try {
+            when (op) {
+                is GattOp.WriteCharacteristic -> {
+                    val ch = writeCharacteristic
+                    if (ch == null) {
+                        activeOpResult = null
+                        op.result.complete(
+                            Result.failure(IllegalStateException("No verified writable GATT characteristic discovered")),
+                        )
+                        return
+                    }
+                    writeCharacteristicCompat(activeGatt, ch, op.payload)
+                }
+                is GattOp.EnableNotifications -> {
+                    activeGatt.setCharacteristicNotification(op.characteristic, true)
+                    val cccd = op.characteristic.getDescriptor(CCCD_UUID)
+                    if (cccd == null) {
+                        activeOpResult = null
+                        op.result.complete(Result.success(Unit))
+                        return
+                    }
+                    writeDescriptorCompat(
+                        activeGatt,
+                        cccd,
+                        BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE,
                     )
-                    return
                 }
-                writeCharacteristicCompat(activeGatt, ch, op.payload)
             }
-            is GattOp.EnableNotifications -> {
-                activeGatt.setCharacteristicNotification(op.characteristic, true)
-                val cccd = op.characteristic.getDescriptor(CCCD_UUID)
-                if (cccd == null) {
-                    activeOpResult = null
-                    op.result.complete(Result.success(Unit))
-                    return
-                }
-                writeDescriptorCompat(
-                    activeGatt,
-                    cccd,
-                    BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE,
-                )
-            }
+        } catch (e: SecurityException) {
+            activeOpResult = null
+            op.result.complete(Result.failure(e))
+            handleSecurityException(activeGatt)
+            return
         }
 
         if (!started) {
@@ -303,8 +384,14 @@ class BleGattTransport(
             when (newState) {
                 BluetoothProfile.STATE_CONNECTED -> {
                     _events.tryEmit(TransportEvent.Connected(kind))
-                    if (!gatt.requestMtu(REQUESTED_MTU)) {
-                        gatt.discoverServices()
+                    try {
+                        if (!gatt.requestMtu(REQUESTED_MTU)) {
+                            if (!gatt.discoverServices()) {
+                                _events.tryEmit(TransportEvent.Disconnected(kind, status = -1))
+                            }
+                        }
+                    } catch (_: SecurityException) {
+                        handleSecurityException(gatt)
                     }
                 }
                 BluetoothProfile.STATE_DISCONNECTED -> {
@@ -313,7 +400,13 @@ class BleGattTransport(
                         Result.failure(IllegalStateException("GATT disconnected (status=$status)")),
                     )
                     activeOpResult = null
-                    runCatching { gatt.close() }
+                    try {
+                        gatt.close()
+                    } catch (_: SecurityException) {
+                        // Permission revoked; ignore close failure.
+                    } catch (_: Throwable) {
+                        // Ignore teardown errors.
+                    }
                     if (this@BleGattTransport.gatt === gatt) {
                         this@BleGattTransport.gatt = null
                     }
@@ -331,7 +424,13 @@ class BleGattTransport(
 
         @SuppressLint("MissingPermission")
         override fun onMtuChanged(gatt: BluetoothGatt, mtu: Int, status: Int) {
-            gatt.discoverServices()
+            try {
+                if (!gatt.discoverServices()) {
+                    _events.tryEmit(TransportEvent.Disconnected(kind, status = -1))
+                }
+            } catch (_: SecurityException) {
+                handleSecurityException(gatt)
+            }
         }
 
         override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) {
@@ -340,40 +439,44 @@ class BleGattTransport(
                 return
             }
 
-            val serviceUuids = gatt.services.map { it.uuid.toString().uppercase() }
-            val gaiaService = gatt.getService(GAIA_BLE_SERVICE_UUID)
-            val moondropService = gatt.getService(ECA_SERVICE_UUID)
-                ?: gatt.services.firstOrNull {
-                    it.uuid.toString().uppercase().startsWith(MOONDROP_SERVICE_PREFIX)
+            try {
+                val serviceUuids = gatt.services.map { it.uuid.toString().uppercase() }
+                val gaiaService = gatt.getService(GAIA_BLE_SERVICE_UUID)
+                val moondropService = gatt.getService(ECA_SERVICE_UUID)
+                    ?: gatt.services.firstOrNull {
+                        it.uuid.toString().uppercase().startsWith(MOONDROP_SERVICE_PREFIX)
+                    }
+
+                val controlService = gaiaService ?: moondropService
+                if (controlService != null) {
+                    writeCharacteristic = controlService.getCharacteristic(GAIA_BLE_COMMAND_UUID)
+                        ?: controlService.getCharacteristic(ECA_COMMAND_UUID)
+                        ?: controlService.characteristics.firstOrNull { ch ->
+                            (ch.properties and BluetoothGattCharacteristic.PROPERTY_WRITE) != 0 ||
+                                (ch.properties and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE) != 0
+                        }
+                    val notifyChar = controlService.getCharacteristic(GAIA_BLE_RESPONSE_UUID)
+                        ?: controlService.getCharacteristic(ECA_RESPONSE_UUID)
+                        ?: controlService.characteristics.firstOrNull { ch ->
+                            (ch.properties and BluetoothGattCharacteristic.PROPERTY_NOTIFY) != 0
+                        }
+                    if (notifyChar != null) {
+                        scope.launch {
+                            opQueue.send(GattOp.EnableNotifications(notifyChar))
+                        }
+                    }
+                    handshakeVerified = true
                 }
 
-            val controlService = gaiaService ?: moondropService
-            if (controlService != null) {
-                writeCharacteristic = controlService.getCharacteristic(GAIA_BLE_COMMAND_UUID)
-                    ?: controlService.getCharacteristic(ECA_COMMAND_UUID)
-                    ?: controlService.characteristics.firstOrNull { ch ->
-                        (ch.properties and BluetoothGattCharacteristic.PROPERTY_WRITE) != 0 ||
-                            (ch.properties and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE) != 0
-                    }
-                val notifyChar = controlService.getCharacteristic(GAIA_BLE_RESPONSE_UUID)
-                    ?: controlService.getCharacteristic(ECA_RESPONSE_UUID)
-                    ?: controlService.characteristics.firstOrNull { ch ->
-                        (ch.properties and BluetoothGattCharacteristic.PROPERTY_NOTIFY) != 0
-                    }
-                if (notifyChar != null) {
-                    scope.launch {
-                        opQueue.send(GattOp.EnableNotifications(notifyChar))
-                    }
-                }
-                handshakeVerified = true
+                _events.tryEmit(
+                    TransportEvent.HandshakeReady(
+                        transport = kind,
+                        discoveredServiceUuids = serviceUuids,
+                    ),
+                )
+            } catch (_: SecurityException) {
+                handleSecurityException(gatt)
             }
-
-            _events.tryEmit(
-                TransportEvent.HandshakeReady(
-                    transport = kind,
-                    discoveredServiceUuids = serviceUuids,
-                ),
-            )
         }
 
         override fun onCharacteristicWrite(
