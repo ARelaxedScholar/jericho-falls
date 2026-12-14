@@ -1765,9 +1765,24 @@ impl ProtocolCodec for SpaceTravel2RfcommCodec {
 
         match (*feature, *command) {
             (constants::ST2_RF_FEATURE_BATTERY_REPLY, constants::ST2_RF_CMD_BATTERY_READ) => {
+                // Moondrop Edge (`fw 1.4.0`, over-ear headphones) returns 2 bytes (`00 VV`);
                 // Space Travel 2 returns 4 bytes (`01 LL 02 RR`); Moondrop Pudding
                 // (`fw 3.5.6`, Issue #2) returns 6 bytes (`01 LL 02 RR 03 CC`).
                 match payload {
+                    [single_tag, single_value] => {
+                        if *single_tag != constants::ST2_RF_BATTERY_CHANNEL_SINGLE {
+                            return Err(ProtocolError::UnknownWireValue {
+                                field: field::ST2_RF_BATTERY_CHANNEL,
+                                value: *single_tag,
+                            });
+                        }
+                        let level = Self::battery_value(*single_value)?;
+                        Ok(Some(ProtocolEvent::Battery(BatterySnapshot {
+                            left: level,
+                            right: level,
+                            case: None,
+                        })))
+                    }
                     [left_tag, left_value, right_tag, right_value] => {
                         if *left_tag != constants::ST2_RF_BATTERY_CHANNEL_LEFT {
                             return Err(ProtocolError::UnknownWireValue {

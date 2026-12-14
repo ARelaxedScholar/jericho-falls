@@ -51,6 +51,8 @@ enum ProfileArg {
     Ga2,
     /// Moondrop Pudding (MD-TWS-056, Classic SPP/RFCOMM GAIA V4 ANC V2).
     Pudding,
+    /// Moondrop Edge (over-ear ANC headphones, fw 1.4.0, Classic SPP/RFCOMM).
+    Edge,
 }
 
 impl From<ProfileArg> for DeviceProfile {
@@ -61,6 +63,7 @@ impl From<ProfileArg> for DeviceProfile {
             ProfileArg::St2Rfcomm => Self::SpaceTravel2Rfcomm,
             ProfileArg::Ga2 => Self::GoldenAges2,
             ProfileArg::Pudding => Self::Pudding,
+            ProfileArg::Edge => Self::Edge,
         }
     }
 }
@@ -68,7 +71,7 @@ impl From<ProfileArg> for DeviceProfile {
 impl ProfileArg {
     fn default_rfcomm_channel(self) -> u8 {
         match self {
-            Self::St2Rfcomm | Self::Pudding => constants::ST2_RF_CHANNEL,
+            Self::St2Rfcomm | Self::Pudding | Self::Edge => constants::ST2_RF_CHANNEL,
             Self::St1 | Self::St2 | Self::Ga2 => constants::RFCOMM_CHANNEL,
         }
     }
@@ -269,7 +272,7 @@ fn codec_for(profile: DeviceProfile) -> Box<dyn ProtocolCodec> {
         DeviceProfile::SpaceTravel1 => Box::new(GaiaV4RfcommCodec::new()),
         DeviceProfile::SpaceTravel2 => Box::new(Moondrop9EcaCodec::new()),
         DeviceProfile::GoldenAges2 => Box::new(GaiaV3BleCodec::new()),
-        DeviceProfile::SpaceTravel2Rfcomm | DeviceProfile::Pudding => {
+        DeviceProfile::SpaceTravel2Rfcomm | DeviceProfile::Pudding | DeviceProfile::Edge => {
             Box::new(SpaceTravel2RfcommCodec::new())
         }
     }

@@ -12,8 +12,8 @@ android {
         applicationId = "com.jerichofalls.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 10
-        versionName = "0.3.6-alpha"
+        versionCode = 11
+        versionName = "0.3.7-alpha"
 
         ndk {
             // Release Gate 1 targets modern 64-bit ARM + x86_64 emulator.

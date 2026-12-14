@@ -564,7 +564,7 @@ impl DeviceSession {
             DeviceProfile::SpaceTravel1 => GaiaV4RfcommCodec::new().decode_frame(raw),
             DeviceProfile::SpaceTravel2 => Moondrop9EcaCodec::new().decode_frame(raw),
             DeviceProfile::GoldenAges2 => GaiaV3BleCodec::new().decode_frame(raw),
-            DeviceProfile::SpaceTravel2Rfcomm | DeviceProfile::Pudding => {
+            DeviceProfile::SpaceTravel2Rfcomm | DeviceProfile::Pudding | DeviceProfile::Edge => {
                 SpaceTravel2RfcommCodec::new().decode_frame(raw)
             }
         };

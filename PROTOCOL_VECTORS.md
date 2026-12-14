@@ -58,6 +58,18 @@
 | **Gain & Indicator LED** | Gain `00 1D 1E 01/02` (`2`=Low, `1`=Med, `0`=High); LED `00 1D 26 01/02` (`0`=Off, `1`=On) | `[VERIFIED]` |
 | **Codec Target** | `GaiaV3BleCodec` (shared 4-byte GAIA V3/V4 PDU `[00 1D cmd_hi cmd_lo payload]`) | `[VERIFIED]` |
 
+### 1.6 Moondrop Edge (Over-Ear ANC Headphones, `fw 1.4.0`) — Classic SPP/RFCOMM
+| Field | Value | Status |
+| :--- | :--- | :--- |
+| **Model ID** | `moondrop_edge` | `[VERIFIED]` |
+| **Primary Transport** | Classic Bluetooth RFCOMM / SPP (`insecure-spp-fallback`, channel `1`) | `[VERIFIED]` |
+| **Classic SPP Service UUID** | `00001101-0000-1000-8000-00805F9B34FB` | `[VERIFIED]` |
+| **Firmware Observed** | `1.4.0` (`FF 04 00 05 00 1D 01 05 31 2E 34 2E 30`) | `[VERIFIED]` |
+| **Battery** | Single-channel over-ear reply (`1B 01 00 <pct>`, e.g. `1B 01 00 5A` = 90%) | `[VERIFIED]` |
+| **ANC / Gain / Multipoint** | ANC `10 03` / `10 29`; Gain `1E 01` -> `1F 01 00` (High); Multipoint `28 01` -> `29 01 00`, policy `28 03` -> `29 03 01` | `[VERIFIED]` |
+| **Hardware PEQ** | 5 bands (`39` bytes, header `00 04`); `PEQ_0_4`, `PEQ_5_9`, and `PEQ_0_9` all return `0B 05 00 04 ...` | `[VERIFIED]` |
+| **Codec Target** | `SpaceTravel2RfcommCodec` (`space_travel_2_rfcomm`) | `[VERIFIED]` |
+
 > **Classic variant of the same hardware:** the BT8932F-based Space Travel 2 also
 > exposes a Classic SPP/RFCOMM control path. It is a **separate profile and
 > codec** (`SpaceTravel2RfcommCodec`, §2A), selected explicitly by the user or
@@ -360,8 +372,8 @@ Total = 4 + (5 * 7) = 39 bytes
 | `4 + (i * 7) + 3..4` | `2 B` | `BAND[i].GAIN_DB` | `i16` fixed-point (e.g., `(gain_db * 100.0).round() as i16` or `* 10.0`) — confirm scale & endianness | `[VERIFY]` |
 | `4 + (i * 7) + 5..6` | `2 B` | `BAND[i].Q_FACTOR` | `u16` fixed-point (e.g., `(q * 100.0).round() as u16` or `* 1000.0`) — confirm scale & endianness | `[VERIFY]` |
 
-**Band-count evidence status — `[VERIFIED]` 5-band (ST1 / ST2) & 10-band (Pudding `fw 3.5.6`).**
-- **Space Travel Gen 1 & Space Travel 2 (`fw 1.6.0`):** 5 bands (`39` bytes, header `00 04`).
+**Band-count evidence status — `[VERIFIED]` 5-band (ST1 / ST2 / Edge) & 10-band (Pudding `fw 3.5.6`).**
+- **Space Travel Gen 1, Space Travel 2 (`fw 1.6.0`), & Moondrop Edge (`fw 1.4.0`, Lightspeed Auto-Mapper capture):** 5 bands (`39` bytes, header `00 04`). On Moondrop Edge, `PEQ_0_4`, `PEQ_5_9`, and `PEQ_0_9` all return the same 39-byte `0B 05 00 04 ...` block.
 - **Moondrop Pudding (`fw 3.5.6`, Lightspeed Auto-Mapper capture):** **10 bands (`74` bytes, header `00 09`)** hardware-verified via `PEQ_0_4` (`0A 05 00 04` -> 39B), `PEQ_5_9` (`0A 05 05 09` -> 39B), and `PEQ_0_9` (`0A 05 00 09` -> 74B `0B 05 00 09 FD 8B <10 × 7B>`). `DeviceProfile::Pudding.peq_band_count()` is `Some(10)` and writes the 3-step sequence `0A 03 3F` -> `0A 06 <74B: 00 09 ...>` -> `0A 05 00 09`.
 - External notes: `FxxkMoondrop/ADAPTATION.md` documents a 9ECA per-point PEQ API (`GET_PEQ_CONFIG` / `GET_PEQ_POINT` / `SET_PEQ_POINT` / `COMMIT_PEQ`) without a band count and marks that client unverified on hardware (`SpaceTravel2` BLE remains `None` / fail-closed).
 

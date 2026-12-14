@@ -40,19 +40,23 @@ pub enum DeviceProfile {
     GoldenAges2,
     /// Moondrop Pudding (`MD-TWS-056`) — Classic SPP/RFCOMM, GAIA V4 ANC V2.
     Pudding,
+    /// Moondrop Edge (over-ear ANC headphones, `fw 1.4.0`) — Classic SPP/RFCOMM,
+    /// 5-band 39-byte PEQ, single-channel battery (`1B 01 00 <pct>`).
+    Edge,
 }
 
 impl DeviceProfile {
     /// Every profile locked in `PROTOCOL_VECTORS.md` §1.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::SpaceTravel1,
         Self::SpaceTravel2,
         Self::SpaceTravel2Rfcomm,
         Self::GoldenAges2,
         Self::Pudding,
+        Self::Edge,
     ];
 
-    /// Model id — §1.1 / §1.2 / §1.4 / §1.5 `[VERIFIED]`.
+    /// Model id — §1.1 / §1.2 / §1.4 / §1.5 / §1.6 `[VERIFIED]`.
     #[must_use]
     pub const fn model_id(self) -> &'static str {
         match self {
@@ -61,26 +65,29 @@ impl DeviceProfile {
             Self::SpaceTravel2Rfcomm => constants::MODEL_ID_SPACE_TRAVEL_2_RFCOMM,
             Self::GoldenAges2 => constants::MODEL_ID_GOLDEN_AGES_2,
             Self::Pudding => constants::MODEL_ID_PUDDING,
+            Self::Edge => constants::MODEL_ID_EDGE,
         }
     }
 
-    /// Primary transport — §1.1 / §1.2 / §1.4 / §1.5 `[VERIFIED]`.
+    /// Primary transport — §1.1 / §1.2 / §1.4 / §1.5 / §1.6 `[VERIFIED]`.
     #[must_use]
     pub const fn transport(self) -> Transport {
         match self {
-            Self::SpaceTravel1 | Self::SpaceTravel2Rfcomm | Self::Pudding => {
+            Self::SpaceTravel1 | Self::SpaceTravel2Rfcomm | Self::Pudding | Self::Edge => {
                 Transport::ClassicRfcomm
             }
             Self::SpaceTravel2 | Self::GoldenAges2 => Transport::BleGatt,
         }
     }
 
-    /// Codec protocol id — §1.1 / §1.2 / §1.4 / §1.5 `[VERIFIED]` codec targets.
+    /// Codec protocol id — §1.1 / §1.2 / §1.4 / §1.5 / §1.6 `[VERIFIED]` codec targets.
     #[must_use]
     pub const fn protocol_id(self) -> &'static str {
         match self {
             Self::SpaceTravel1 => GaiaV4RfcommCodec::PROTOCOL_ID,
-            Self::SpaceTravel2Rfcomm | Self::Pudding => SpaceTravel2RfcommCodec::PROTOCOL_ID,
+            Self::SpaceTravel2Rfcomm | Self::Pudding | Self::Edge => {
+                SpaceTravel2RfcommCodec::PROTOCOL_ID
+            }
             Self::SpaceTravel2 => Moondrop9EcaCodec::PROTOCOL_ID,
             Self::GoldenAges2 => GaiaV3BleCodec::PROTOCOL_ID,
         }
@@ -88,8 +95,8 @@ impl DeviceProfile {
 
     /// Hardware PEQ band cap.
     ///
-    /// - Space Travel Gen 1 and Space Travel 2 Classic SPP/RFCOMM (`fw 1.6.0`):
-    ///   5 bands (39-byte block, header `00 04`).
+    /// - Space Travel Gen 1, Space Travel 2 Classic SPP/RFCOMM (`fw 1.6.0`),
+    ///   and Moondrop Edge (`fw 1.4.0`): 5 bands (39-byte block, header `00 04`).
     /// - Moondrop Pudding (`fw 3.5.6`): 10 bands (74-byte block, header `00 09`),
     ///   hardware-verified via Lightspeed Auto-Mapper `PEQ_0_9` (`0A 05 00 09` ->
     ///   74-byte `0B 05 00 09` reply).
@@ -97,7 +104,9 @@ impl DeviceProfile {
     #[must_use]
     pub const fn peq_band_count(self) -> Option<u8> {
         match self {
-            Self::SpaceTravel1 | Self::SpaceTravel2Rfcomm => Some(constants::PEQ_BAND_COUNT),
+            Self::SpaceTravel1 | Self::SpaceTravel2Rfcomm | Self::Edge => {
+                Some(constants::PEQ_BAND_COUNT)
+            }
             Self::Pudding => Some(constants::PEQ_10_BAND_COUNT),
             Self::SpaceTravel2 | Self::GoldenAges2 => None,
         }

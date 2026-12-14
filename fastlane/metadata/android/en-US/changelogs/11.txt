@@ -1,0 +1,3 @@
+- Added full MOONDROP EDGE (over-ear ANC headphones, fw 1.4.0) support verified from live Lightspeed Auto-Mapper capture
+- Added single-channel over-ear battery decoding (1B 01 00 <pct>) and dedicated over-ear headphone battery card + silhouette
+- Verified 5-band 39-byte hardware PEQ, ANC, gain, and multipoint control on MOONDROP EDGE over Classic SPP/RFCOMM

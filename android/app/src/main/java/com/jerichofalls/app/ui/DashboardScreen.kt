@@ -384,43 +384,56 @@ fun DashboardScreen(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.Bottom,
                 ) {
-                    StudioBatteryColumn(
-                        label = "LEFT",
-                        battery = sessionState.leftBattery,
-                        modifier = Modifier.weight(1f),
-                        artwork = { active ->
-                            EarbudIllustration(
-                                profile = activeProfile,
-                                isLeft = true,
-                                isActive = active && isConnected,
-                            )
-                        },
-                    )
-                    sessionState.caseBattery?.let { caseBat ->
+                    if (activeProfile == FfiDeviceProfile.EDGE) {
                         StudioBatteryColumn(
-                            label = "CASE",
-                            battery = caseBat,
+                            label = "HEADPHONES",
+                            battery = sessionState.leftBattery,
                             modifier = Modifier.weight(1f),
                             artwork = { active ->
-                                ChargingCaseIllustration(
+                                OverEarHeadphoneIllustration(
+                                    isActive = active && isConnected,
+                                )
+                            },
+                        )
+                    } else {
+                        StudioBatteryColumn(
+                            label = "LEFT",
+                            battery = sessionState.leftBattery,
+                            modifier = Modifier.weight(1f),
+                            artwork = { active ->
+                                EarbudIllustration(
                                     profile = activeProfile,
+                                    isLeft = true,
+                                    isActive = active && isConnected,
+                                )
+                            },
+                        )
+                        sessionState.caseBattery?.let { caseBat ->
+                            StudioBatteryColumn(
+                                label = "CASE",
+                                battery = caseBat,
+                                modifier = Modifier.weight(1f),
+                                artwork = { active ->
+                                    ChargingCaseIllustration(
+                                        profile = activeProfile,
+                                        isActive = active && isConnected,
+                                    )
+                                },
+                            )
+                        }
+                        StudioBatteryColumn(
+                            label = "RIGHT",
+                            battery = sessionState.rightBattery,
+                            modifier = Modifier.weight(1f),
+                            artwork = { active ->
+                                EarbudIllustration(
+                                    profile = activeProfile,
+                                    isLeft = false,
                                     isActive = active && isConnected,
                                 )
                             },
                         )
                     }
-                    StudioBatteryColumn(
-                        label = "RIGHT",
-                        battery = sessionState.rightBattery,
-                        modifier = Modifier.weight(1f),
-                        artwork = { active ->
-                            EarbudIllustration(
-                                profile = activeProfile,
-                                isLeft = false,
-                                isActive = active && isConnected,
-                            )
-                        },
-                    )
                 }
             }
         }

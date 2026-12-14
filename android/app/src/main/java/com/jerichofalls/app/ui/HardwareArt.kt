@@ -168,6 +168,72 @@ fun EarbudIllustration(
 }
 
 /**
+ * Crisp blueprint-style vector over-ear ANC headphone silhouette (MOONDROP EDGE).
+ */
+@Composable
+fun OverEarHeadphoneIllustration(
+    isActive: Boolean,
+    modifier: Modifier = Modifier.size(64.dp),
+) {
+    val accent = if (isActive) {
+        MaterialTheme.colorScheme.primary
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+    }
+    val outline = MaterialTheme.colorScheme.onSurface.copy(alpha = if (isActive) 0.85f else 0.32f)
+    val guide = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.22f)
+    val fill = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.55f)
+
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val dash = PathEffect.dashPathEffect(floatArrayOf(4f, 4f), 0f)
+
+        drawLine(guide, Offset(w * 0.5f, h * 0.04f), Offset(w * 0.5f, h * 0.96f), 1.2f, pathEffect = dash)
+        drawLine(guide, Offset(w * 0.06f, h * 0.56f), Offset(w * 0.94f, h * 0.56f), 1.2f, pathEffect = dash)
+
+        // Headband arc.
+        val band = Path().apply {
+            moveTo(w * 0.20f, h * 0.52f)
+            cubicTo(w * 0.20f, h * 0.14f, w * 0.80f, h * 0.14f, w * 0.80f, h * 0.52f)
+        }
+        drawPath(band, color = outline, style = Stroke(width = 3.2f, cap = StrokeCap.Round))
+        val innerBand = Path().apply {
+            moveTo(w * 0.26f, h * 0.48f)
+            cubicTo(w * 0.27f, h * 0.22f, w * 0.73f, h * 0.22f, w * 0.74f, h * 0.48f)
+        }
+        drawPath(innerBand, color = accent, style = Stroke(width = 1.8f, cap = StrokeCap.Round))
+
+        // Left & right over-ear cups.
+        val cupW = w * 0.22f
+        val cupH = h * 0.38f
+        val cupTop = h * 0.46f
+        for (cupLeft in listOf(w * 0.12f, w * 0.66f)) {
+            drawRoundRect(
+                color = fill,
+                topLeft = Offset(cupLeft, cupTop),
+                size = Size(cupW, cupH),
+                cornerRadius = CornerRadius(w * 0.09f),
+            )
+            drawRoundRect(
+                color = outline,
+                topLeft = Offset(cupLeft, cupTop),
+                size = Size(cupW, cupH),
+                cornerRadius = CornerRadius(w * 0.09f),
+                style = Stroke(width = 2.5f),
+            )
+            drawRoundRect(
+                color = accent,
+                topLeft = Offset(cupLeft + w * 0.04f, cupTop + h * 0.06f),
+                size = Size(cupW - w * 0.08f, cupH - h * 0.12f),
+                cornerRadius = CornerRadius(w * 0.05f),
+                style = Stroke(width = 1.8f),
+            )
+        }
+    }
+}
+
+/**
  * Crisp blueprint-style vector charging case silhouette matching the active model.
  */
 @Composable

@@ -44,6 +44,18 @@ class FfiRuntimeSmokeTest {
         assertTrue(ga2.encodeQueryBattery().isNotEmpty())
         assertTrue(ga2.encodeQuerySupportedFeatures().isNotEmpty())
         assertTrue(ga2.encodeSetAncMode(FfiAncMode.TRANSPARENCY).isNotEmpty())
+
+        val edge = DeviceSession(FfiDeviceProfile.EDGE, 1u)
+        assertTrue(edge.encodeQueryBattery().isNotEmpty())
+        assertTrue(edge.encodeSetAncMode(FfiAncMode.ANC_ON).isNotEmpty())
+        val edgeBatteryFrame = byteArrayOf(
+            0xFF.toByte(), 0x04, 0x00, 0x02, 0x00, 0x1D, 0x1B, 0x01, 0x00, 0x5A,
+        )
+        edge.onFrameReceived(edgeBatteryFrame)
+        assertEquals(
+            com.jerichofalls.core.FfiBudBattery.Percentage(90u),
+            edge.currentState().leftBattery,
+        )
     }
 
     @Test

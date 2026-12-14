@@ -25,6 +25,9 @@ pub const MODEL_ID_GOLDEN_AGES_2: &str = "moondrop_golden_ages_2";
 /// Moondrop Pudding (`MD-TWS-056`) model id — §1.5 `[VERIFIED]`.
 pub const MODEL_ID_PUDDING: &str = "moondrop_pudding";
 
+/// Moondrop Edge (over-ear ANC headphones, `fw 1.4.0`) model id — §1.6 `[VERIFIED]`.
+pub const MODEL_ID_EDGE: &str = "moondrop_edge";
+
 /// Bluetrum `9ECA0000` full GATT service & characteristic UUIDs — §1.2 `[VERIFIED]`.
 pub const ECA_SERVICE_UUID: &str = "9eca0000-7f3a-4f32-9a38-a91b2c6e0100";
 pub const ECA_COMMAND_CHAR_UUID: &str = "9eca0001-7f3a-4f32-9a38-a91b2c6e0100";
@@ -213,6 +216,7 @@ pub const ST2_RF_FEATURE_BATTERY_REPLY: u8 = 0x1B;
 pub const ST2_RF_CMD_BATTERY_READ: u8 = 0x01;
 
 /// Battery channel tag for the left bud — §2A.3 `[VERIFIED]`.
+pub const ST2_RF_BATTERY_CHANNEL_SINGLE: u8 = 0x00;
 pub const ST2_RF_BATTERY_CHANNEL_LEFT: u8 = 0x01;
 
 /// Battery channel tag for the right bud — §2A.3 `[VERIFIED]`.

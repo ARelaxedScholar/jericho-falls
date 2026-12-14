@@ -1967,6 +1967,84 @@ fn pudding_rfcomm_10_band_peq_golden_vector() {
     assert_eq!(spaced_hex(&frames[2]), "FF 04 00 02 00 1D 0A 05 00 09");
 }
 
+#[test]
+fn moondrop_edge_rfcomm_golden_vectors() {
+    assert_eq!(DeviceProfile::Edge.model_id(), constants::MODEL_ID_EDGE);
+    assert_eq!(DeviceProfile::Edge.peq_band_count(), Some(5));
+    assert_eq!(DeviceProfile::Edge.transport(), Transport::ClassicRfcomm);
+
+    let codec = st2_rf();
+
+    // Live MOONDROP EDGE (fw 1.4.0, Pixel 7a) firmware reply.
+    assert_eq!(
+        codec
+            .decode_frame(&hex("FF 04 00 05 00 1D 01 05 31 2E 34 2E 30"))
+            .expect("valid EDGE firmware reply"),
+        Some(ProtocolEvent::FirmwareVersion(b"1.4.0".to_vec()))
+    );
+
+    // Live single-channel over-ear headphone battery reply (`00 5A` = 90%).
+    assert_eq!(
+        codec
+            .decode_frame(&hex("FF 04 00 02 00 1D 1B 01 00 5A"))
+            .expect("valid EDGE single-battery reply"),
+        Some(ProtocolEvent::Battery(BatterySnapshot {
+            left: BudBattery::Percentage(90),
+            right: BudBattery::Percentage(90),
+            case: None,
+        }))
+    );
+
+    // Live gain (`00` = High) and multipoint (`00` = Off) replies.
+    assert_eq!(
+        codec
+            .decode_frame(&hex("FF 04 00 01 00 1D 1F 01 00"))
+            .expect("valid EDGE gain reply"),
+        Some(ProtocolEvent::GainLevel(GainLevel::High))
+    );
+    assert_eq!(
+        codec
+            .decode_frame(&hex("FF 04 00 01 00 1D 29 01 00"))
+            .expect("valid EDGE multipoint reply"),
+        Some(ProtocolEvent::Multipoint(false))
+    );
+
+    // Live 5-band 39-byte PEQ read-back (`PEQ_0_4` / `PEQ_5_9` / `PEQ_0_9` all return `00 04`).
+    let rx_39 = hex(
+        "FF 04 00 27 00 1D 0B 05 \
+         00 04 FE 85 \
+         00 28 08 00 00 01 2C \
+         00 9F 08 00 00 00 96 \
+         02 78 08 00 00 FF A6 \
+         09 D6 08 00 00 00 78 \
+         27 28 0B 33 00 00 78",
+    );
+    let decoded = codec.decode_frame(&rx_39).expect("valid EDGE 39B PEQ reply");
+    let Some(ProtocolEvent::PeqReadBack(payload)) = decoded else {
+        panic!("expected PeqReadBack, got {decoded:?}");
+    };
+    assert_eq!(payload.len(), constants::PEQ_PAYLOAD_LEN);
+
+    let profile = jericho_core::unpack_peq_39_bytes(&payload).expect("unpack 5-band EDGE PEQ");
+    assert_eq!(profile.bands.len(), 5);
+    assert_eq!(profile.bands[0].freq_hz, 40);
+    assert_eq!(profile.bands[1].freq_hz, 159);
+    assert_eq!(profile.bands[2].freq_hz, 632);
+    assert_eq!(profile.bands[3].freq_hz, 2_518);
+    assert_eq!(profile.bands[4].freq_hz, 10_024);
+
+    // Round-trip through the 3-step 5-band pipeline:
+    // 0A 03 3F -> 0A 06 <39B: 00 04 ...> -> 0A 05 00 04.
+    let frames = codec
+        .encode_apply_peq(&profile)
+        .expect("encode 5-band EDGE pipeline");
+    assert_eq!(frames.len(), 3);
+    assert_eq!(spaced_hex(&frames[0]), "FF 04 00 01 00 1D 0A 03 3F");
+    assert_eq!(frames[1].len(), 8 + 39);
+    assert_eq!(&frames[1][8..], payload.as_slice());
+    assert_eq!(spaced_hex(&frames[2]), "FF 04 00 02 00 1D 0A 05 00 04");
+}
+
 proptest! {
     #[test]
     fn anc_wire_bytes_round_trip(byte in any::<u8>()) {

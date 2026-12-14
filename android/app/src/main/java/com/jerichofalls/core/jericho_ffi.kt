@@ -3155,7 +3155,8 @@ enum class FfiDeviceProfile {
     SPACE_TRAVEL2,
     SPACE_TRAVEL2_RFCOMM,
     GOLDEN_AGES2,
-    PUDDING;
+    PUDDING,
+    EDGE;
 
     
 
