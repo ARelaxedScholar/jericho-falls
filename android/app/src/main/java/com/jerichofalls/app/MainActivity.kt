@@ -174,7 +174,9 @@ private fun JerichoAppShell(
 
     var activeProfile by remember { mutableStateOf(FfiDeviceProfile.SPACE_TRAVEL2_RFCOMM) }
     val session = remember(activeProfile) { DeviceSession(activeProfile, 1u) }
-    var sessionState by remember(session) { mutableStateOf(session.currentState()) }
+    // Keep a single MutableState holder across profile switches so the long-lived
+    // `LaunchedEffect(activeTransport)` collector never writes to an orphaned delegate.
+    var sessionState by remember { mutableStateOf(session.currentState()) }
     var activeDeviceName by remember { mutableStateOf("Space Travel 2") }
     var lastConnectedAddress by remember { mutableStateOf<String?>(null) }
     var isConnected by remember { mutableStateOf(false) }
@@ -247,6 +249,7 @@ private fun JerichoAppShell(
         if (activeProfile == FfiDeviceProfile.GOLDEN_AGES2) bleTransport else rfcommTransport
 
     LaunchedEffect(session) {
+        sessionState = session.currentState()
         activeListener?.let { session.setActiveListenerCalibration(it) }
         lastPeqProfile?.let { session.setLayer1Profile(it) }
     }

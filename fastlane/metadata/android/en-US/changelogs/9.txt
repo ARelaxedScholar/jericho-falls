@@ -1,0 +1,1 @@
+- Fixed Compose state-holder capture bug on profile switches (e.g. default ST2 -> Moondrop Pudding) that left L/R/Case battery readouts stuck on "--" even after battery replies were decoded
