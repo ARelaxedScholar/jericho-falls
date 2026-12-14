@@ -26,6 +26,29 @@ class AndroidSoftwareDspEngine {
             31u, 62u, 125u, 250u, 500u, 1000u, 2000u, 4000u, 8000u, 16000u,
         )
 
+        /**
+         * Compute ear-safe, attenuation-only preamp headroom (`<= 0 dB`).
+         *
+         * Clamps any requested preamp strictly into `[-24, 0] dB` and applies
+         * automatic negative headroom equal to `-max(0, maxBandBoostDb)` so
+         * enabling an EQ boost never jumps louder than stock or clips.
+         */
+        fun computeSafePreampDb(requestedPreampDb: Float, bandGainsDb: List<Float>): Float {
+            val userPreamp = if (requestedPreampDb.isFinite()) {
+                requestedPreampDb.coerceIn(-24f, 0f)
+            } else {
+                0f
+            }
+            val maxBandBoostDb = bandGainsDb
+                .asSequence()
+                .filter { it.isFinite() }
+                .map { it.coerceIn(-12f, 12f) }
+                .maxOrNull()
+                ?: 0f
+            val autoHeadroomDb = -maxOf(0f, maxBandBoostDb)
+            return minOf(userPreamp, autoHeadroomDb).coerceIn(-24f, 0f)
+        }
+
         /** Build a neutral 10-band profile, preserving any existing bands up to 10. */
         fun expandTo10Bands(existing: FfiPeqProfile): FfiPeqProfile {
             if (existing.bands.size >= MAX_SOFTWARE_BANDS) {
@@ -93,6 +116,7 @@ class AndroidSoftwareDspEngine {
 
             val dp = engine ?: return false
             val eq = DynamicsProcessing.Eq(true, true, sortedBands.size)
+            val clampedGains = ArrayList<Float>(sortedBands.size)
             sortedBands.forEachIndexed { idx, band ->
                 val nextFreq = sortedBands.getOrNull(idx + 1)?.freqHz?.toFloat()
                 val cutoffHz = if (nextFreq != null) {
@@ -100,18 +124,26 @@ class AndroidSoftwareDspEngine {
                 } else {
                     20_000f
                 }
+                val clampedGain = if (band.gainDb.isFinite()) {
+                    band.gainDb.coerceIn(-12f, 12f)
+                } else {
+                    0f
+                }
+                clampedGains.add(clampedGain)
                 val eqBand = DynamicsProcessing.EqBand(
                     true,
                     cutoffHz.coerceIn(20f, 20_000f),
-                    band.gainDb.coerceIn(-12f, 12f),
+                    clampedGain,
                 )
                 eq.setBand(idx, eqBand)
             }
 
-            val preamp = profile.preampDb.coerceIn(-24f, 6f)
+            // Ear-safety (`INV-EAR-SAFETY`): attenuation-only preamp (`<= 0 dB`) plus
+            // automatic negative headroom so boosted bands never jump louder or clip.
+            val preamp = computeSafePreampDb(profile.preampDb, clampedGains)
             dp.setPreEqAllChannelsTo(eq)
-            dp.setInputGainbyChannel(0, (preamp + leftTrimDb.coerceIn(-6f, 0f)))
-            dp.setInputGainbyChannel(1, (preamp + rightTrimDb.coerceIn(-6f, 0f)))
+            dp.setInputGainbyChannel(0, (preamp + leftTrimDb.coerceIn(-6f, 0f)).coerceIn(-30f, 0f))
+            dp.setInputGainbyChannel(1, (preamp + rightTrimDb.coerceIn(-6f, 0f)).coerceIn(-30f, 0f))
 
             // Soft safety limiter at -0.5 dB to prevent digital clipping on boosted bands.
             val limiter = DynamicsProcessing.Limiter(

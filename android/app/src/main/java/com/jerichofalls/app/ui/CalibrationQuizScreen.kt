@@ -1,7 +1,9 @@
 package com.jerichofalls.app.ui
 
+import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioTrack
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -24,6 +26,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -32,6 +35,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.jerichofalls.core.DeviceSession
@@ -39,8 +43,11 @@ import com.jerichofalls.core.FfiCalibrationQuizResult
 import com.jerichofalls.core.FfiListenerCalibrationProfile
 import com.jerichofalls.core.synthesizeListenerCalibration
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.PI
 import kotlin.math.pow
 import kotlin.math.roundToInt
@@ -97,15 +104,54 @@ fun CalibrationQuizScreen(
     onDeleteListener: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
+    val audioManager = remember(context) {
+        context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    }
     val scope = rememberCoroutineScope()
     val totalSteps = 7 // 0 = L/R, 1..5 = 5 frequencies, 6 = Summary
 
     var inWizard by remember { mutableStateOf(savedListeners.isEmpty()) }
     var isPlayingTone by remember { mutableStateOf(false) }
+    var mediaVolumeFraction by remember { mutableFloatStateOf(readMediaVolumeFraction(audioManager)) }
+    var activeToneJob by remember { mutableStateOf<Job?>(null) }
+    val activeTrackRef = remember { AtomicReference<AudioTrack?>(null) }
     var stepIndex by remember { mutableIntStateOf(0) }
     var listenerName by remember { mutableStateOf("My Ears") }
     var lrTrim by remember { mutableFloatStateOf(0f) }
     var bandBoosts by remember { mutableStateOf(listOf(0f, 0f, 0f, 0f, 0f)) }
+
+    fun stopActiveTone() {
+        activeToneJob?.cancel()
+        activeToneJob = null
+        activeTrackRef.getAndSet(null)?.let { track ->
+            runCatching {
+                track.pause()
+                track.flush()
+                track.stop()
+                track.release()
+            }
+        }
+        isPlayingTone = false
+    }
+
+    fun launchToneSequence(block: suspend (Float) -> Unit) {
+        stopActiveTone()
+        val volFraction = readMediaVolumeFraction(audioManager)
+        mediaVolumeFraction = volFraction
+        isPlayingTone = true
+        activeToneJob = scope.launch(Dispatchers.Default) {
+            try {
+                block(volFraction)
+            } finally {
+                isPlayingTone = false
+            }
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose { stopActiveTone() }
+    }
 
     Column(
         modifier = modifier
@@ -136,7 +182,12 @@ fun CalibrationQuizScreen(
                     Text("+ New")
                 }
             } else if (savedListeners.isNotEmpty()) {
-                OutlinedButton(onClick = { inWizard = false }) {
+                OutlinedButton(
+                    onClick = {
+                        stopActiveTone()
+                        inWizard = false
+                    },
+                ) {
                     Text("Saved (${savedListeners.size})")
                 }
             }
@@ -226,6 +277,33 @@ fun CalibrationQuizScreen(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
 
+        if (mediaVolumeFraction > HIGH_VOLUME_THRESHOLD) {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.errorContainer,
+                ),
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = "Ear Safety: Media Volume Is High (${(mediaVolumeFraction * 100f).roundToInt()}%)",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                    )
+                    Text(
+                        text = "Lower your phone's media volume to ~40% before playing calibration tones. High-frequency pure tones (4 kHz+) are automatically attenuated for hearing protection.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                    )
+                }
+            }
+        }
+
         when (stepIndex) {
             // Step 0: L/R Centering.
             0 -> {
@@ -254,13 +332,15 @@ fun CalibrationQuizScreen(
                             enabled = !isPlayingTone,
                             onClick = {
                                 val pan = lrTrim
-                                isPlayingTone = true
-                                scope.launch(Dispatchers.Default) {
-                                    try {
-                                        playStereoTone(freqHz = 90.0, durationMs = 800, gainDb = 0f, panLR = pan)
-                                    } finally {
-                                        isPlayingTone = false
-                                    }
+                                launchToneSequence { volFraction ->
+                                    playStereoTone(
+                                        freqHz = 90.0,
+                                        durationMs = 800,
+                                        gainDb = 0f,
+                                        panLR = pan,
+                                        mediaVolumeFraction = volFraction,
+                                        activeTrackRef = activeTrackRef,
+                                    )
                                 }
                             },
                             modifier = Modifier.fillMaxWidth(),
@@ -322,15 +402,24 @@ fun CalibrationQuizScreen(
                             enabled = !isPlayingTone,
                             onClick = {
                                 val boost = currentGain
-                                isPlayingTone = true
-                                scope.launch(Dispatchers.Default) {
-                                    try {
-                                        playStereoTone(freqHz = 1000.0, durationMs = 550, gainDb = 0f, panLR = 0f)
-                                        Thread.sleep(200L)
-                                        playStereoTone(freqHz = spec.freqHz, durationMs = 600, gainDb = boost, panLR = 0f)
-                                    } finally {
-                                        isPlayingTone = false
-                                    }
+                                launchToneSequence { volFraction ->
+                                    playStereoTone(
+                                        freqHz = 1000.0,
+                                        durationMs = 550,
+                                        gainDb = 0f,
+                                        panLR = 0f,
+                                        mediaVolumeFraction = volFraction,
+                                        activeTrackRef = activeTrackRef,
+                                    )
+                                    delay(200L)
+                                    playStereoTone(
+                                        freqHz = spec.freqHz,
+                                        durationMs = 600,
+                                        gainDb = boost,
+                                        panLR = 0f,
+                                        mediaVolumeFraction = volFraction,
+                                        activeTrackRef = activeTrackRef,
+                                    )
                                 }
                             },
                             modifier = Modifier.fillMaxWidth(),
@@ -345,8 +434,15 @@ fun CalibrationQuizScreen(
                         ) {
                             OutlinedButton(
                                 onClick = {
-                                    scope.launch(Dispatchers.Default) {
-                                        playStereoTone(freqHz = 1000.0, durationMs = 500, gainDb = 0f, panLR = 0f)
+                                    launchToneSequence { volFraction ->
+                                        playStereoTone(
+                                            freqHz = 1000.0,
+                                            durationMs = 500,
+                                            gainDb = 0f,
+                                            panLR = 0f,
+                                            mediaVolumeFraction = volFraction,
+                                            activeTrackRef = activeTrackRef,
+                                        )
                                     }
                                 },
                                 modifier = Modifier.weight(1f),
@@ -356,8 +452,15 @@ fun CalibrationQuizScreen(
                             OutlinedButton(
                                 onClick = {
                                     val boost = currentGain
-                                    scope.launch(Dispatchers.Default) {
-                                        playStereoTone(freqHz = spec.freqHz, durationMs = 500, gainDb = boost, panLR = 0f)
+                                    launchToneSequence { volFraction ->
+                                        playStereoTone(
+                                            freqHz = spec.freqHz,
+                                            durationMs = 500,
+                                            gainDb = boost,
+                                            panLR = 0f,
+                                            mediaVolumeFraction = volFraction,
+                                            activeTrackRef = activeTrackRef,
+                                        )
                                     }
                                 },
                                 modifier = Modifier.weight(1f),
@@ -441,7 +544,10 @@ fun CalibrationQuizScreen(
         ) {
             if (stepIndex > 0) {
                 OutlinedButton(
-                    onClick = { stepIndex -= 1 },
+                    onClick = {
+                        stopActiveTone()
+                        stepIndex -= 1
+                    },
                     modifier = Modifier.weight(1f),
                 ) {
                     Text("Back")
@@ -449,6 +555,7 @@ fun CalibrationQuizScreen(
             } else {
                 OutlinedButton(
                     onClick = {
+                        stopActiveTone()
                         onSelectListener(null)
                         if (savedListeners.isNotEmpty()) inWizard = false
                     },
@@ -460,7 +567,10 @@ fun CalibrationQuizScreen(
 
             if (stepIndex < totalSteps - 1) {
                 Button(
-                    onClick = { stepIndex += 1 },
+                    onClick = {
+                        stopActiveTone()
+                        stepIndex += 1
+                    },
                     modifier = Modifier.weight(1f),
                     shape = RoundedCornerShape(14.dp),
                 ) {
@@ -469,6 +579,7 @@ fun CalibrationQuizScreen(
             } else {
                 Button(
                     onClick = {
+                        stopActiveTone()
                         val quiz = FfiCalibrationQuizResult(
                             lowBassCenteringTrim = lrTrim,
                             thresholdMatch60HzDb = bandBoosts[0],
@@ -498,24 +609,52 @@ fun CalibrationQuizScreen(
     }
 }
 
+private const val HIGH_VOLUME_THRESHOLD = 0.55f
+
+private fun readMediaVolumeFraction(audioManager: AudioManager?): Float {
+    if (audioManager == null) return 0f
+    val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+    if (maxVol <= 0) return 0f
+    val curVol = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+    return (curVol.toFloat() / maxVol.toFloat()).coerceIn(0f, 1f)
+}
+
 /**
  * Plays a smooth, click-free stereo A2DP sine tone scaled by [gainDb] and panned
  * by [panLR] (`-1.0` = left, `0.0` = center, `+1.0` = right).
- * Never opens the earbuds' microphone (preserves stereo A2DP).
+ *
+ * Enforces `INV-EAR-SAFETY`:
+ * - 15 ms linear fade-in / fade-out envelope prevents click transients.
+ * - Attenuates high-frequency (`>= 4 kHz`) pure tones and caps output amplitude
+ *   when system media volume exceeds 55%.
+ * - Registers the active [AudioTrack] in [activeTrackRef] and uses cancellable
+ *   coroutine `delay` so Back/Cancel/Dispose stops playback immediately.
+ * - Never opens the earbuds' microphone (preserves stereo A2DP).
  */
-private fun playStereoTone(
+private suspend fun playStereoTone(
     freqHz: Double,
     durationMs: Int,
     gainDb: Float,
     panLR: Float,
+    mediaVolumeFraction: Float,
+    activeTrackRef: AtomicReference<AudioTrack?>,
 ) {
     val sampleRate = 48_000
     val numFrames = (sampleRate * durationMs) / 1000
     val pcm = ShortArray(numFrames * 2)
 
-    // Base amplitude leaves plenty of headroom for up to +12 dB slider boost without clipping.
+    // Base amplitude leaves headroom for up to +12 dB slider boost without clipping,
+    // with stricter ceilings for sensitive high-frequency (>= 4 kHz) pure tones
+    // and when media volume is above 55%.
+    val highFreqAttenuation = if (freqHz >= 4000.0) 0.55 else 1.0
+    val ampCeiling = when {
+        freqHz >= 4000.0 && mediaVolumeFraction > HIGH_VOLUME_THRESHOLD -> 0.18
+        freqHz >= 4000.0 -> 0.28
+        mediaVolumeFraction > HIGH_VOLUME_THRESHOLD -> 0.30
+        else -> 0.55
+    }
     val linearGain = 10.0.pow(gainDb.coerceIn(-12f, 12f).toDouble() / 20.0)
-    val baseAmp = (0.12 * linearGain).coerceAtMost(0.55) * Short.MAX_VALUE
+    val baseAmp = (0.12 * linearGain * highFreqAttenuation).coerceAtMost(ampCeiling) * Short.MAX_VALUE
     val pan = panLR.coerceIn(-1f, 1f).toDouble()
     val leftScale = ((1.0 - pan) / 2.0).coerceIn(0.0, 1.0) * 1.414
     val rightScale = ((1.0 + pan) / 2.0).coerceIn(0.0, 1.0) * 1.414
@@ -550,13 +689,19 @@ private fun playStereoTone(
         .setTransferMode(AudioTrack.MODE_STATIC)
         .build()
 
-    runCatching {
+    activeTrackRef.set(track)
+    try {
         track.write(pcm, 0, pcm.size)
         track.play()
-        Thread.sleep(durationMs.toLong() + 40L)
-    }
-    runCatching {
-        track.stop()
-        track.release()
+        delay(durationMs.toLong() + 40L)
+    } finally {
+        if (activeTrackRef.compareAndSet(track, null)) {
+            runCatching {
+                track.pause()
+                track.flush()
+                track.stop()
+                track.release()
+            }
+        }
     }
 }

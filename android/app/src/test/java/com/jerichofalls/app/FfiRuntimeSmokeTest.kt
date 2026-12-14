@@ -1,5 +1,6 @@
 package com.jerichofalls.app
 
+import com.jerichofalls.app.audio.AndroidSoftwareDspEngine
 import com.jerichofalls.app.system.UpdateChecker
 import com.jerichofalls.core.DeviceSession
 import com.jerichofalls.core.FfiAncMode
@@ -84,6 +85,34 @@ class FfiRuntimeSmokeTest {
         val decrypted = decryptVaultSnapshotJson(masterKey, blob)
         val merged = mergeVaultSnapshotsJson(emptySnapshot, decrypted)
         assertTrue(merged.contains("\"schema_version\":1"))
+    }
+
+    @Test
+    fun softwareDspPreampIsAlwaysAttenuationOnlyWithAutoHeadroom() {
+        // Positive preamp is clamped to <= 0 dB and offset by max positive band boost.
+        assertEquals(
+            -6.0f,
+            AndroidSoftwareDspEngine.computeSafePreampDb(6.0f, listOf(6.0f, -3.0f, 2.0f)),
+            1e-4f,
+        )
+        // Cut-only EQ with positive requested preamp clamps to 0 dB (never boosts).
+        assertEquals(
+            0.0f,
+            AndroidSoftwareDspEngine.computeSafePreampDb(4.0f, listOf(-4.0f, -2.0f)),
+            1e-4f,
+        )
+        // Deeper user attenuation is preserved without double-attenuating.
+        assertEquals(
+            -10.0f,
+            AndroidSoftwareDspEngine.computeSafePreampDb(-10.0f, listOf(5.0f)),
+            1e-4f,
+        )
+        // Non-finite inputs never produce NaN or positive gain.
+        assertEquals(
+            -12.0f,
+            AndroidSoftwareDspEngine.computeSafePreampDb(Float.NaN, listOf(20.0f, Float.POSITIVE_INFINITY)),
+            1e-4f,
+        )
     }
 
     @Test
