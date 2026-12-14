@@ -875,8 +875,11 @@ impl DeviceSession {
             DeviceProfile::SpaceTravel2 | DeviceProfile::GoldenAges2 => {
                 Moondrop9EcaCodec::new().encode_apply_peq(fitted)?
             }
-            DeviceProfile::SpaceTravel2Rfcomm | DeviceProfile::Pudding => {
+            DeviceProfile::SpaceTravel2Rfcomm => {
                 SpaceTravel2RfcommCodec::new().encode_apply_peq(fitted)?
+            }
+            DeviceProfile::Pudding => {
+                SpaceTravel2RfcommCodec::new().encode_apply_peq_10_band(fitted)?
             }
         };
         Ok(FfiApplyEqPackets {

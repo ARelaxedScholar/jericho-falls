@@ -54,6 +54,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -90,9 +91,13 @@ import com.jerichofalls.core.FfiAncMode
 import com.jerichofalls.core.FfiDeviceProfile
 import com.jerichofalls.core.FfiGainLevel
 import com.jerichofalls.core.FfiListenerCalibrationProfile
+import com.jerichofalls.core.FfiPeqProfile
 import com.jerichofalls.core.FfiProtocolEvent
 import com.jerichofalls.core.FfiSessionInput
+import com.jerichofalls.core.FfiTransport
+import com.jerichofalls.core.fitCompositeToHardwareBands
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -174,6 +179,9 @@ private fun JerichoAppShell(
     var lastConnectedAddress by remember { mutableStateOf<String?>(null) }
     var isConnected by remember { mutableStateOf(false) }
     var isConnecting by remember { mutableStateOf(false) }
+    var isAudioOnlyDevice by remember { mutableStateOf(false) }
+    var softwareDspEnabled by remember { mutableStateOf(false) }
+    var handshakeTimeoutJob by remember { mutableStateOf<Job?>(null) }
     var connectionStatus by remember { mutableStateOf("Searching for Moondrop earbuds...") }
     var allBondedDevices by remember { mutableStateOf<List<BondedDeviceItem>>(emptyList()) }
     var hasBtPermission by remember { mutableStateOf(checkBluetoothPermissions(context)) }
@@ -269,22 +277,79 @@ private fun JerichoAppShell(
         }
     }
 
+    fun applySoftwareDsp(
+        profileOverride: FfiPeqProfile? = null,
+        listenerOverride: FfiListenerCalibrationProfile? = activeListener,
+        enabled: Boolean = softwareDspEnabled,
+    ) {
+        if (!enabled) {
+            softwareDspEngine.disable()
+            return
+        }
+        val baseProfile = profileOverride ?: lastPeqProfile
+        val layers = buildList {
+            if (baseProfile != null && baseProfile.bands.isNotEmpty()) add(baseProfile)
+            val listenerBands = listenerOverride?.bands.orEmpty()
+            if (listenerBands.isNotEmpty()) {
+                add(FfiPeqProfile(preampDb = 0f, bands = listenerBands))
+            }
+        }
+        val effectiveProfile = when {
+            layers.isEmpty() -> AndroidSoftwareDspEngine.expandTo10Bands(
+                FfiPeqProfile(preampDb = 0f, bands = emptyList()),
+            )
+            layers.size == 1 && layers[0].bands.size <= AndroidSoftwareDspEngine.MAX_SOFTWARE_BANDS ->
+                layers[0]
+            else -> runCatching {
+                fitCompositeToHardwareBands(
+                    layers,
+                    AndroidSoftwareDspEngine.MAX_SOFTWARE_BANDS.toUByte(),
+                )
+            }.getOrElse { layers.first() }
+        }
+        val balance = listenerOverride?.leftRightBalanceTrimDb ?: 0f
+        val leftTrim = if (balance > 0f) -balance else 0f
+        val rightTrim = if (balance < 0f) balance else 0f
+        softwareDspEngine.apply(effectiveProfile, leftTrim, rightTrim)
+    }
+
     fun connectTo(device: BondedDeviceItem) {
         val targetProfile = inferProfileFromDeviceName(device.name)
         val transport: BluetoothTransport = (
             if (targetProfile == FfiDeviceProfile.GOLDEN_AGES2) bleTransport else rfcommTransport
             ) ?: return
         if (isConnecting) return
+        handshakeTimeoutJob?.cancel()
+        handshakeTimeoutJob = null
         if (activeProfile != targetProfile) {
             activeProfile = targetProfile
         }
-        isConnecting = true
         activeDeviceName = device.name
         lastConnectedAddress = device.address
-        connectionStatus = "Connecting to ${device.name}..."
         discoveredUuids = runCatching {
             btAdapter?.getRemoteDevice(device.address)?.uuids?.map { it.uuid.toString().uppercase() }.orEmpty()
         }.getOrDefault(emptyList())
+
+        if (isKnownAudioOnlyModel(device.name)) {
+            isConnected = false
+            isConnecting = false
+            isAudioOnlyDevice = true
+            firmwareVersion = null
+            connectionStatus = "Audio-only · Phone DSP ready"
+            if (!softwareDspEnabled && (lastPeqProfile != null || activeListener != null)) {
+                softwareDspEnabled = true
+            }
+            if (softwareDspEnabled) {
+                applySoftwareDsp(enabled = true)
+            }
+            scope.launch(Dispatchers.IO) { transport.disconnect() }
+            return
+        }
+
+        isAudioOnlyDevice = false
+        isConnecting = true
+        firmwareVersion = null
+        connectionStatus = "Connecting to ${device.name}..."
         scope.launch(Dispatchers.IO) { transport.connect(device.address) }
     }
 
@@ -298,7 +363,17 @@ private fun JerichoAppShell(
         }
     }
 
-    fun pushCompositeIfConnected() {
+    fun pushCompositeIfConnected(
+        profileOverride: FfiPeqProfile? = null,
+        listenerOverride: FfiListenerCalibrationProfile? = activeListener,
+    ) {
+        if (softwareDspEnabled) {
+            applySoftwareDsp(
+                profileOverride = profileOverride,
+                listenerOverride = listenerOverride,
+                enabled = true,
+            )
+        }
         if (!isConnected) return
         runCatching { session.encodeApplyCompositeEq() }
             .onSuccess { res -> sendPeqFrames(res.frames) }
@@ -354,35 +429,76 @@ private fun JerichoAppShell(
         }
     }
 
-    // Collect live RFCOMM / BLE GATT events and feed them into the verified Rust DeviceSession.
-    LaunchedEffect(activeTransport, session) {
+    // Keep the event collector attached across profile switches (e.g. default ST2 -> Pudding)
+    // so SharedFlow Connecting/Connected events are never dropped on first launch.
+    val currentSession by rememberUpdatedState(session)
+    LaunchedEffect(activeTransport) {
         val transport = activeTransport ?: return@LaunchedEffect
         transport.events.collect { event ->
+            val liveSession = currentSession
             when (event) {
                 is TransportEvent.Connecting -> {
-                    session.step(FfiSessionInput.TransportConnecting(event.transport))
+                    handshakeTimeoutJob?.cancel()
+                    handshakeTimeoutJob = null
+                    liveSession.step(FfiSessionInput.TransportConnecting(event.transport))
                     isConnected = false
                     isConnecting = true
+                    isAudioOnlyDevice = false
                     connectionStatus = "Connecting..."
                 }
                 is TransportEvent.Connected -> {
-                    session.step(FfiSessionInput.TransportConnected(event.transport))
-                    connectionStatus = "Handshaking..."
+                    liveSession.step(FfiSessionInput.TransportConnected(event.transport))
+                    if (event.transport == FfiTransport.CLASSIC_RFCOMM) {
+                        connectionStatus = "Verifying protocol..."
+                        // Send strictly read-only queries to verify the earbuds actually
+                        // speak a supported vendor protocol before promoting to Verified.
+                        scope.launch(Dispatchers.IO) {
+                            val handshakeProbes = listOfNotNull(
+                                runCatching { liveSession.encodeQueryFirmware() }.getOrNull(),
+                                runCatching { liveSession.encodeQueryBattery() }.getOrNull(),
+                                runCatching { liveSession.encodeQueryGain() }.getOrNull(),
+                            )
+                            for (frame in handshakeProbes) {
+                                transport.send(frame)
+                                delay(90L)
+                            }
+                        }
+                        handshakeTimeoutJob?.cancel()
+                        handshakeTimeoutJob = scope.launch {
+                            delay(2_200L)
+                            if (!isConnected) {
+                                isConnecting = false
+                                isAudioOnlyDevice = true
+                                connectionStatus = "Audio-only · No vendor protocol"
+                                if (!softwareDspEnabled && (lastPeqProfile != null || activeListener != null)) {
+                                    softwareDspEnabled = true
+                                }
+                                if (softwareDspEnabled) {
+                                    applySoftwareDsp(enabled = true)
+                                }
+                            }
+                        }
+                    } else {
+                        connectionStatus = "Handshaking..."
+                    }
                 }
                 is TransportEvent.HandshakeReady -> {
-                    session.step(FfiSessionInput.HandshakeVerified(event.transport))
+                    handshakeTimeoutJob?.cancel()
+                    handshakeTimeoutJob = null
+                    liveSession.step(FfiSessionInput.HandshakeVerified(event.transport))
                     isConnected = true
                     isConnecting = false
+                    isAudioOnlyDevice = false
                     connectionStatus = "Connected"
                     // Sync real hardware state on connect (capabilities, battery, gain, multipoint, LED, firmware).
                     scope.launch(Dispatchers.IO) {
                         val initFrames = listOfNotNull(
-                            runCatching { session.encodeQuerySupportedFeatures() }.getOrNull(),
-                            runCatching { session.encodeQueryBattery() }.getOrNull(),
-                            runCatching { session.encodeQueryGain() }.getOrNull(),
-                            runCatching { session.encodeQueryMultipoint() }.getOrNull(),
-                            runCatching { session.encodeQueryLed() }.getOrNull(),
-                            runCatching { session.encodeQueryFirmware() }.getOrNull(),
+                            runCatching { liveSession.encodeQuerySupportedFeatures() }.getOrNull(),
+                            runCatching { liveSession.encodeQueryBattery() }.getOrNull(),
+                            runCatching { liveSession.encodeQueryGain() }.getOrNull(),
+                            runCatching { liveSession.encodeQueryMultipoint() }.getOrNull(),
+                            runCatching { liveSession.encodeQueryLed() }.getOrNull(),
+                            runCatching { liveSession.encodeQueryFirmware() }.getOrNull(),
                         )
                         for (frame in initFrames) {
                             transport.send(frame)
@@ -391,8 +507,29 @@ private fun JerichoAppShell(
                     }
                 }
                 is TransportEvent.FrameReceived -> {
-                    runCatching { session.decodeAndApplyFrame(event.payload) }
+                    runCatching { liveSession.decodeAndApplyFrame(event.payload) }
                         .onSuccess { outcome ->
+                            if (!isConnected && event.transport == FfiTransport.CLASSIC_RFCOMM) {
+                                handshakeTimeoutJob?.cancel()
+                                handshakeTimeoutJob = null
+                                liveSession.step(FfiSessionInput.HandshakeVerified(event.transport))
+                                isConnected = true
+                                isConnecting = false
+                                isAudioOnlyDevice = false
+                                connectionStatus = "Connected"
+                                // Fetch remaining state after the first verified reply.
+                                scope.launch(Dispatchers.IO) {
+                                    val followUp = listOfNotNull(
+                                        runCatching { liveSession.encodeQuerySupportedFeatures() }.getOrNull(),
+                                        runCatching { liveSession.encodeQueryMultipoint() }.getOrNull(),
+                                        runCatching { liveSession.encodeQueryLed() }.getOrNull(),
+                                    )
+                                    for (frame in followUp) {
+                                        transport.send(frame)
+                                        delay(90L)
+                                    }
+                                }
+                            }
                             when (val ev = outcome.event) {
                                 is FfiProtocolEvent.AncMode -> currentAncMode = ev.mode
                                 is FfiProtocolEvent.GainLevel -> currentGain = ev.level
@@ -405,14 +542,18 @@ private fun JerichoAppShell(
                         }
                 }
                 is TransportEvent.Disconnected -> {
+                    handshakeTimeoutJob?.cancel()
+                    handshakeTimeoutJob = null
                     val status = event.status.coerceIn(0, 255).toUByte()
-                    session.step(FfiSessionInput.TransportDisconnected(event.transport, status))
+                    liveSession.step(FfiSessionInput.TransportDisconnected(event.transport, status))
                     isConnected = false
                     isConnecting = false
-                    connectionStatus = "Disconnected"
+                    if (!isAudioOnlyDevice) {
+                        connectionStatus = "Disconnected"
+                    }
                 }
             }
-            sessionState = session.currentState()
+            sessionState = liveSession.currentState()
         }
     }
 
@@ -570,6 +711,13 @@ private fun JerichoAppShell(
                     deviceName = activeDeviceName,
                     firmwareVersion = firmwareVersion,
                     isConnected = isConnected,
+                    isAudioOnly = isAudioOnlyDevice,
+                    softwareDspEnabled = softwareDspEnabled,
+                    hardwareBandCount = sessionState.peqBandCap.toInt().coerceAtLeast(5),
+                    onToggleSoftwareDsp = { enabled ->
+                        softwareDspEnabled = enabled
+                        applySoftwareDsp(enabled = enabled)
+                    },
                     connectionStatus = connectionStatus,
                     hasBtPermission = hasBtPermission,
                     bondedDevices = allBondedDevices,
@@ -651,7 +799,10 @@ private fun JerichoAppShell(
                         lastPeqProfile = preset.profile
                         store.saveLastPeq(preset.profile)
                         session.setLayer1Profile(preset.profile)
-                        pushCompositeIfConnected()
+                        if (isAudioOnlyDevice && !softwareDspEnabled) {
+                            softwareDspEnabled = true
+                        }
+                        pushCompositeIfConnected(profileOverride = preset.profile)
                     },
                     onOpenPeqTab = { selectTab(AppTab.Eq.ordinal) },
                     onOpenCalibration = { selectTab(AppTab.Calibration.ordinal) },
@@ -663,6 +814,9 @@ private fun JerichoAppShell(
                     initialProfile = lastPeqProfile,
                     customPresets = customPresets,
                     isConnected = isConnected,
+                    isAudioOnly = isAudioOnlyDevice,
+                    softwareDspEnabled = softwareDspEnabled,
+                    hardwareBandCount = sessionState.peqBandCap.toInt().coerceAtLeast(5),
                     onPersistPeq = { profile ->
                         lastPeqProfile = profile
                         store.saveLastPeq(profile)
@@ -675,14 +829,8 @@ private fun JerichoAppShell(
                     },
                     onSendPeqFrames = { frames -> sendPeqFrames(frames) },
                     onApplySoftwareDsp = { profile, enabled ->
-                        if (enabled && profile != null) {
-                            val balance = activeListener?.leftRightBalanceTrimDb ?: 0f
-                            val leftTrim = if (balance > 0f) -balance else 0f
-                            val rightTrim = if (balance < 0f) balance else 0f
-                            softwareDspEngine.apply(profile, leftTrim, rightTrim)
-                        } else {
-                            softwareDspEngine.disable()
-                        }
+                        softwareDspEnabled = enabled
+                        applySoftwareDsp(profileOverride = profile, enabled = enabled)
                     },
                     onReconnect = {
                         refreshBondedDevices(allowAutoConnect = false)
@@ -699,23 +847,29 @@ private fun JerichoAppShell(
                         store.setActiveListenerId(profile?.profileId)
                         if (profile != null) {
                             session.setActiveListenerCalibration(profile)
+                            if (isAudioOnlyDevice && !softwareDspEnabled) {
+                                softwareDspEnabled = true
+                            }
                         } else {
                             session.revertListenerCalibration()
                         }
-                        pushCompositeIfConnected()
+                        pushCompositeIfConnected(listenerOverride = profile)
                     },
                     onCalibrationSaved = { profile ->
                         savedListeners = store.saveListener(profile)
                         activeListenerId = profile.profileId
                         session.setActiveListenerCalibration(profile)
-                        pushCompositeIfConnected()
+                        if (isAudioOnlyDevice && !softwareDspEnabled) {
+                            softwareDspEnabled = true
+                        }
+                        pushCompositeIfConnected(listenerOverride = profile)
                     },
                     onDeleteListener = { profileId ->
                         savedListeners = store.deleteListener(profileId)
                         if (activeListenerId == profileId) {
                             activeListenerId = null
                             session.revertListenerCalibration()
-                            pushCompositeIfConnected()
+                            pushCompositeIfConnected(listenerOverride = null)
                         }
                     },
                 )
@@ -748,6 +902,11 @@ private fun JerichoAppShell(
             onDismiss = { showSettingsSheet = false },
         )
     }
+}
+
+private fun isKnownAudioOnlyModel(name: String): Boolean {
+    val lower = name.lowercase()
+    return "moondrop block" in lower || "md-tws-030" in lower
 }
 
 private fun inferProfileFromDeviceName(name: String): FfiDeviceProfile {

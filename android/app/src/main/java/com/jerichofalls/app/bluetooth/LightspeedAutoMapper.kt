@@ -32,10 +32,14 @@ object LightspeedAutoMapper {
     data class ProbeReport(
         val profile: FfiDeviceProfile,
         val transportName: String,
+        val transportDiagnostics: String,
         val bleAdvertisedUuids: List<String>,
         val exchanges: List<ProbeExchange>,
     ) {
         fun toMarkdownSection(): String = buildString {
+            appendLine("### Transport Diagnostics")
+            appendLine("- `$transportDiagnostics`")
+            appendLine()
             if (bleAdvertisedUuids.isNotEmpty()) {
                 appendLine("### BLE Service UUIDs")
                 bleAdvertisedUuids.forEach { appendLine("- `$it`") }
@@ -165,10 +169,13 @@ object LightspeedAutoMapper {
         scope: CoroutineScope,
     ): ProbeReport = withContext(Dispatchers.IO) {
         val bleUuids = scanNearbyMoondropBleUuids(adapter, deviceName)
-        if (transport == null || !isConnected) {
+        val canProbeLink = transport != null && (isConnected || transport.isLinkOpen)
+        val diagnostics = transport?.diagnosticsSummary ?: "NONE (no transport)"
+        if (!canProbeLink) {
             return@withContext ProbeReport(
                 profile = profile,
                 transportName = transport?.kind?.name ?: "NONE",
+                transportDiagnostics = diagnostics,
                 bleAdvertisedUuids = bleUuids,
                 exchanges = emptyList(),
             )
@@ -205,6 +212,7 @@ object LightspeedAutoMapper {
         ProbeReport(
             profile = profile,
             transportName = transport.kind.name,
+            transportDiagnostics = transport.diagnosticsSummary,
             bleAdvertisedUuids = bleUuids,
             exchanges = results,
         )

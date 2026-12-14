@@ -1,0 +1,4 @@
+- Native 10-band hardware PEQ unlocked for Moondrop Pudding (fw 3.5.6) using hardware-verified 74-byte blocks (0A 06 00 09 / 0A 05 00 09)
+- Fixed first-launch Bluetooth detection lag on non-Space-Travel-2 models (such as Moondrop Pudding) where switching profiles dropped initial RFCOMM connect events
+- Audio-only model support (including MOONDROP BLOCK): stops falsely marking silent SPP sockets as Connected/Verified and routes Dashboard presets, 10-band EQ, Ear Calibration, and Listener Profiles cleanly through Android Software DSP
+- Lightspeed Device Mapping report now includes privacy-safe RFCOMM transport diagnostics and drops the noisy session trace block (still available in Protocol Lab)

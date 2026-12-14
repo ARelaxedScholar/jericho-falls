@@ -116,7 +116,11 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 ## Hardware Support & Contributing Captures
 
 **Hardware-Verified Today:**
-- **Moondrop Space Travel 2 (Classic SPP/RFCOMM, firmware `1.6.0`):** Battery read (`1A 01` / `1B 01`), ANC switching (`Off`, `ANC`, `Transparency`), Gain write & read-back (`High`, `Medium`, `Low`), and Firmware query (`00 05` / `01 05`).
+- **Moondrop Space Travel 2 (Classic SPP/RFCOMM, firmware `1.6.0`):** Battery read (`1A 01` / `1B 01`), ANC switching (`Off`, `ANC`, `Transparency`), Gain write & read-back (`High`, `Medium`, `Low`), Multipoint, Custom 5-band PEQ (`0A 03` / `0A 06` / `0A 05`), and Firmware query (`00 05` / `01 05`).
+- **Moondrop Pudding (`MD-TWS-056`, Classic SPP/RFCOMM, firmware `3.5.6`):** Battery L/R/Case (`1A 01` / `1B 01`), ANC V2 (`40 03` / `40 04`), Gain (`1E 01` / `1F 01`), Indicator LED (`26 01` / `26 02`), Multipoint (`28 01`), Native 10-band Custom PEQ (`0A 03` / `0A 06` 74-byte `00..09` / `0A 05`), and Firmware query (`00 05` / `01 05`).
+
+**Audio-Only Models (Android Phone DSP Supported, No Hardware Control Protocol):**
+- **Moondrop Block (`MD-TWS-030`):** Does not expose a Moondrop Link hardware control protocol over SPP (`00001101`) or BLE. Full 10-band Android Software EQ, AutoEq import, 60-second Ear Calibration, and Listener Profiles (with per-ear L/R balance trim) work over A2DP.
 
 **Help Map More Models & Features:**
 Want to unlock 39-byte Custom PEQ packing, full `9ECA0000` BLE UUIDs, Game Mode, Touch Remapping, or add support for your Moondrop model (Space Travel Gen 1, Golden Ages 2, Robin, Ultrasonic, Pudding, etc.)?

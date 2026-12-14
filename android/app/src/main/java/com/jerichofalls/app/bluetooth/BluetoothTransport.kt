@@ -43,6 +43,12 @@ interface BluetoothTransport {
     val kind: FfiTransport
     val events: SharedFlow<TransportEvent>
 
+    /** Whether the underlying OS link/socket is currently open (even before vendor verification). */
+    val isLinkOpen: Boolean get() = false
+
+    /** Privacy-safe one-line transport diagnostics (never includes MAC addresses). */
+    val diagnosticsSummary: String get() = kind.name
+
     suspend fun connect(address: String)
     suspend fun send(frame: ByteArray): Result<Unit>
     suspend fun disconnect()

@@ -88,7 +88,6 @@ fun SettingsBottomSheet(
 
     fun buildSanitizedIssueBody(probeMarkdown: String): String {
         val uuidList = if (discoveredUuids.isEmpty()) "None" else discoveredUuids.joinToString(", ") { "`$it`" }
-        val traceJson = session.exportSanitizedTrace().take(3500)
         return buildString {
             appendLine("### Device Mapping (Lightspeed)")
             appendLine("- **Model:** $deviceName | **Android:** ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT}) | **Phone:** ${Build.MANUFACTURER} ${Build.MODEL}")
@@ -96,15 +95,10 @@ fun SettingsBottomSheet(
             appendLine()
             appendLine("### SDP UUIDs")
             appendLine(uuidList)
-            appendLine()
             if (probeMarkdown.isNotBlank()) {
-                appendLine(probeMarkdown.trim())
                 appendLine()
+                appendLine(probeMarkdown.trim())
             }
-            appendLine("### Trace")
-            appendLine("```json")
-            appendLine(traceJson)
-            appendLine("```")
         }
     }
 

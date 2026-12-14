@@ -135,6 +135,9 @@ fun PeqEditorScreen(
     initialProfile: FfiPeqProfile?,
     customPresets: List<SavedPeqPreset>,
     isConnected: Boolean,
+    isAudioOnly: Boolean = false,
+    softwareDspEnabled: Boolean = false,
+    hardwareBandCount: Int = 5,
     onPersistPeq: (FfiPeqProfile) -> Unit,
     onSaveCustomPreset: (SavedPeqPreset) -> Unit,
     onDeleteCustomPreset: (String) -> Unit,
@@ -173,12 +176,19 @@ fun PeqEditorScreen(
         }
     }
 
-    var use10BandMode by remember(initialProfile) {
-        mutableStateOf((initialProfile?.bands?.size ?: 5) > 5)
+    var use10BandMode by remember(initialProfile, isAudioOnly, hardwareBandCount) {
+        mutableStateOf(isAudioOnly || hardwareBandCount >= 10 || (initialProfile?.bands?.size ?: 5) > 5)
     }
-    var useAndroidSoftwareDsp by remember { mutableStateOf(false) }
-    var bands by remember(initialProfile) {
-        mutableStateOf(profileToEditableBands(initialProfile, (initialProfile?.bands?.size ?: 5) > 5))
+    var useAndroidSoftwareDsp by remember(softwareDspEnabled) {
+        mutableStateOf(softwareDspEnabled)
+    }
+    var bands by remember(initialProfile, isAudioOnly, hardwareBandCount) {
+        mutableStateOf(
+            profileToEditableBands(
+                initialProfile,
+                isAudioOnly || hardwareBandCount >= 10 || (initialProfile?.bands?.size ?: 5) > 5,
+            ),
+        )
     }
     var preampDb by remember(initialProfile) {
         mutableFloatStateOf(initialProfile?.preampDb?.coerceIn(-12f, 6f) ?: 0f)
@@ -193,12 +203,18 @@ fun PeqEditorScreen(
     var showSaveDialog by remember { mutableStateOf(false) }
     var newPresetName by remember { mutableStateOf("") }
     var autoeqInput by remember { mutableStateOf("") }
-    var statusText by remember(isConnected) {
+    val dspActive = isConnected || useAndroidSoftwareDsp
+    var statusText by remember(isConnected, isAudioOnly, useAndroidSoftwareDsp) {
         mutableStateOf(
-            if (isConnected) "Live hardware DSP" else "OFFLINE · Not connected",
+            when {
+                useAndroidSoftwareDsp -> "Active via Android 10-Band DSP (this phone)"
+                isConnected -> "Live hardware DSP"
+                isAudioOnly -> "Audio-only · Enable Phone DSP to hear EQ"
+                else -> "OFFLINE · Not connected"
+            },
         )
     }
-    val peqAlpha = if (isConnected) 1f else 0.45f
+    val peqAlpha = if (dspActive) 1f else 0.45f
 
     val style = LocalJerichoStyle.current
     val cardBorder = jerichoCardBorder(style)
@@ -277,10 +293,10 @@ fun PeqEditorScreen(
                     runCatching { session.encodeApplyCompositeEq() }
                         .onSuccess { res ->
                             onSendPeqFrames(res.frames)
-                            statusText = if (use10BandMode) {
-                                "Refitted to 5 HW bands & synced"
-                            } else {
-                                "Synced to earbuds"
+                            statusText = when {
+                                use10BandMode && hardwareBandCount >= 10 -> "Synced 10 bands to earbuds"
+                                use10BandMode -> "Refitted to 5 HW bands & synced"
+                                else -> "Synced to earbuds"
                             }
                         }
                         .onFailure { err -> statusText = "PEQ error: ${err.message}" }
@@ -302,10 +318,10 @@ fun PeqEditorScreen(
             runCatching { session.encodeApplyCompositeEq() }
                 .onSuccess { res ->
                     onSendPeqFrames(res.frames)
-                    statusText = if (use10BandMode) {
-                        "Refitted to 5 HW bands & synced"
-                    } else {
-                        "Synced to earbuds"
+                    statusText = when {
+                        use10BandMode && hardwareBandCount >= 10 -> "Synced 10 bands to earbuds"
+                        use10BandMode -> "Refitted to 5 HW bands & synced"
+                        else -> "Synced to earbuds"
                     }
                 }
                 .onFailure { err -> statusText = "PEQ error: ${err.message}" }
@@ -349,7 +365,10 @@ fun PeqEditorScreen(
                         val flat = buildProfile(flatBands, 0f)
                         onPersistPeq(flat)
                         session.resetEqFlat()
-                        if (isConnected) {
+                        if (useAndroidSoftwareDsp) {
+                            onApplySoftwareDsp(flat, true)
+                            statusText = "Flat (0.0 dB · Phone DSP)"
+                        } else if (isConnected) {
                             runCatching { session.encodeApplyCompositeEq() }
                                 .onSuccess { res ->
                                     onSendPeqFrames(res.frames)
@@ -365,8 +384,8 @@ fun PeqEditorScreen(
             }
         }
 
-        // Unmistakable Disconnected Banner with 1-tap Reconnect right on PEQ.
-        if (!isConnected) {
+        // Unmistakable Disconnected Banner (hidden when Phone DSP is active or audio-only).
+        if (!isConnected && !useAndroidSoftwareDsp && !isAudioOnly) {
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = style.cardShape,
@@ -455,10 +474,13 @@ fun PeqEditorScreen(
             }
             if (use10BandMode) {
                 Text(
-                    text = if (useAndroidSoftwareDsp) {
-                        "Android 10-Band Software DSP active (exact 10 bands on this phone only, not stored on buds)."
-                    } else {
-                        "5-band hardware buds: auto-refits your 10-band curve into 5 onboard bands (persists on buds)."
+                    text = when {
+                        useAndroidSoftwareDsp ->
+                            "Android 10-Band Software DSP active (exact 10 bands on this phone only, not stored on buds)."
+                        hardwareBandCount >= 10 ->
+                            "10-band native hardware buds: writes all 10 bands directly to your earbuds (persists on buds)."
+                        else ->
+                            "5-band hardware buds: auto-refits your 10-band curve into 5 onboard bands (persists on buds)."
                     },
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,

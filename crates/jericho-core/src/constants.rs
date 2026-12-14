@@ -107,11 +107,17 @@ pub const GAIA_CMD_PEQ_WRITE: u8 = 0x06;
 /// Read back the 39-byte PEQ block — §4.1 Step 3 `[VERIFIED OPCODE]`.
 pub const GAIA_CMD_PEQ_READ: u8 = 0x05;
 
-/// PEQ wire block length — §4.1/§4.2 `[VERIFIED OPCODE & LENGTH]`.
+/// PEQ wire block length (5-band) — §4.1/§4.2 `[VERIFIED OPCODE & LENGTH]`.
 pub const PEQ_PAYLOAD_LEN: usize = 39;
 
 /// Hardware band count encoded by the 39-byte layout — §4.2.
 pub const PEQ_BAND_COUNT: u8 = 5;
+
+/// PEQ wire block length (10-band, Pudding `fw 3.5.6`) — §4.2 `[VERIFIED]`.
+pub const PEQ_10_PAYLOAD_LEN: usize = 74;
+
+/// Hardware band count encoded by the 74-byte layout (Pudding `fw 3.5.6`) — §4.2 `[VERIFIED]`.
+pub const PEQ_10_BAND_COUNT: u8 = 10;
 
 /// Bytes per packed band — §4.2 (`FILTER_TYPE` 1 + `FREQ_HZ` 2 + `GAIN_DB` 2 + `Q_FACTOR` 2).
 pub const PEQ_BAND_BYTES: usize = 7;
@@ -176,6 +182,9 @@ pub const ST2_RF_PEQ_START_BAND: u8 = 0x00;
 /// Space Travel 2 RFCOMM PEQ end band index (`4`, i.e. 5 bands) — §4.2 `[VERIFIED]`.
 pub const ST2_RF_PEQ_END_BAND: u8 = 0x04;
 
+/// Pudding RFCOMM PEQ end band index (`9`, i.e. 10 bands) — §4.2 `[VERIFIED]`.
+pub const PUDDING_RF_PEQ_END_BAND: u8 = 0x09;
+
 /// Space Travel 2 RFCOMM PEQ filter type byte for Peaking (`0x00`) — §4.2 `[VERIFIED]`.
 pub const ST2_RF_PEQ_FILTER_PEAKING: u8 = 0x00;
 
@@ -190,8 +199,9 @@ pub const PEQ_Q_SCALE: f32 = 4096.0;
 
 /// Largest payload length accepted by the verified command decoders — §2A.2.
 ///
-/// Covers the 39-byte (`0x27`) verified `0B 05` PEQ read-back reply.
-pub const ST2_RF_MAX_VERIFIED_PAYLOAD_LEN: usize = 39;
+/// Covers both the 39-byte (`0x27`) 5-band and 74-byte (`0x4A`) 10-band
+/// verified `0B 05` PEQ read-back replies.
+pub const ST2_RF_MAX_VERIFIED_PAYLOAD_LEN: usize = PEQ_10_PAYLOAD_LEN;
 
 /// Battery query feature — §2A.3 `[VERIFIED]`.
 pub const ST2_RF_FEATURE_BATTERY_QUERY: u8 = 0x1A;

@@ -94,6 +94,9 @@ fun DashboardScreen(
     deviceName: String,
     firmwareVersion: String?,
     isConnected: Boolean,
+    isAudioOnly: Boolean = false,
+    softwareDspEnabled: Boolean = false,
+    onToggleSoftwareDsp: (Boolean) -> Unit = {},
     connectionStatus: String,
     hasBtPermission: Boolean,
     bondedDevices: List<BondedDeviceItem>,
@@ -151,21 +154,25 @@ fun DashboardScreen(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Spacer(modifier = Modifier.height(3.dp))
-                val statusLine = if (isConnected) {
-                    val fw = firmwareVersion?.let { "  ·  FIRMWARE $it" }.orEmpty()
-                    "CONNECTED$fw"
-                } else {
-                    connectionStatus.uppercase()
+                val statusLine = when {
+                    isConnected -> {
+                        val fw = firmwareVersion?.let { "  ·  FIRMWARE $it" }.orEmpty()
+                        "CONNECTED$fw"
+                    }
+                    isAudioOnly -> {
+                        if (softwareDspEnabled) "AUDIO-ONLY  ·  PHONE DSP ON" else "AUDIO-ONLY  ·  PHONE DSP READY"
+                    }
+                    else -> connectionStatus.uppercase()
                 }
                 Text(
                     text = statusLine,
                     style = MaterialTheme.typography.labelSmall,
                     fontFamily = style.readoutFontFamily,
                     letterSpacing = 1.0.sp,
-                    color = if (isConnected) {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    } else {
-                        MaterialTheme.colorScheme.error
+                    color = when {
+                        isConnected -> MaterialTheme.colorScheme.onSurfaceVariant
+                        isAudioOnly -> MaterialTheme.colorScheme.primary
+                        else -> MaterialTheme.colorScheme.error
                     },
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -252,7 +259,43 @@ fun DashboardScreen(
             }
         }
 
-        if (!isConnected && hasBtPermission) {
+        if (isAudioOnly && hasBtPermission) {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = style.cardShape,
+                border = cardBorder,
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
+                ),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Audio-Only Mode (Phone DSP)",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        )
+                        Text(
+                            text = "No vendor hardware protocol detected. 10-band Phone EQ, Ear Calibration, and Listener Profiles still work over A2DP.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f),
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Switch(
+                        checked = softwareDspEnabled,
+                        onCheckedChange = onToggleSoftwareDsp,
+                    )
+                }
+            }
+        } else if (!isConnected && hasBtPermission) {
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = style.cardShape,
@@ -434,10 +477,12 @@ fun DashboardScreen(
         // Studio Sound Card: Active EQ name + live mini curve sparkline + quick presets.
         val quickPresets = remember(customPresets) { CommunityPresets.ALL + customPresets }
         val activePresetName = quickPresets.firstOrNull { it.id == activePresetId }?.name ?: "Custom EQ"
+        val soundControlsEnabled = isConnected || isAudioOnly || softwareDspEnabled
+        val soundCardAlpha = if (soundControlsEnabled) 1f else 0.42f
         Card(
             modifier = Modifier
                 .fillMaxWidth()
-                .alpha(hardwareAlpha),
+                .alpha(soundCardAlpha),
             shape = style.cardShape,
             border = cardBorder,
             colors = CardDefaults.cardColors(
@@ -491,7 +536,7 @@ fun DashboardScreen(
                     quickPresets.forEach { preset ->
                         FilterChip(
                             selected = activePresetId == preset.id,
-                            enabled = isConnected,
+                            enabled = soundControlsEnabled,
                             onClick = { onQuickSelectPreset(preset) },
                             label = { Text(preset.name) },
                         )

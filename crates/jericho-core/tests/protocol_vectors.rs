@@ -559,7 +559,7 @@ fn verified_cases() -> Vec<VerifiedCase> {
         VerifiedCase::new(
             "§2A.1",
             "Max verified payload length",
-            "39",
+            "74",
             SpaceTravel2RfcommCodec::MAX_VERIFIED_PAYLOAD_LEN.to_string(),
         ),
         VerifiedCase::new(
@@ -994,7 +994,7 @@ fn unverified_cases() -> Vec<UnverifiedCase> {
             field::ST2_RF_PAYLOAD_LEN,
             move || {
                 codec
-                    .decode_frame(&hex("FF 04 00 28 00 1D 0A 06"))
+                    .decode_frame(&hex("FF 04 00 4B 00 1D 0A 06"))
                     .map(|_| ())
             },
         );
@@ -1485,7 +1485,7 @@ fn space_travel2_rfcomm_rejects_malformed_frames() {
         Err(ProtocolError::UnverifiedProtocolField(field::ST2_RF_FLAGS))
     );
     assert_eq!(
-        codec.decode_frame(&hex("FF 04 00 28 00 1D 0A 06")),
+        codec.decode_frame(&hex("FF 04 00 4B 00 1D 0A 06")),
         Err(ProtocolError::UnverifiedProtocolField(
             field::ST2_RF_PAYLOAD_LEN
         ))
@@ -1496,9 +1496,9 @@ fn space_travel2_rfcomm_rejects_malformed_frames() {
             field::ST2_RF_PAYLOAD_LEN
         ))
     );
-    // Lengths above the verified 39-byte PEQ payload envelope fail closed.
+    // Lengths above the verified 74-byte 10-band PEQ payload envelope fail closed.
     assert_eq!(
-        codec.decode_frame(&hex("FF 04 00 40 00 1D 1A 01")),
+        codec.decode_frame(&hex("FF 04 00 80 00 1D 1A 01")),
         Err(ProtocolError::UnverifiedProtocolField(
             field::ST2_RF_PAYLOAD_LEN
         ))
@@ -1914,6 +1914,57 @@ fn vector_7_eca_9eca0000_framing_golden_vectors() {
         Moondrop9EcaCodec::encode_eca_frame(1, 1, 1, &[0u8; 15]),
         Err(ProtocolError::PayloadLengthMismatch { .. })
     ));
+}
+
+#[test]
+fn pudding_rfcomm_10_band_peq_golden_vector() {
+    assert_eq!(DeviceProfile::Pudding.peq_band_count(), Some(10));
+    assert_eq!(DeviceProfile::SpaceTravel2Rfcomm.peq_band_count(), Some(5));
+
+    // Live MOONDROP Pudding (fw 3.5.6) Lightspeed Probe `PEQ_0_9` RX (74-byte payload).
+    let rx_74 = hex(
+        "FF 04 00 4A 00 1D 0B 05 \
+         00 09 FD 8B \
+         00 28 08 00 00 00 78 \
+         00 9F 20 00 00 00 1E \
+         02 78 08 00 00 00 5A \
+         09 D6 20 00 00 00 D2 \
+         27 28 20 00 00 01 4A \
+         03 A2 0B 4F 00 00 00 \
+         07 D0 0B 4F 00 00 00 \
+         10 D6 0B 4F 00 00 00 \
+         24 40 0B 4F 00 00 00 \
+         4E 20 0B 4F 00 00 00",
+    );
+    let codec = st2_rf();
+    let decoded_event = codec.decode_frame(&rx_74).expect("valid 74B PEQ reply");
+    let Some(ProtocolEvent::PeqReadBack(payload)) = decoded_event else {
+        panic!("expected PeqReadBack, got {decoded_event:?}");
+    };
+    assert_eq!(payload.len(), constants::PEQ_10_PAYLOAD_LEN);
+
+    let profile = jericho_core::unpack_peq_74_bytes(&payload).expect("unpack 10-band PEQ");
+    assert_eq!(profile.bands.len(), 10);
+    assert!((profile.preamp_db - (-629.0 / 60.0)).abs() < 1e-3);
+    assert_eq!(profile.bands[0].freq_hz, 40);
+    assert!((profile.bands[0].gain_db - 2.0).abs() < 1e-3);
+    assert!((profile.bands[0].q - 0.5).abs() < 1e-3);
+    assert_eq!(profile.bands[4].freq_hz, 10_024);
+    assert!((profile.bands[4].gain_db - 5.5).abs() < 1e-3);
+    assert_eq!(profile.bands[5].freq_hz, 930);
+    assert_eq!(profile.bands[9].freq_hz, 20_000);
+    assert!(profile.bands[9].gain_db.abs() < 1e-3);
+
+    // Round-trip through the 3-step 10-band Pudding pipeline:
+    // 0A 03 3F -> 0A 06 <74B: 00 09 ...> -> 0A 05 00 09.
+    let frames = codec
+        .encode_apply_peq_10_band(&profile)
+        .expect("encode 10-band pipeline");
+    assert_eq!(frames.len(), 3);
+    assert_eq!(spaced_hex(&frames[0]), "FF 04 00 01 00 1D 0A 03 3F");
+    assert_eq!(frames[1].len(), 8 + 74);
+    assert_eq!(&frames[1][8..], payload.as_slice());
+    assert_eq!(spaced_hex(&frames[2]), "FF 04 00 02 00 1D 0A 05 00 09");
 }
 
 proptest! {

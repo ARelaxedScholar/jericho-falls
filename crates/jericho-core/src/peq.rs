@@ -65,6 +65,12 @@ impl PeqProfile {
 /// than 5 bands into the fixed 5-band hardware slot layout.
 const NEUTRAL_PAD_FREQS_HZ: [u16; 5] = [60, 250, 1_000, 4_000, 10_000];
 
+/// Neutral fallback centre frequencies (Hz) used to pad profiles with fewer
+/// than 10 bands into the fixed 10-band hardware slot layout (Pudding `fw 3.5.6`).
+const NEUTRAL_PAD_FREQS_10_HZ: [u16; 10] = [
+    32, 64, 125, 250, 500, 1_000, 2_000, 4_000, 8_000, 16_000,
+];
+
 /// Default Q (`1 / sqrt(2) ~= 0.707`, wire `0x0B4F`) for neutral padded bands.
 const NEUTRAL_PAD_Q: f32 = 0.707;
 
@@ -138,19 +144,71 @@ pub fn pack_peq_39_bytes(profile: &PeqProfile) -> [u8; constants::PEQ_PAYLOAD_LE
     out
 }
 
-/// Unpack a hardware-verified 39-byte `0B 05` PEQ read-back payload into a
-/// [`PeqProfile`].
+/// Pack a [`PeqProfile`] into the hardware-verified 74-byte 10-band
+/// shared-stereo PEQ payload (Moondrop Pudding `fw 3.5.6`,
+/// `PROTOCOL_VECTORS.md` §4.2).
 ///
-/// # Errors
-///
-/// Returns [`ProtocolError::InvalidPayloadLength`] if `raw.len() != 39`, or
-/// [`ProtocolError::UnknownWireValue`] for an unverified filter-type byte.
-pub fn unpack_peq_39_bytes(raw: &[u8]) -> Result<PeqProfile, ProtocolError> {
-    if raw.len() != constants::PEQ_PAYLOAD_LEN {
+/// Band gains are hard-clamped to `[-12.0, +12.0] dB`, frequencies to
+/// `20..=20_000 Hz`, and profiles with fewer than 10 bands are padded with
+/// neutral `0.0 dB` peaking bands.
+#[must_use]
+pub fn pack_peq_74_bytes(profile: &PeqProfile) -> [u8; constants::PEQ_10_PAYLOAD_LEN] {
+    let mut out = [0u8; constants::PEQ_10_PAYLOAD_LEN];
+    let [pre0, pre1] = encode_gain_sixtieths_db(profile.preamp_db, 24.0);
+    if let Some(header) = out.get_mut(0..4) {
+        header.copy_from_slice(&[
+            constants::ST2_RF_PEQ_START_BAND,
+            constants::PUDDING_RF_PEQ_END_BAND,
+            pre0,
+            pre1,
+        ]);
+    }
+
+    let mut band_idx = 0usize;
+    while band_idx < usize::from(constants::PEQ_10_BAND_COUNT) {
+        let base = 4 + band_idx * 7;
+        let (freq_hz, q, gain_db) = match profile.bands.get(band_idx) {
+            Some(band) => (band.freq_hz.clamp(20, 20_000), band.q, band.gain_db),
+            None => (
+                NEUTRAL_PAD_FREQS_10_HZ
+                    .get(band_idx)
+                    .copied()
+                    .unwrap_or(1_000),
+                NEUTRAL_PAD_Q,
+                0.0,
+            ),
+        };
+        let [f0, f1] = freq_hz.to_be_bytes();
+        let [q0, q1] = encode_q4_12(q);
+        let [g0, g1] = encode_gain_sixtieths_db(gain_db, 12.0);
+
+        if let Some(slot) = out.get_mut(base..base + 7) {
+            slot.copy_from_slice(&[
+                f0,
+                f1,
+                q0,
+                q1,
+                constants::ST2_RF_PEQ_FILTER_PEAKING,
+                g0,
+                g1,
+            ]);
+        }
+        band_idx += 1;
+    }
+
+    out
+}
+
+fn unpack_peq_block(
+    raw: &[u8],
+    expected_len: usize,
+    band_count: u8,
+) -> Result<PeqProfile, ProtocolError> {
+    if raw.len() != expected_len {
         return Err(ProtocolError::InvalidPayloadLength {
             feature: constants::ST2_RF_FEATURE_PEQ_REPLY,
             command: constants::GAIA_CMD_PEQ_READ,
-            expected: constants::PEQ_PAYLOAD_LEN,
+            expected: expected_len,
             actual: raw.len(),
         });
     }
@@ -161,9 +219,9 @@ pub fn unpack_peq_39_bytes(raw: &[u8]) -> Result<PeqProfile, ProtocolError> {
     ]);
     let preamp_db = f32::from(preamp_raw) / constants::PEQ_GAIN_SCALE_PER_DB;
 
-    let mut bands = Vec::with_capacity(usize::from(constants::PEQ_BAND_COUNT));
+    let mut bands = Vec::with_capacity(usize::from(band_count));
     let mut band_idx = 0usize;
-    while band_idx < usize::from(constants::PEQ_BAND_COUNT) {
+    while band_idx < usize::from(band_count) {
         let base = 4 + band_idx * 7;
         let Some(chunk) = raw.get(base..base + 7) else {
             break;
@@ -200,4 +258,30 @@ pub fn unpack_peq_39_bytes(raw: &[u8]) -> Result<PeqProfile, ProtocolError> {
     }
 
     Ok(PeqProfile { preamp_db, bands })
+}
+
+/// Unpack a hardware-verified 39-byte `0B 05` PEQ read-back payload into a
+/// [`PeqProfile`].
+///
+/// # Errors
+///
+/// Returns [`ProtocolError::InvalidPayloadLength`] if `raw.len() != 39`, or
+/// [`ProtocolError::UnknownWireValue`] for an unverified filter-type byte.
+pub fn unpack_peq_39_bytes(raw: &[u8]) -> Result<PeqProfile, ProtocolError> {
+    unpack_peq_block(raw, constants::PEQ_PAYLOAD_LEN, constants::PEQ_BAND_COUNT)
+}
+
+/// Unpack a hardware-verified 74-byte `0B 05` 10-band PEQ read-back payload
+/// (Moondrop Pudding `fw 3.5.6`) into a [`PeqProfile`].
+///
+/// # Errors
+///
+/// Returns [`ProtocolError::InvalidPayloadLength`] if `raw.len() != 74`, or
+/// [`ProtocolError::UnknownWireValue`] for an unverified filter-type byte.
+pub fn unpack_peq_74_bytes(raw: &[u8]) -> Result<PeqProfile, ProtocolError> {
+    unpack_peq_block(
+        raw,
+        constants::PEQ_10_PAYLOAD_LEN,
+        constants::PEQ_10_BAND_COUNT,
+    )
 }

@@ -48,31 +48,49 @@ class RfcommTransport(
     private val writeMutex = Mutex()
     @Volatile
     private var socket: BluetoothSocket? = null
+    @Volatile
+    private var lastConnectDetail: String = "idle"
     private var readJob: Job? = null
+
+    override val isLinkOpen: Boolean
+        get() = socket?.isConnected == true
+
+    override val diagnosticsSummary: String
+        get() = "CLASSIC_RFCOMM (open=$isLinkOpen, mode=$lastConnectDetail, requestedChannel=${explicitChannel ?: "sdp"})"
 
     @SuppressLint("MissingPermission")
     override suspend fun connect(address: String) = withContext(Dispatchers.IO) {
         disconnect()
+        lastConnectDetail = "connecting"
         _events.emit(TransportEvent.Connecting(kind))
 
         val device: BluetoothDevice = try {
             adapter.getRemoteDevice(address)
         } catch (_: IllegalArgumentException) {
+            lastConnectDetail = "invalid-address"
             _events.emit(TransportEvent.Disconnected(kind, status = -1))
             return@withContext
         }
 
         val sock = try {
             createSocket(device, explicitChannel)
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            lastConnectDetail = "socket-create-failed:${e.javaClass.simpleName}"
             _events.emit(TransportEvent.Disconnected(kind, status = -1))
             return@withContext
         }
 
+        val primaryMode = if (explicitChannel != null && explicitChannel != ST2_RFCOMM_CHANNEL_1) {
+            "explicit-ch-$explicitChannel"
+        } else {
+            "secure-spp"
+        }
+
         val connectedSocket = try {
             sock.connect()
+            lastConnectDetail = primaryMode
             sock
-        } catch (_: IOException) {
+        } catch (primaryErr: IOException) {
             runCatching { sock.close() }
             // Fallback to insecure SPP RFCOMM socket if secure SDP connect fails.
             val fallback = runCatching {
@@ -80,20 +98,19 @@ class RfcommTransport(
             }.getOrNull()
             if (fallback == null) {
                 socket = null
+                lastConnectDetail = "connect-failed:${primaryErr.javaClass.simpleName}"
                 _events.emit(TransportEvent.Disconnected(kind, status = -1))
                 return@withContext
             }
+            lastConnectDetail = "insecure-spp-fallback"
             fallback
         }
 
         socket = connectedSocket
         _events.emit(TransportEvent.Connected(kind))
-        _events.emit(
-            TransportEvent.HandshakeReady(
-                transport = kind,
-                hasGaiaRfcommChannel16 = (explicitChannel == GAIA_RFCOMM_CHANNEL_16),
-            ),
-        )
+        // Do NOT emit HandshakeReady here: an open generic SPP socket (`00001101`)
+        // does not prove the earbuds speak a supported vendor protocol. The session
+        // controller promotes the link to Verified only after a valid decoded reply.
         startReaderLoop(connectedSocket)
     }
 

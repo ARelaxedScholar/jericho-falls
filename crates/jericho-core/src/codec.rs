@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use crate::constants::{self, field};
 use crate::error::ProtocolError;
 use crate::gain_readback::GainReadbackClass;
-use crate::peq::{PeqProfile, pack_peq_39_bytes};
+use crate::peq::{PeqProfile, pack_peq_39_bytes, pack_peq_74_bytes};
 
 /// ANC mode exposed to shells.
 ///
@@ -1583,6 +1583,41 @@ impl SpaceTravel2RfcommCodec {
     pub fn encode_set_led_rfcomm(&self, enabled: bool) -> Result<Vec<u8>, ProtocolError> {
         Self::build_frame(0x26, constants::GAIA_CMD_LED_SET, &[u8::from(enabled)])
     }
+
+    /// Encode the ordered 3-step 10-band PEQ write sequence for Moondrop Pudding
+    /// (`fw 3.5.6`, `PROTOCOL_VECTORS.md` §4.2):
+    /// 1. `0A 03 3F` — activate Custom EQ slot (`0x3F`).
+    /// 2. `0A 06 <74 bytes>` — write 10-band (`00..09`) shared-stereo PEQ curve.
+    /// 3. `0A 05 00 09` — read back bands `0..=9` (74-byte `0B 05`) to verify.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ProtocolError`] if frame construction fails.
+    pub fn encode_apply_peq_10_band(
+        &self,
+        profile: &PeqProfile,
+    ) -> Result<Vec<Vec<u8>>, ProtocolError> {
+        let activate = Self::build_frame(
+            constants::GAIA_FEATURE_PEQ,
+            constants::GAIA_CMD_PEQ_ACTIVATE_CUSTOM_SLOT,
+            &[constants::ST2_RF_PEQ_CUSTOM_SLOT],
+        )?;
+        let payload = pack_peq_74_bytes(profile);
+        let write = Self::build_frame(
+            constants::GAIA_FEATURE_PEQ,
+            constants::GAIA_CMD_PEQ_WRITE,
+            &payload,
+        )?;
+        let readback = Self::build_frame(
+            constants::GAIA_FEATURE_PEQ,
+            constants::GAIA_CMD_PEQ_READ,
+            &[
+                constants::ST2_RF_PEQ_START_BAND,
+                constants::PUDDING_RF_PEQ_END_BAND,
+            ],
+        )?;
+        Ok(vec![activate, write, readback])
+    }
 }
 
 impl ProtocolCodec for SpaceTravel2RfcommCodec {
@@ -1833,7 +1868,9 @@ impl ProtocolCodec for SpaceTravel2RfcommCodec {
                 Ok(Some(ProtocolEvent::Acknowledged))
             }
             (constants::ST2_RF_FEATURE_PEQ_REPLY, constants::GAIA_CMD_PEQ_READ) => {
-                if payload.len() != constants::PEQ_PAYLOAD_LEN {
+                if payload.len() != constants::PEQ_PAYLOAD_LEN
+                    && payload.len() != constants::PEQ_10_PAYLOAD_LEN
+                {
                     return Err(ProtocolError::InvalidPayloadLength {
                         feature: *feature,
                         command: *command,
