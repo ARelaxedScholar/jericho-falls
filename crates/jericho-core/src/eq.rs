@@ -24,9 +24,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::calibration::{ListenerCalibrationProfile, MAX_BALANCE_TRIM_DB};
 use crate::dsp::sanitize_band;
-use crate::fit::fit_composite_to_hardware_bands;
+use crate::fit::{fit_composite_to_hardware_bands, fitted_band_count};
 use crate::iso226::compute_iso226_compensation_bands;
-use crate::peq::{PeqBand, PeqProfile};
+use crate::peq::{FilterType, PeqBand, PeqProfile};
 
 /// Maximum number of undoable Layer 1 steps kept in memory.
 pub const UNDO_STACK_LIMIT: usize = 32;
@@ -316,7 +316,21 @@ impl EqCompositor {
             sanitize_balance(profile.left_right_balance_trim_db)
         });
         let fitted_hardware = self.hardware_band_limit.map(|max_bands| {
-            fit_composite_to_hardware_bands(std::slice::from_ref(&target), max_bands)
+            let cap = fitted_band_count(max_bands);
+            let can_passthrough = cap > 0
+                && target.bands.len() <= cap
+                && target
+                    .bands
+                    .iter()
+                    .all(|band| band.filter_type == FilterType::Peaking);
+            if can_passthrough {
+                PeqProfile {
+                    preamp_db: target.preamp_db.clamp(-24.0, 24.0),
+                    bands: target.bands.clone(),
+                }
+            } else {
+                fit_composite_to_hardware_bands(std::slice::from_ref(&target), max_bands)
+            }
         });
 
         CompositeEqResult {
@@ -512,6 +526,52 @@ mod tests {
         let _ = compositor.set_bypass(false);
         assert_eq!(compositor.current_state(), active);
         assert_eq!(compositor.layer1(), &sample_layer1());
+    }
+
+    #[test]
+    fn direct_peaking_within_cap_preserves_exact_frequencies() {
+        let profile = PeqProfile {
+            preamp_db: -3.5,
+            bands: vec![
+                PeqBand {
+                    filter_type: FilterType::Peaking,
+                    freq_hz: 129,
+                    gain_db: -1.6,
+                    q: 0.54,
+                },
+                PeqBand {
+                    filter_type: FilterType::Peaking,
+                    freq_hz: 2130,
+                    gain_db: 3.6,
+                    q: 1.24,
+                },
+            ],
+        };
+        let mut compositor = EqCompositor::with_layer1(profile.clone());
+        let state = compositor.set_hardware_band_limit(Some(10));
+        let hw = state.fitted_hardware.expect("hardware profile");
+        assert_eq!(hw.bands.len(), 2);
+        assert_eq!(hw.bands[0].freq_hz, 129);
+        assert_eq!(hw.bands[1].freq_hz, 2130);
+        assert!((hw.preamp_db - (-3.5)).abs() < 1e-6);
+
+        // Adding a shelf forces curve refitting onto peaking hardware bands.
+        let mut with_shelf = profile;
+        with_shelf.bands.push(PeqBand {
+            filter_type: FilterType::LowShelf,
+            freq_hz: 66,
+            gain_db: 2.0,
+            q: 0.70,
+        });
+        let shelf_state = compositor.set_layer1_profile(with_shelf);
+        let fitted = shelf_state.fitted_hardware.expect("refitted profile");
+        assert!(fitted.bands.len() <= 10);
+        assert!(
+            fitted
+                .bands
+                .iter()
+                .all(|b| b.filter_type == FilterType::Peaking)
+        );
     }
 
     #[test]

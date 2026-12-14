@@ -517,16 +517,19 @@ private fun JerichoAppShell(
                                 isConnecting = false
                                 isAudioOnlyDevice = false
                                 connectionStatus = "Connected"
-                                // Fetch remaining state after the first verified reply.
+                                // Fetch remaining state after the first verified reply (including battery
+                                // so L/R/Case telemetry is always populated even if an early reply coalesced).
                                 scope.launch(Dispatchers.IO) {
+                                    delay(120L)
                                     val followUp = listOfNotNull(
+                                        runCatching { liveSession.encodeQueryBattery() }.getOrNull(),
                                         runCatching { liveSession.encodeQuerySupportedFeatures() }.getOrNull(),
                                         runCatching { liveSession.encodeQueryMultipoint() }.getOrNull(),
                                         runCatching { liveSession.encodeQueryLed() }.getOrNull(),
                                     )
                                     for (frame in followUp) {
                                         transport.send(frame)
-                                        delay(90L)
+                                        delay(110L)
                                     }
                                 }
                             }

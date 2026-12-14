@@ -1,0 +1,3 @@
+- Equalizer APO shelf filter support: parse LSC/LSQ (Low Shelf) and HSC/HSQ (High Shelf) directly in AutoEq .txt import and preserve filter types in the PEQ editor
+- Exact pass-through for hardware PEQ when your peaking bands fit within the earbuds' native band count (5 on Space Travel 2, 10 on Pudding), preventing unnecessary 28 Hz sub-bass refitting and first-playback booming transients
+- Fixed RFCOMM multi-frame splitting and reader startup order so Moondrop Pudding L/R/Case battery percentages populate reliably on connect

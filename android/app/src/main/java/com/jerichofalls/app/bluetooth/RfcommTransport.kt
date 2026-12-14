@@ -107,11 +107,13 @@ class RfcommTransport(
         }
 
         socket = connectedSocket
+        // Start the reader loop BEFORE emitting Connected so early replies to
+        // handshake probes are never missed.
+        startReaderLoop(connectedSocket)
         _events.emit(TransportEvent.Connected(kind))
         // Do NOT emit HandshakeReady here: an open generic SPP socket (`00001101`)
         // does not prove the earbuds speak a supported vendor protocol. The session
         // controller promotes the link to Verified only after a valid decoded reply.
-        startReaderLoop(connectedSocket)
     }
 
     @SuppressLint("MissingPermission")
@@ -134,12 +136,15 @@ class RfcommTransport(
                     if (read <= 0) {
                         break
                     }
-                    _events.emit(
-                        TransportEvent.FrameReceived(
-                            transport = kind,
-                            payload = buffer.copyOf(read),
-                        ),
-                    )
+                    val chunk = buffer.copyOf(read)
+                    for (frame in splitRfcommFrames(chunk)) {
+                        _events.emit(
+                            TransportEvent.FrameReceived(
+                                transport = kind,
+                                payload = frame,
+                            ),
+                        )
+                    }
                 }
                 _events.emit(TransportEvent.Disconnected(kind, status = 0))
             } catch (_: IOException) {
@@ -151,6 +156,32 @@ class RfcommTransport(
                 }
             }
         }
+    }
+
+    private fun splitRfcommFrames(chunk: ByteArray): List<ByteArray> {
+        if (chunk.size < 8 || chunk[0] != 0xFF.toByte() || chunk[1] != 0x04.toByte()) {
+            return listOf(chunk)
+        }
+        val frames = mutableListOf<ByteArray>()
+        var offset = 0
+        while (
+            offset + 8 <= chunk.size &&
+            chunk[offset] == 0xFF.toByte() &&
+            chunk[offset + 1] == 0x04.toByte()
+        ) {
+            val payloadLen = (chunk[offset + 3].toInt() and 0xFF) or
+                ((chunk[offset + 4].toInt() and 0xFF) shl 8)
+            val frameLen = 8 + payloadLen
+            if (frameLen < 8 || offset + frameLen > chunk.size) {
+                break
+            }
+            frames.add(chunk.copyOfRange(offset, offset + frameLen))
+            offset += frameLen
+        }
+        if (offset < chunk.size) {
+            frames.add(chunk.copyOfRange(offset, chunk.size))
+        }
+        return if (frames.isEmpty()) listOf(chunk) else frames
     }
 
     override suspend fun send(frame: ByteArray): Result<Unit> = withContext(Dispatchers.IO) {
