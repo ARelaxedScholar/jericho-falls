@@ -1,0 +1,4 @@
+- First stable release with full store metadata, app icon, feature graphic, and live screenshots
+- Hardware-verified support for Space Travel 2 (5-band PEQ), Pudding (native 10-band PEQ), Edge (over-ear ANC, 5-band PEQ), and Block (10-band Software DSP)
+- Equalizer APO shelf filter support (LSC/LSQ, HSC/HSQ) and sub-millisecond hardware PEQ curve refitting (~0.78 ms median)
+- Hardened Android 12+ Bluetooth permission handling and serialized RFCOMM/BLE transport events
