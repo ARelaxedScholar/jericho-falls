@@ -1,10 +1,16 @@
-Jericho Falls is a fast, clean-room, open-source companion app for Moondrop wireless earbuds (Space Travel 2, MOONDROP Pudding, Golden Ages 2, and more). No accounts, no telemetry, no ads, and under 5 MB.
+Jericho Falls is a fast, 100% free, open-source companion app and Parametric EQ engine for Moondrop wireless earbuds and headphones. Built with a pure Rust core and a lean Jetpack Compose UI, it weighs under 3 MB with zero accounts, zero ads, and zero telemetry.
+
+Hardware-Verified Models:
+- Moondrop Space Travel 2 (fw 1.6.0): 5-band hardware PEQ, ANC / Transparency / Off, Hardware Gain, Multipoint, and accurate single-bud battery reporting
+- Moondrop Pudding (MD-TWS-056, fw 3.5.6): Native 10-band hardware PEQ, 3-way Left / Right / Case battery, ANC V2, Gain, Multipoint, and Indicator LED
+- Moondrop Edge (over-ear ANC headphones, fw 1.4.0): Single-channel battery, ANC, Gain, Multipoint, and 5-band hardware PEQ
+- Moondrop Block (MD-TWS-030) and audio-only models: Full 10-band Android Software DSP, AutoEq import, Ear Calibration, and Listener Profiles over A2DP
 
 Key Features:
-- Onboard Hardware Parametric EQ (5-band hardware DSP + transparent 10-band editor with auto-refit or optional Android DynamicsProcessing software mode)
-- 3-Layer Non-Destructive DSP: 60-second Ear Calibration + Hardware PEQ with Undo + ISO 226:2023 Dynamic Low-Volume Loudness
-- AutoEq .txt import and export with deterministic biquad curve refitting
-- Daily hardware controls: Left / Right / Case battery, ANC / Ambient / Off switching, Hardware Gain, Dual-Device Multipoint, and Indicator LED
-- Home Screen Widget, Quick Settings Tile, and 14 customizable Themify themes
-- Optional Zero-Knowledge E2EE Sync (XChaCha20-Poly1305) and 1-Tap Lightspeed Device Auto-Mapper
-- Pure Rust core with formal Verus verification under MIT OR Apache-2.0
+- Onboard Hardware Parametric EQ: Exact pass-through when your bands fit the hardware (5-band on Space Travel 2 & Edge, 10-band on Pudding), plus sub-millisecond deterministic biquad curve refitting or optional Android DynamicsProcessing software mode
+- 3-Layer Non-Destructive DSP: 60-second Ear Calibration Quiz with L/R balance trim, Taste / AutoEq layer with 32-step Undo, and ISO 226:2023 Dynamic Low-Volume Loudness compensation
+- AutoEq & Equalizer APO Support: Import and export AutoEq .txt profiles including Peaking (PK) and Low/High Shelf (LSC/LSQ, HSC/HSQ) filters
+- Daily Controls & Convenience: Accurate "In Case" / "Offline" battery states (never fake 0%), Quick Settings Tile, Home Screen Widget, and 14 customizable themes
+- Built-in Lightspeed Auto-Mapper & Protocol Lab: Help add support for other Moondrop models in 5 minutes without writing code
+- Privacy First: Works 100% offline forever, with optional client-side zero-knowledge E2EE sync (XChaCha20-Poly1305)
+- Clean-Room & Hardware Safe: Dual-licensed MIT OR Apache-2.0, formally verified Rust core (Verus), and intentionally excludes firmware OTA flashing and factory resets to prevent bricking
