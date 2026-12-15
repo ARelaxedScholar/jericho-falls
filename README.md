@@ -13,6 +13,9 @@
   <a href="https://github.com/ARelaxedScholar/jericho-falls/releases/latest">
     <img src="https://img.shields.io/github/v/release/ARelaxedScholar/jericho-falls?include_prereleases&label=Download%20APK&color=D71921&style=for-the-badge" alt="Download Latest APK" />
   </a>
+  <a href="https://arelaxedscholar.github.io/jericho-falls/">
+    <img src="https://img.shields.io/badge/F--Droid-Add%20Repo-1C1C22?style=for-the-badge" alt="Add F-Droid Repo" />
+  </a>
   <a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/ARelaxedScholar/jericho-falls">
     <img src="https://img.shields.io/badge/Install%20via-Obtainium-1C1C22?style=for-the-badge" alt="Install via Obtainium" />
   </a>
@@ -48,6 +51,7 @@ You can help unlock it in 5 minutes without writing code using the in-app **Ligh
 ## Install
 
 * **Android (Direct APK):** Download `app-release.apk` from [GitHub Releases](https://github.com/ARelaxedScholar/jericho-falls/releases). All release and debug builds share one stable signing key, so updates install cleanly in place.
+* **Android (F-Droid / Droid-ify / Neo Store):** Open the **[Jericho Falls F-Droid Repo](https://arelaxedscholar.github.io/jericho-falls/)** page to add the signed repository with one tap or QR code.
 * **Android (Auto-Updates via Obtainium):** Tap **[Add to Obtainium](https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/ARelaxedScholar/jericho-falls)** to track GitHub Releases automatically.
 * **Linux Desktop CLI (`jericho-cli`):** Build from source with `cargo run -p jericho-cli -- --help` (direct Classic Bluetooth RFCOMM, zero `libdbus` C dependency).
 

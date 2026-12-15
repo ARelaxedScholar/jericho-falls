@@ -1,0 +1,190 @@
+name: Publish F-Droid Repo (GitHub Pages)
+
+on:
+  release:
+    types: [published]
+  workflow_run:
+    workflows: ["Jericho Falls CI"]
+    types:
+      - completed
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages"
+  cancel-in-progress: false
+
+jobs:
+  build-and-deploy:
+    name: Build Signed F-Droid Repo & Deploy Pages
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       startsWith(github.event.workflow_run.head_branch, 'v'))
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install fdroidserver and QR tooling
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            fdroidserver \
+            apksigner \
+            aapt \
+            default-jdk-headless \
+            qrencode \
+            jq
+
+      - name: Initialize F-Droid workspace
+        run: |
+          WORK="${RUNNER_TEMP}/fdroid"
+          mkdir -p "${WORK}/repo" "${WORK}/metadata/com.jerichofalls.app"
+          cp -r fastlane/metadata/android/en-US "${WORK}/metadata/com.jerichofalls.app/en-US"
+          cp fastlane/metadata/android/en-US/images/icon.png "${WORK}/repo/icon.png"
+
+          cat > "${WORK}/metadata/com.jerichofalls.app.yml" <<'YAML'
+          Categories:
+            - Multimedia
+            - System
+          License: MIT OR Apache-2.0
+          AuthorName: ARelaxedScholar
+          WebSite: https://github.com/ARelaxedScholar/jericho-falls
+          SourceCode: https://github.com/ARelaxedScholar/jericho-falls
+          IssueTracker: https://github.com/ARelaxedScholar/jericho-falls/issues
+          AutoName: Jericho Falls
+          YAML
+
+      - name: Download signed release APKs from GitHub Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          WORK="${RUNNER_TEMP}/fdroid"
+          # Prefer non-prerelease releases; fall back to latest releases if none exist yet.
+          TAGS=$(gh release list --repo "${GITHUB_REPOSITORY}" --limit 10 --json tagName,isPrerelease \
+            -q '[.[] | select(.isPrerelease == false) | .tagName][:3][]')
+          if [ -z "${TAGS}" ]; then
+            TAGS=$(gh release list --repo "${GITHUB_REPOSITORY}" --limit 3 --json tagName -q '.[].tagName')
+          fi
+          COUNT=0
+          for TAG in ${TAGS}; do
+            echo "Fetching app-release.apk from ${TAG}..."
+            TMP_APK="${RUNNER_TEMP}/${TAG}-app-release.apk"
+            if gh release download "${TAG}" --repo "${GITHUB_REPOSITORY}" --pattern "app-release.apk" --output "${TMP_APK}"; then
+              mv "${TMP_APK}" "${WORK}/repo/jericho-falls-${TAG}.apk"
+              COUNT=$((COUNT + 1))
+            else
+              echo "Skipping ${TAG}: no app-release.apk asset found"
+            fi
+          done
+          if [ "${COUNT}" -eq 0 ]; then
+            echo "ERROR: No app-release.apk found in GitHub Releases" >&2
+            exit 1
+          fi
+          ls -lh "${WORK}/repo/"
+
+      - name: Configure repo signing and generate F-Droid index
+        env:
+          KEYSTORE_B64: ${{ secrets.JERICHO_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.JERICHO_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.JERICHO_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.JERICHO_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          WORK="${RUNNER_TEMP}/fdroid"
+          KEYSTORE_FILE="${RUNNER_TEMP}/fdroid-keystore.jks"
+          printf '%s' "${KEYSTORE_B64}" | base64 -d > "${KEYSTORE_FILE}"
+          chmod 600 "${KEYSTORE_FILE}"
+
+          REPO_URL="https://arelaxedscholar.github.io/jericho-falls/fdroid/repo"
+
+          # Write config.yml strictly outside the published Pages directory.
+          cat > "${WORK}/config.yml" <<EOF
+          repo_url: "${REPO_URL}"
+          repo_name: "Jericho Falls F-Droid Repo"
+          repo_icon: "icon.png"
+          repo_description: "Official F-Droid repository for Jericho Falls, a 2.6 MB open-source companion app and Parametric EQ for Moondrop wireless earbuds."
+          archive_older: 0
+          keystore: "${KEYSTORE_FILE}"
+          repo_keyalias: "${KEY_ALIAS}"
+          keystorepass: "${KEYSTORE_PASS}"
+          keypass: "${KEY_PASS}"
+          EOF
+          chmod 600 "${WORK}/config.yml"
+
+          cd "${WORK}"
+          fdroid update --create-metadata --pretty
+
+          # Extract SHA-256 certificate fingerprint (uppercase hex without colons).
+          FINGERPRINT=$(keytool -list -v -keystore "${KEYSTORE_FILE}" -storepass "${KEYSTORE_PASS}" -alias "${KEY_ALIAS}" \
+            | awk '/SHA256:/ {gsub(/:/, "", $2); print toupper($2); exit}')
+          echo "F-Droid Repo Fingerprint: ${FINGERPRINT}"
+          echo "REPO_URL=${REPO_URL}" >> "${GITHUB_ENV}"
+          echo "REPO_FINGERPRINT=${FINGERPRINT}" >> "${GITHUB_ENV}"
+
+      - name: Assemble public GitHub Pages site (no secrets)
+        run: |
+          set -euo pipefail
+          WORK="${RUNNER_TEMP}/fdroid"
+          SITE="${RUNNER_TEMP}/site"
+          mkdir -p "${SITE}/fdroid"
+          cp -r "${WORK}/repo" "${SITE}/fdroid/repo"
+          cp fastlane/metadata/android/en-US/images/icon.png "${SITE}/icon.png"
+
+          DEEP_LINK="fdroidrepos://arelaxedscholar.github.io/jericho-falls/fdroid/repo?fingerprint=${REPO_FINGERPRINT}"
+          HTTP_LINK="${REPO_URL}?fingerprint=${REPO_FINGERPRINT}"
+          qrencode -o "${SITE}/qr.png" -s 8 -m 2 "${HTTP_LINK}"
+
+          cat > "${SITE}/index.html" <<HTML
+          <!doctype html>
+          <html lang="en">
+          <head>
+            <meta charset="utf-8" />
+            <meta name="viewport" content="width=device-width, initial-scale=1" />
+            <title>Jericho Falls - F-Droid Repository</title>
+            <style>
+              body { font-family: system-ui, -apple-system, sans-serif; background: #0E0E11; color: #F5F5F7; max-width: 640px; margin: 48px auto; padding: 0 20px; line-height: 1.5; }
+              .card { background: #16161B; border: 1px solid #272730; border-radius: 16px; padding: 28px; text-align: center; }
+              .logo { width: 80px; height: 80px; border-radius: 18px; }
+              .btn { display: inline-block; background: #D71921; color: #F5F5F7; text-decoration: none; font-weight: 600; padding: 12px 24px; border-radius: 10px; margin: 16px 0; }
+              .qr { background: #FFFFFF; padding: 12px; border-radius: 12px; margin: 16px auto; display: block; width: 200px; height: 200px; }
+              code { display: block; background: #0E0E11; border: 1px solid #272730; padding: 10px 12px; border-radius: 8px; word-break: break-all; font-size: 13px; color: #A1A1AA; margin: 8px 0 16px; }
+              a.link { color: #F5F5F7; }
+            </style>
+          </head>
+          <body>
+            <div class="card">
+              <img class="logo" src="icon.png" alt="Jericho Falls" />
+              <h1>Jericho Falls F-Droid Repo</h1>
+              <p>Install and auto-update Jericho Falls via F-Droid, Droid-ify, or Neo Store.</p>
+              <a class="btn" href="${DEEP_LINK}">Add to F-Droid Client</a>
+              <img class="qr" src="qr.png" alt="QR Code for F-Droid Repo" />
+              <p><strong>Repository URL</strong></p>
+              <code>${REPO_URL}</code>
+              <p><strong>SHA-256 Fingerprint</strong></p>
+              <code>${REPO_FINGERPRINT}</code>
+              <p><a class="link" href="https://github.com/ARelaxedScholar/jericho-falls">View Source on GitHub</a></p>
+            </div>
+          </body>
+          </html>
+          HTML
+
+      - name: Setup Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: ${{ runner.temp }}/site
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
