@@ -1,0 +1,3 @@
+- Guard BLE GATT and Classic RFCOMM connects when the Bluetooth adapter is disabled
+- Track negotiated BLE ATT MTU and reject oversized GATT writes before silent peripheral truncation
+- Add bounded cross-read RFCOMM frame reassembly for fragmented FF 04 packets

@@ -58,6 +58,8 @@ class BleGattTransport(
         /** Verified standard CCCD UUID (`PROTOCOL_VECTORS.md` §1.2). */
         val CCCD_UUID: UUID = UUID.fromString("00002902-0000-1000-8000-00805F9B34FB")
 
+        private const val DEFAULT_MTU = 23
+        private const val ATT_HEADER_BYTES = 3
         private const val REQUESTED_MTU = 517
         private const val OP_TIMEOUT_MS = 5_000L
         private const val LE_SCAN_TIMEOUT_MS = 4_500L
@@ -86,6 +88,8 @@ class BleGattTransport(
     private var lastConnectDetail: String = "idle"
     @Volatile
     private var lastDiscoveredServices: List<String> = emptyList()
+    @Volatile
+    private var negotiatedMtu: Int = DEFAULT_MTU
 
     override val isLinkOpen: Boolean
         get() = gatt != null && gattConnected && writeCharacteristic != null
@@ -97,7 +101,7 @@ class BleGattTransport(
             } else {
                 lastDiscoveredServices.joinToString(",")
             }
-            return "BLE_GATT (open=$isLinkOpen, mode=$lastConnectDetail, writeChar=${writeCharacteristic != null}, services=[$svcText])"
+            return "BLE_GATT (open=$isLinkOpen, mode=$lastConnectDetail, mtu=$negotiatedMtu, writeChar=${writeCharacteristic != null}, services=[$svcText])"
         }
 
     private sealed interface GattOp {
@@ -136,7 +140,13 @@ class BleGattTransport(
         disconnect()
         handshakeVerified = false
         gattConnected = false
+        negotiatedMtu = DEFAULT_MTU
         lastDiscoveredServices = emptyList()
+        if (!adapter.isEnabled) {
+            lastConnectDetail = "bluetooth-disabled"
+            _events.emit(TransportEvent.Disconnected(kind, status = -1))
+            return@withContext
+        }
         lastConnectDetail = "scanning-le"
         _events.emit(TransportEvent.Connecting(kind))
 
@@ -300,6 +310,7 @@ class BleGattTransport(
         val active = gatt
         gatt = null
         gattConnected = false
+        negotiatedMtu = DEFAULT_MTU
         writeCharacteristic = null
         activeOpResult?.complete(Result.failure(IllegalStateException("GATT disconnected")))
         activeOpResult = null
@@ -344,6 +355,7 @@ class BleGattTransport(
         }
         handshakeVerified = false
         gattConnected = false
+        negotiatedMtu = DEFAULT_MTU
         lastConnectDetail = "security-exception"
         _events.tryEmit(TransportEvent.Disconnected(kind, status = -1))
     }
@@ -367,6 +379,18 @@ class BleGattTransport(
                         activeOpResult = null
                         op.result.complete(
                             Result.failure(IllegalStateException("No verified writable GATT characteristic discovered")),
+                        )
+                        return
+                    }
+                    val maxPayloadBytes = (negotiatedMtu - ATT_HEADER_BYTES).coerceAtLeast(1)
+                    if (op.payload.size > maxPayloadBytes) {
+                        activeOpResult = null
+                        op.result.complete(
+                            Result.failure(
+                                IllegalArgumentException(
+                                    "GATT payload (${op.payload.size} B) exceeds negotiated ATT limit ($maxPayloadBytes B, MTU=$negotiatedMtu)",
+                                ),
+                            ),
                         )
                         return
                     }
@@ -469,6 +493,7 @@ class BleGattTransport(
                 }
                 BluetoothProfile.STATE_DISCONNECTED -> {
                     gattConnected = false
+                    negotiatedMtu = DEFAULT_MTU
                     writeCharacteristic = null
                     lastConnectDetail = "gatt-disconnected(status=$status)"
                     activeOpResult?.complete(
@@ -499,6 +524,9 @@ class BleGattTransport(
 
         @SuppressLint("MissingPermission")
         override fun onMtuChanged(gatt: BluetoothGatt, mtu: Int, status: Int) {
+            if (status == BluetoothGatt.GATT_SUCCESS && mtu >= DEFAULT_MTU) {
+                negotiatedMtu = mtu
+            }
             try {
                 if (!gatt.discoverServices()) {
                     _events.tryEmit(TransportEvent.Disconnected(kind, status = -1))

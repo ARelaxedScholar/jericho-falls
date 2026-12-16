@@ -38,6 +38,7 @@ class RfcommTransport(
         const val GAIA_RFCOMM_CHANNEL_16 = 16
         const val ST2_RFCOMM_CHANNEL_1 = 1
         private const val READ_BUFFER_BYTES = 1024
+        private const val MAX_FRAME_BUFFER_BYTES = 4096
     }
 
     override val kind: FfiTransport = FfiTransport.CLASSIC_RFCOMM
@@ -61,6 +62,11 @@ class RfcommTransport(
     @SuppressLint("MissingPermission")
     override suspend fun connect(address: String) = withContext(Dispatchers.IO) {
         disconnect()
+        if (!adapter.isEnabled) {
+            lastConnectDetail = "bluetooth-disabled"
+            _events.emit(TransportEvent.Disconnected(kind, status = -1))
+            return@withContext
+        }
         lastConnectDetail = "connecting"
         _events.emit(TransportEvent.Connecting(kind))
 
@@ -140,6 +146,7 @@ class RfcommTransport(
         readJob = scope.launch(Dispatchers.IO) {
             val input = sock.inputStream
             val buffer = ByteArray(READ_BUFFER_BYTES)
+            var pendingBytes = ByteArray(0)
             try {
                 while (isActive) {
                     val read = input.read(buffer)
@@ -147,7 +154,21 @@ class RfcommTransport(
                         break
                     }
                     val chunk = buffer.copyOf(read)
-                    for (frame in splitRfcommFrames(chunk)) {
+                    val combined = if (pendingBytes.size + chunk.size > MAX_FRAME_BUFFER_BYTES) {
+                        // Guard against unbounded memory growth on corrupt/garbage streams.
+                        if (chunk.size > MAX_FRAME_BUFFER_BYTES) {
+                            chunk.copyOfRange(chunk.size - MAX_FRAME_BUFFER_BYTES, chunk.size)
+                        } else {
+                            chunk
+                        }
+                    } else if (pendingBytes.isEmpty()) {
+                        chunk
+                    } else {
+                        pendingBytes + chunk
+                    }
+                    val (frames, remaining) = drainRfcommFrames(combined)
+                    pendingBytes = remaining
+                    for (frame in frames) {
                         _events.emit(
                             TransportEvent.FrameReceived(
                                 transport = kind,
@@ -168,30 +189,63 @@ class RfcommTransport(
         }
     }
 
-    private fun splitRfcommFrames(chunk: ByteArray): List<ByteArray> {
-        if (chunk.size < 8 || chunk[0] != 0xFF.toByte() || chunk[1] != 0x04.toByte()) {
-            return listOf(chunk)
-        }
+    /**
+     * Extract all complete `FF 04` frames from [buf] and return any trailing partial
+     * frame bytes to be reassembled on the next `InputStream.read()`.
+     */
+    private fun drainRfcommFrames(buf: ByteArray): Pair<List<ByteArray>, ByteArray> {
         val frames = mutableListOf<ByteArray>()
         var offset = 0
-        while (
-            offset + 8 <= chunk.size &&
-            chunk[offset] == 0xFF.toByte() &&
-            chunk[offset + 1] == 0x04.toByte()
-        ) {
-            val payloadLen = (chunk[offset + 3].toInt() and 0xFF) or
-                ((chunk[offset + 4].toInt() and 0xFF) shl 8)
-            val frameLen = 8 + payloadLen
-            if (frameLen < 8 || offset + frameLen > chunk.size) {
-                break
+        while (offset < buf.size) {
+            if (buf[offset] == 0xFF.toByte()) {
+                if (offset + 1 >= buf.size) {
+                    // Single trailing 0xFF could be the start of a split FF 04 header.
+                    return frames to buf.copyOfRange(offset, buf.size)
+                }
+                if (buf[offset + 1] == 0x04.toByte()) {
+                    if (offset + 8 > buf.size) {
+                        // Incomplete 8-byte FF 04 header; wait for more bytes.
+                        return frames to buf.copyOfRange(offset, buf.size)
+                    }
+                    val payloadLen = (buf[offset + 3].toInt() and 0xFF) or
+                        ((buf[offset + 4].toInt() and 0xFF) shl 8)
+                    val frameLen = 8 + payloadLen
+                    if (frameLen < 8 || frameLen > MAX_FRAME_BUFFER_BYTES) {
+                        // Implausible length on corrupt stream; discard buffer cleanly.
+                        return frames to ByteArray(0)
+                    }
+                    if (offset + frameLen > buf.size) {
+                        // Fragmented FF 04 frame spanning reads; retain for reassembly.
+                        return frames to buf.copyOfRange(offset, buf.size)
+                    }
+                    frames.add(buf.copyOfRange(offset, offset + frameLen))
+                    offset += frameLen
+                    continue
+                }
             }
-            frames.add(chunk.copyOfRange(offset, offset + frameLen))
-            offset += frameLen
+            // Non-FF-04 bytes: emit up to the next FF 04 header (or end of buffer).
+            var nextHeader = offset + 1
+            while (nextHeader + 1 < buf.size) {
+                if (buf[nextHeader] == 0xFF.toByte() && buf[nextHeader + 1] == 0x04.toByte()) {
+                    break
+                }
+                nextHeader++
+            }
+            val end = if (
+                nextHeader + 1 < buf.size &&
+                buf[nextHeader] == 0xFF.toByte() &&
+                buf[nextHeader + 1] == 0x04.toByte()
+            ) {
+                nextHeader
+            } else if (buf[buf.size - 1] == 0xFF.toByte() && buf.size - 1 > offset) {
+                buf.size - 1
+            } else {
+                buf.size
+            }
+            frames.add(buf.copyOfRange(offset, end))
+            offset = end
         }
-        if (offset < chunk.size) {
-            frames.add(chunk.copyOfRange(offset, chunk.size))
-        }
-        return if (frames.isEmpty()) listOf(chunk) else frames
+        return frames to ByteArray(0)
     }
 
     override suspend fun send(frame: ByteArray): Result<Unit> = withContext(Dispatchers.IO) {
