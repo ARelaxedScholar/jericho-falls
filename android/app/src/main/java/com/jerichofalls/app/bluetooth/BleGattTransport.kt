@@ -6,6 +6,7 @@ import android.bluetooth.BluetoothGatt
 import android.bluetooth.BluetoothGattCallback
 import android.bluetooth.BluetoothGattCharacteristic
 import android.bluetooth.BluetoothGattDescriptor
+import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
 import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanResult
@@ -79,6 +80,25 @@ class BleGattTransport(
     private var cachedLeAddress: String? = null
     @Volatile
     private var handshakeVerified: Boolean = false
+    @Volatile
+    private var gattConnected: Boolean = false
+    @Volatile
+    private var lastConnectDetail: String = "idle"
+    @Volatile
+    private var lastDiscoveredServices: List<String> = emptyList()
+
+    override val isLinkOpen: Boolean
+        get() = gatt != null && gattConnected && writeCharacteristic != null
+
+    override val diagnosticsSummary: String
+        get() {
+            val svcText = if (lastDiscoveredServices.isEmpty()) {
+                "none"
+            } else {
+                lastDiscoveredServices.joinToString(",")
+            }
+            return "BLE_GATT (open=$isLinkOpen, mode=$lastConnectDetail, writeChar=${writeCharacteristic != null}, services=[$svcText])"
+        }
 
     private sealed interface GattOp {
         val result: CompletableDeferred<Result<Unit>>
@@ -115,18 +135,42 @@ class BleGattTransport(
     override suspend fun connect(address: String) = withContext(Dispatchers.IO) {
         disconnect()
         handshakeVerified = false
+        gattConnected = false
+        lastDiscoveredServices = emptyList()
+        lastConnectDetail = "scanning-le"
         _events.emit(TransportEvent.Connecting(kind))
 
         // Golden Ages 2 & Bluetrum dual-mode buds advertise GATT on a separate
         // LE random address rather than the bonded Classic PUBLIC MAC. Prefer a
-        // cached or freshly scanned LE address, falling back to `address`.
-        val targetAddress = cachedLeAddress ?: scanForMoondropLeAddress() ?: address
+        // cached address, an already-connected GATT device, or a fresh LE scan,
+        // falling back to `address`.
+        val cached = cachedLeAddress
+        val (targetAddress, addressSource) = when {
+            cached != null -> cached to "cached-le"
+            else -> {
+                val connectedLe = findConnectedMoondropGattAddress()
+                if (connectedLe != null) {
+                    cachedLeAddress = connectedLe
+                    connectedLe to "connected-gatt"
+                } else {
+                    val scanned = scanForMoondropLeAddress()
+                    if (scanned != null) {
+                        scanned to "le-scan-hit"
+                    } else {
+                        address to "classic-mac-fallback"
+                    }
+                }
+            }
+        }
+        lastConnectDetail = "connecting($addressSource)"
         val device = try {
             adapter.getRemoteDevice(targetAddress)
         } catch (_: IllegalArgumentException) {
+            lastConnectDetail = "invalid-address($addressSource)"
             _events.emit(TransportEvent.Disconnected(kind, status = -1))
             return@withContext
         } catch (_: SecurityException) {
+            lastConnectDetail = "permission-denied($addressSource)"
             _events.emit(TransportEvent.Disconnected(kind, status = -1))
             return@withContext
         }
@@ -140,16 +184,39 @@ class BleGattTransport(
             )
         } catch (_: SecurityException) {
             gatt = null
+            lastConnectDetail = "permission-denied-connectGatt($addressSource)"
             _events.emit(TransportEvent.Disconnected(kind, status = -1))
             return@withContext
         }
 
         if (connectedGatt == null) {
             gatt = null
+            lastConnectDetail = "connectGatt-null($addressSource)"
             _events.emit(TransportEvent.Disconnected(kind, status = -1))
             return@withContext
         }
         gatt = connectedGatt
+    }
+
+    /**
+     * Check if Android already holds an active GATT connection to a Moondrop
+     * earbud (common when dual-mode buds are already connected for A2DP and
+     * have stopped advertising over BLE).
+     */
+    @SuppressLint("MissingPermission")
+    private fun findConnectedMoondropGattAddress(): String? {
+        val manager = context.getSystemService(BluetoothManager::class.java) ?: return null
+        val devices = try {
+            manager.getConnectedDevices(BluetoothProfile.GATT)
+        } catch (_: SecurityException) {
+            return null
+        } catch (_: Throwable) {
+            return null
+        }
+        return devices.firstOrNull { dev ->
+            val name = runCatching { dev.name }.getOrNull().orEmpty().lowercase()
+            MOONDROP_BLE_NAME_HINTS.any { hint -> hint in name }
+        }?.address
     }
 
     /**
@@ -232,6 +299,7 @@ class BleGattTransport(
     override suspend fun disconnect() = withContext(Dispatchers.IO) {
         val active = gatt
         gatt = null
+        gattConnected = false
         writeCharacteristic = null
         activeOpResult?.complete(Result.failure(IllegalStateException("GATT disconnected")))
         activeOpResult = null
@@ -275,6 +343,8 @@ class BleGattTransport(
             this.gatt = null
         }
         handshakeVerified = false
+        gattConnected = false
+        lastConnectDetail = "security-exception"
         _events.tryEmit(TransportEvent.Disconnected(kind, status = -1))
     }
 
@@ -383,10 +453,13 @@ class BleGattTransport(
         override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
             when (newState) {
                 BluetoothProfile.STATE_CONNECTED -> {
+                    gattConnected = true
+                    lastConnectDetail = "gatt-connected(status=$status)"
                     _events.tryEmit(TransportEvent.Connected(kind))
                     try {
                         if (!gatt.requestMtu(REQUESTED_MTU)) {
                             if (!gatt.discoverServices()) {
+                                lastConnectDetail = "discoverServices-start-failed"
                                 _events.tryEmit(TransportEvent.Disconnected(kind, status = -1))
                             }
                         }
@@ -395,7 +468,9 @@ class BleGattTransport(
                     }
                 }
                 BluetoothProfile.STATE_DISCONNECTED -> {
+                    gattConnected = false
                     writeCharacteristic = null
+                    lastConnectDetail = "gatt-disconnected(status=$status)"
                     activeOpResult?.complete(
                         Result.failure(IllegalStateException("GATT disconnected (status=$status)")),
                     )
@@ -435,12 +510,14 @@ class BleGattTransport(
 
         override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) {
             if (status != BluetoothGatt.GATT_SUCCESS) {
+                lastConnectDetail = "services-failed(status=$status)"
                 _events.tryEmit(TransportEvent.Disconnected(kind, status = status))
                 return
             }
 
             try {
                 val serviceUuids = gatt.services.map { it.uuid.toString().uppercase() }
+                lastDiscoveredServices = serviceUuids
                 val gaiaService = gatt.getService(GAIA_BLE_SERVICE_UUID)
                 val moondropService = gatt.getService(ECA_SERVICE_UUID)
                     ?: gatt.services.firstOrNull {
@@ -466,6 +543,9 @@ class BleGattTransport(
                         }
                     }
                     handshakeVerified = true
+                    lastConnectDetail = "gatt-ready(${controlService.uuid.toString().take(8).uppercase()})"
+                } else {
+                    lastConnectDetail = "gatt-no-control-service(count=${serviceUuids.size})"
                 }
 
                 _events.tryEmit(

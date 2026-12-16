@@ -119,6 +119,27 @@ object LightspeedAutoMapper {
         return out
     }
 
+    private const val CLASSIC_SPP_UUID = "00001101-0000-1000-8000-00805F9B34FB"
+
+    private fun rfcommProbes(): List<ReadOnlyProbe> = listOf(
+        ReadOnlyProbe("BASIC_FEATURES", rfcommFrame(0x00, 0x01)),
+        ReadOnlyProbe("FIRMWARE", rfcommFrame(0x00, 0x05)),
+        ReadOnlyProbe("BATTERY_LR", rfcommFrame(0x1A, 0x01, byteArrayOf(0x01, 0x02))),
+        ReadOnlyProbe("BATTERY_LRC", rfcommFrame(0x1A, 0x01, byteArrayOf(0x01, 0x02, 0x03))),
+        ReadOnlyProbe("ANC_V1", rfcommFrame(0x04, 0x01)),
+        ReadOnlyProbe("ANC_AC", rfcommFrame(0x10, 0x03)),
+        ReadOnlyProbe("ANC_CYCLE", rfcommFrame(0x10, 0x29)),
+        ReadOnlyProbe("ANC_V2", rfcommFrame(0x40, 0x03)),
+        ReadOnlyProbe("GAIN", rfcommFrame(0x1E, 0x01)),
+        ReadOnlyProbe("LED", rfcommFrame(0x26, 0x01)),
+        ReadOnlyProbe("MULTIPOINT", rfcommFrame(0x28, 0x01)),
+        ReadOnlyProbe("MP_POLICY", rfcommFrame(0x28, 0x03)),
+        ReadOnlyProbe("AUX_1C", rfcommFrame(0x1C, 0x01)),
+        ReadOnlyProbe("PEQ_0_4", rfcommFrame(0x0A, 0x05, byteArrayOf(0x00, 0x04))),
+        ReadOnlyProbe("PEQ_5_9", rfcommFrame(0x0A, 0x05, byteArrayOf(0x05, 0x09))),
+        ReadOnlyProbe("PEQ_0_9", rfcommFrame(0x0A, 0x05, byteArrayOf(0x00, 0x09))),
+    )
+
     private fun probesFor(profile: FfiDeviceProfile): List<ReadOnlyProbe> =
         if (profile == FfiDeviceProfile.GOLDEN_AGES2) {
             listOf(
@@ -136,29 +157,17 @@ object LightspeedAutoMapper {
                 ReadOnlyProbe("PEQ_5_9", gaiaBleFrame(0x0A, 0x05, byteArrayOf(0x05, 0x09))),
             )
         } else {
-            listOf(
-                ReadOnlyProbe("BASIC_FEATURES", rfcommFrame(0x00, 0x01)),
-                ReadOnlyProbe("FIRMWARE", rfcommFrame(0x00, 0x05)),
-                ReadOnlyProbe("BATTERY_LR", rfcommFrame(0x1A, 0x01, byteArrayOf(0x01, 0x02))),
-                ReadOnlyProbe("BATTERY_LRC", rfcommFrame(0x1A, 0x01, byteArrayOf(0x01, 0x02, 0x03))),
-                ReadOnlyProbe("ANC_V1", rfcommFrame(0x04, 0x01)),
-                ReadOnlyProbe("ANC_AC", rfcommFrame(0x10, 0x03)),
-                ReadOnlyProbe("ANC_CYCLE", rfcommFrame(0x10, 0x29)),
-                ReadOnlyProbe("ANC_V2", rfcommFrame(0x40, 0x03)),
-                ReadOnlyProbe("GAIN", rfcommFrame(0x1E, 0x01)),
-                ReadOnlyProbe("LED", rfcommFrame(0x26, 0x01)),
-                ReadOnlyProbe("MULTIPOINT", rfcommFrame(0x28, 0x01)),
-                ReadOnlyProbe("MP_POLICY", rfcommFrame(0x28, 0x03)),
-                ReadOnlyProbe("AUX_1C", rfcommFrame(0x1C, 0x01)),
-                ReadOnlyProbe("PEQ_0_4", rfcommFrame(0x0A, 0x05, byteArrayOf(0x00, 0x04))),
-                ReadOnlyProbe("PEQ_5_9", rfcommFrame(0x0A, 0x05, byteArrayOf(0x05, 0x09))),
-                ReadOnlyProbe("PEQ_0_9", rfcommFrame(0x0A, 0x05, byteArrayOf(0x00, 0x09))),
-            )
+            rfcommProbes()
         }
 
     /**
      * Execute the full read-only sweep against [transport] (if connected) plus a brief
      * passive BLE service UUID scan so dual-mode models are identified on the first tap.
+     *
+     * When the primary transport is disconnected (for example a dual-mode earbud whose
+     * BLE GATT link failed) and SDP advertises Classic SPP (`00001101`), this also runs
+     * a temporary, strictly read-only RFCOMM SPP probe so hardware capabilities are still
+     * captured without modifying the active session transport.
      */
     suspend fun run(
         profile: FfiDeviceProfile,
@@ -166,21 +175,70 @@ object LightspeedAutoMapper {
         isConnected: Boolean,
         adapter: BluetoothAdapter?,
         deviceName: String,
+        deviceAddress: String? = null,
+        discoveredSdpUuids: List<String> = emptyList(),
         scope: CoroutineScope,
     ): ProbeReport = withContext(Dispatchers.IO) {
         val bleUuids = scanNearbyMoondropBleUuids(adapter, deviceName)
         val canProbeLink = transport != null && (isConnected || transport.isLinkOpen)
-        val diagnostics = transport?.diagnosticsSummary ?: "NONE (no transport)"
+        val primaryDiagnostics = transport?.diagnosticsSummary ?: "NONE (no transport)"
         if (!canProbeLink) {
+            val hasClassicSpp = discoveredSdpUuids.any { it.equals(CLASSIC_SPP_UUID, ignoreCase = true) }
+            if (adapter != null && !deviceAddress.isNullOrBlank() && hasClassicSpp) {
+                val sppProbeTransport = RfcommTransport(
+                    adapter = adapter,
+                    scope = scope,
+                    explicitChannel = RfcommTransport.ST2_RFCOMM_CHANNEL_1,
+                )
+                return@withContext try {
+                    withTimeoutOrNull(4_500L) { sppProbeTransport.connect(deviceAddress) }
+                    val combinedDiag = "$primaryDiagnostics | spp-probe: ${sppProbeTransport.diagnosticsSummary}"
+                    if (sppProbeTransport.isLinkOpen) {
+                        val exchanges = runProbeSweep(sppProbeTransport, rfcommProbes(), scope)
+                        ProbeReport(
+                            profile = profile,
+                            transportName = sppProbeTransport.kind.name,
+                            transportDiagnostics = combinedDiag,
+                            bleAdvertisedUuids = bleUuids,
+                            exchanges = exchanges,
+                        )
+                    } else {
+                        ProbeReport(
+                            profile = profile,
+                            transportName = transport?.kind?.name ?: "NONE",
+                            transportDiagnostics = combinedDiag,
+                            bleAdvertisedUuids = bleUuids,
+                            exchanges = emptyList(),
+                        )
+                    }
+                } finally {
+                    runCatching { sppProbeTransport.disconnect() }
+                }
+            }
             return@withContext ProbeReport(
                 profile = profile,
                 transportName = transport?.kind?.name ?: "NONE",
-                transportDiagnostics = diagnostics,
+                transportDiagnostics = primaryDiagnostics,
                 bleAdvertisedUuids = bleUuids,
                 exchanges = emptyList(),
             )
         }
 
+        val results = runProbeSweep(transport, probesFor(profile), scope)
+        ProbeReport(
+            profile = profile,
+            transportName = transport.kind.name,
+            transportDiagnostics = transport.diagnosticsSummary,
+            bleAdvertisedUuids = bleUuids,
+            exchanges = results,
+        )
+    }
+
+    private suspend fun runProbeSweep(
+        transport: BluetoothTransport,
+        probes: List<ReadOnlyProbe>,
+        scope: CoroutineScope,
+    ): List<ProbeExchange> {
         val currentRx = Collections.synchronizedList(mutableListOf<String>())
         val collector = scope.launch(Dispatchers.IO) {
             transport.events.collect { ev ->
@@ -192,7 +250,7 @@ object LightspeedAutoMapper {
 
         val results = mutableListOf<ProbeExchange>()
         try {
-            for (probe in probesFor(profile)) {
+            for (probe in probes) {
                 currentRx.clear()
                 transport.send(probe.payload)
                 delay(120L)
@@ -208,14 +266,7 @@ object LightspeedAutoMapper {
         } finally {
             collector.cancel()
         }
-
-        ProbeReport(
-            profile = profile,
-            transportName = transport.kind.name,
-            transportDiagnostics = transport.diagnosticsSummary,
-            bleAdvertisedUuids = bleUuids,
-            exchanges = results,
-        )
+        return results
     }
 
     @SuppressLint("MissingPermission")

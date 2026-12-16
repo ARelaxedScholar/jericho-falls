@@ -433,12 +433,22 @@ private fun JerichoAppShell(
         }
     }
 
-    // Keep the event collector attached across profile switches (e.g. default ST2 -> Pudding)
-    // so SharedFlow Connecting/Connected events are never dropped on first launch.
+    // Collect BOTH RFCOMM and BLE transports from first frame so switching
+    // profiles (e.g. default ST2 RFCOMM -> Golden Ages 2 BLE) never drops
+    // early Connecting/Disconnected/HandshakeReady events during recomposition.
     val currentSession by rememberUpdatedState(session)
-    LaunchedEffect(activeTransport) {
-        val transport = activeTransport ?: return@LaunchedEffect
-        transport.events.collect { event ->
+    LaunchedEffect(rfcommTransport, bleTransport) {
+        val transports = listOfNotNull(rfcommTransport, bleTransport)
+        if (transports.isEmpty()) return@LaunchedEffect
+        kotlinx.coroutines.flow.merge(*transports.map { it.events }.toTypedArray()).collect { event ->
+            val expectedKind = if (activeProfile == FfiDeviceProfile.GOLDEN_AGES2) {
+                FfiTransport.BLE_GATT
+            } else {
+                FfiTransport.CLASSIC_RFCOMM
+            }
+            if (event.transport != expectedKind) return@collect
+            val transport = (if (expectedKind == FfiTransport.BLE_GATT) bleTransport else rfcommTransport)
+                ?: return@collect
             val liveSession = currentSession
             when (event) {
                 is TransportEvent.Connecting -> {
@@ -449,6 +459,16 @@ private fun JerichoAppShell(
                     isConnecting = true
                     isAudioOnlyDevice = false
                     connectionStatus = "Connecting..."
+                    if (event.transport == FfiTransport.BLE_GATT) {
+                        handshakeTimeoutJob = scope.launch {
+                            delay(10_000L)
+                            if (isConnecting && !isConnected) {
+                                isConnecting = false
+                                connectionStatus = "BLE connection timed out"
+                                scope.launch(Dispatchers.IO) { transport.disconnect() }
+                            }
+                        }
+                    }
                 }
                 is TransportEvent.Connected -> {
                     liveSession.step(FfiSessionInput.TransportConnected(event.transport))
@@ -902,6 +922,8 @@ private fun JerichoAppShell(
                     isConnected = isConnected,
                     adapter = btAdapter,
                     deviceName = activeDeviceName,
+                    deviceAddress = lastConnectedAddress,
+                    discoveredSdpUuids = discoveredUuids,
                     scope = scope,
                 ).toMarkdownSection()
             },
@@ -927,8 +949,13 @@ private fun inferProfileFromDeviceName(name: String): FfiDeviceProfile {
 
 private fun checkBluetoothPermissions(context: android.content.Context): Boolean {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return true
-    return ContextCompat.checkSelfPermission(
+    val hasConnect = ContextCompat.checkSelfPermission(
         context,
         Manifest.permission.BLUETOOTH_CONNECT,
     ) == PackageManager.PERMISSION_GRANTED
+    val hasScan = ContextCompat.checkSelfPermission(
+        context,
+        Manifest.permission.BLUETOOTH_SCAN,
+    ) == PackageManager.PERMISSION_GRANTED
+    return hasConnect && hasScan
 }

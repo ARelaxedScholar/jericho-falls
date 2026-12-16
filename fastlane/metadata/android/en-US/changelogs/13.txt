@@ -1,0 +1,3 @@
+- Add detailed BLE GATT diagnostics and connected-GATT lookup for dual-mode earbuds
+- Fix Android transport event collector race and Android 12+ BLUETOOTH_SCAN permission check
+- Add read-only Classic SPP fallback probe in Lightspeed Auto-Mapper when BLE is disconnected and SDP advertises SPP
