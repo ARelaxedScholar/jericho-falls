@@ -176,6 +176,7 @@ class LocalProfileStore(context: Context) {
         private const val KEY_CUSTOM_PRESETS = "custom_presets_json"
         private const val KEY_LAST_PEQ = "last_peq_json"
         private const val KEY_THEME_SPEC = "theme_spec_json"
+        private const val KEY_LAST_DEVICE_ADDRESS = "last_device_address"
     }
 
     fun loadListeners(): List<FfiListenerCalibrationProfile> {
@@ -274,6 +275,14 @@ class LocalProfileStore(context: Context) {
 
     fun saveLastPeq(profile: FfiPeqProfile) {
         prefs.edit().putString(KEY_LAST_PEQ, peqToJson(profile).toString()).apply()
+    }
+
+    fun loadLastDeviceAddress(): String? = prefs.getString(KEY_LAST_DEVICE_ADDRESS, null)
+
+    fun saveLastDeviceAddress(address: String) {
+        if (address.isNotBlank()) {
+            prefs.edit().putString(KEY_LAST_DEVICE_ADDRESS, address).apply()
+        }
     }
 
     fun loadTheme(): JerichoThemeSpec {

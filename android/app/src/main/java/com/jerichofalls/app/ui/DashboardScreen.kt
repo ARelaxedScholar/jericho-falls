@@ -54,6 +54,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.jerichofalls.app.bluetooth.DeviceMatcher
 import com.jerichofalls.app.data.CommunityPresets
 import com.jerichofalls.app.data.SavedPeqPreset
 import com.jerichofalls.app.system.AvailableUpdate
@@ -71,6 +72,7 @@ data class BondedDeviceItem(
     val name: String,
     val address: String,
     val isMoondrop: Boolean,
+    val matchScore: Int = if (isMoondrop) DeviceMatcher.SCORE_EXPLICIT_BRAND else DeviceMatcher.SCORE_NONE,
 )
 
 private val ST2_ANC_MODES = listOf(
@@ -100,6 +102,7 @@ fun DashboardScreen(
     connectionStatus: String,
     hasBtPermission: Boolean,
     bondedDevices: List<BondedDeviceItem>,
+    preferredDeviceAddress: String? = null,
     currentGain: FfiGainLevel,
     currentPeqProfile: FfiPeqProfile? = null,
     multipointEnabled: Boolean?,
@@ -328,7 +331,10 @@ fun DashboardScreen(
                     Button(
                         onClick = {
                             onRefreshDevices()
-                            val target = bondedDevices.firstOrNull { it.isMoondrop }
+                            val target = DeviceMatcher.selectDefaultTarget(
+                                bondedDevices,
+                                preferredDeviceAddress,
+                            )
                             if (target != null) onConnectDevice(target) else showDeviceSheet = true
                         },
                         shape = style.buttonShape,

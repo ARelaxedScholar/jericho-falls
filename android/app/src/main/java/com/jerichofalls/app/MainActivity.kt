@@ -67,6 +67,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.jerichofalls.app.audio.AndroidSoftwareDspEngine
 import com.jerichofalls.app.bluetooth.BleGattTransport
 import com.jerichofalls.app.bluetooth.BluetoothTransport
+import com.jerichofalls.app.bluetooth.DeviceMatcher
 import com.jerichofalls.app.bluetooth.LightspeedAutoMapper
 import com.jerichofalls.app.bluetooth.RfcommTransport
 import com.jerichofalls.app.bluetooth.TransportEvent
@@ -146,23 +147,6 @@ private enum class AppTab(val label: String, val icon: ImageVector) {
     Calibration("Ear Profiles", Icons.Rounded.Person),
 }
 
-private val MOONDROP_NAME_MARKERS = listOf(
-    "space travel",
-    "moondrop",
-    "golden ages",
-    "robin",
-    "ultrasonic",
-    "pudding",
-    "edge",
-    "neko",
-    "moca",
-    "sparks",
-    "alice",
-)
-
-private fun isLikelyMoondrop(name: String): Boolean =
-    MOONDROP_NAME_MARKERS.any { marker -> name.contains(marker, ignoreCase = true) }
-
 @SuppressLint("MissingPermission")
 @Composable
 private fun JerichoAppShell(
@@ -179,7 +163,7 @@ private fun JerichoAppShell(
     // `LaunchedEffect(activeTransport)` collector never writes to an orphaned delegate.
     var sessionState by remember { mutableStateOf(session.currentState()) }
     var activeDeviceName by remember { mutableStateOf("Space Travel 2") }
-    var lastConnectedAddress by remember { mutableStateOf<String?>(null) }
+    var lastConnectedAddress by remember { mutableStateOf(store.loadLastDeviceAddress()) }
     var isConnected by remember { mutableStateOf(false) }
     var isConnecting by remember { mutableStateOf(false) }
     var isAudioOnlyDevice by remember { mutableStateOf(false) }
@@ -317,7 +301,7 @@ private fun JerichoAppShell(
         softwareDspEngine.apply(effectiveProfile, leftTrim, rightTrim)
     }
 
-    fun connectTo(device: BondedDeviceItem) {
+    fun connectTo(device: BondedDeviceItem, rememberSelection: Boolean = false) {
         val targetProfile = inferProfileFromDeviceName(device.name)
         val transport: BluetoothTransport = (
             if (targetProfile == FfiDeviceProfile.GOLDEN_AGES2) bleTransport else rfcommTransport
@@ -330,6 +314,9 @@ private fun JerichoAppShell(
         }
         activeDeviceName = device.name
         lastConnectedAddress = device.address
+        if (rememberSelection) {
+            store.saveLastDeviceAddress(device.address)
+        }
         discoveredUuids = runCatching {
             btAdapter?.getRemoteDevice(device.address)?.uuids?.map { it.uuid.toString().uppercase() }.orEmpty()
         }.getOrDefault(emptyList())
@@ -390,25 +377,36 @@ private fun JerichoAppShell(
             connectionStatus = "Bluetooth permission required"
             return
         }
+        val preferredAddress = lastConnectedAddress ?: store.loadLastDeviceAddress()
         val items = runCatching {
-            adapter.bondedDevices.orEmpty()
-                .map { dev ->
-                    val name = dev.name ?: "Unnamed Device"
-                    BondedDeviceItem(
-                        name = name,
-                        address = dev.address,
-                        isMoondrop = isLikelyMoondrop(name),
-                    )
-                }
-                .sortedWith(compareByDescending<BondedDeviceItem> { it.isMoondrop }.thenBy { it.name })
+            val raw = adapter.bondedDevices.orEmpty().map { dev ->
+                val name = dev.name ?: "Unnamed Device"
+                val btClass = runCatching { dev.bluetoothClass }.getOrNull()
+                val uuids = runCatching {
+                    dev.uuids?.map { it.uuid.toString().uppercase() }.orEmpty()
+                }.getOrDefault(emptyList())
+                val score = DeviceMatcher.scoreDevice(
+                    name = name,
+                    majorDeviceClass = btClass?.majorDeviceClass,
+                    deviceClass = btClass?.deviceClass,
+                    serviceUuids = uuids,
+                )
+                BondedDeviceItem(
+                    name = name,
+                    address = dev.address,
+                    isMoondrop = score > DeviceMatcher.SCORE_NONE,
+                    matchScore = score,
+                )
+            }
+            DeviceMatcher.sortBondedDevices(raw, preferredAddress)
         }.getOrDefault(emptyList())
         allBondedDevices = items
 
-        val firstMoondrop = items.firstOrNull { it.isMoondrop }
-        if (allowAutoConnect && !autoConnectAttempted && firstMoondrop != null) {
+        val defaultTarget = DeviceMatcher.selectDefaultTarget(items, preferredAddress)
+        if (allowAutoConnect && !autoConnectAttempted && defaultTarget != null) {
             autoConnectAttempted = true
-            connectTo(firstMoondrop)
-        } else if (firstMoondrop == null && !isConnected) {
+            connectTo(defaultTarget)
+        } else if (defaultTarget == null && !isConnected) {
             connectionStatus = "No paired Moondrop earbuds found"
         }
     }
@@ -514,6 +512,7 @@ private fun JerichoAppShell(
                     isConnecting = false
                     isAudioOnlyDevice = false
                     connectionStatus = "Connected"
+                    lastConnectedAddress?.let { store.saveLastDeviceAddress(it) }
                     // Sync real hardware state on connect (capabilities, battery, gain, multipoint, LED, firmware).
                     scope.launch(Dispatchers.IO) {
                         val initFrames = listOfNotNull(
@@ -541,6 +540,7 @@ private fun JerichoAppShell(
                                 isConnecting = false
                                 isAudioOnlyDevice = false
                                 connectionStatus = "Connected"
+                                lastConnectedAddress?.let { store.saveLastDeviceAddress(it) }
                                 // Fetch remaining state after the first verified reply (including battery
                                 // so L/R/Case telemetry is always populated even if an early reply coalesced).
                                 scope.launch(Dispatchers.IO) {
@@ -590,8 +590,10 @@ private fun JerichoAppShell(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME && hasBtPermission && !isConnected && !isConnecting) {
                 refreshBondedDevices(allowAutoConnect = false)
-                val target = allBondedDevices.firstOrNull { it.address == lastConnectedAddress }
-                    ?: allBondedDevices.firstOrNull { it.isMoondrop }
+                val target = DeviceMatcher.selectDefaultTarget(
+                    allBondedDevices,
+                    lastConnectedAddress ?: store.loadLastDeviceAddress(),
+                )
                 if (target != null) {
                     connectTo(target)
                 }
@@ -611,7 +613,20 @@ private fun JerichoAppShell(
                 val dev = intent.getParcelableExtra<BluetoothDevice>(BluetoothDevice.EXTRA_DEVICE)
                     ?: return
                 val name = runCatching { dev.name }.getOrNull().orEmpty()
-                if (isLikelyMoondrop(name) || dev.address == lastConnectedAddress) {
+                val btClass = runCatching { dev.bluetoothClass }.getOrNull()
+                val uuids = runCatching {
+                    dev.uuids?.map { it.uuid.toString().uppercase() }.orEmpty()
+                }.getOrDefault(emptyList())
+                val score = DeviceMatcher.scoreDevice(
+                    name = name,
+                    majorDeviceClass = btClass?.majorDeviceClass,
+                    deviceClass = btClass?.deviceClass,
+                    serviceUuids = uuids,
+                )
+                val preferredAddress = lastConnectedAddress ?: store.loadLastDeviceAddress()
+                val isPreferred = preferredAddress != null &&
+                    dev.address.equals(preferredAddress, ignoreCase = true)
+                if (score > DeviceMatcher.SCORE_NONE || isPreferred) {
                     scope.launch {
                         delay(600L)
                         if (!isConnected && !isConnecting) {
@@ -619,7 +634,8 @@ private fun JerichoAppShell(
                                 BondedDeviceItem(
                                     name = name.ifBlank { activeDeviceName },
                                     address = dev.address,
-                                    isMoondrop = true,
+                                    isMoondrop = score > DeviceMatcher.SCORE_NONE,
+                                    matchScore = score,
                                 ),
                             )
                         }
@@ -747,6 +763,7 @@ private fun JerichoAppShell(
                     connectionStatus = connectionStatus,
                     hasBtPermission = hasBtPermission,
                     bondedDevices = allBondedDevices,
+                    preferredDeviceAddress = lastConnectedAddress,
                     currentGain = currentGain,
                     currentPeqProfile = lastPeqProfile,
                     multipointEnabled = multipointEnabled,
@@ -764,7 +781,7 @@ private fun JerichoAppShell(
                         }
                     },
                     onRefreshDevices = { refreshBondedDevices(allowAutoConnect = false) },
-                    onConnectDevice = { device -> connectTo(device) },
+                    onConnectDevice = { device -> connectTo(device, rememberSelection = true) },
                     onQueryBattery = {
                         val transport = activeTransport ?: return@DashboardScreen
                         scope.launch(Dispatchers.IO) {
@@ -860,7 +877,10 @@ private fun JerichoAppShell(
                     },
                     onReconnect = {
                         refreshBondedDevices(allowAutoConnect = false)
-                        val target = allBondedDevices.firstOrNull { it.isMoondrop }
+                        val target = DeviceMatcher.selectDefaultTarget(
+                            allBondedDevices,
+                            lastConnectedAddress ?: store.loadLastDeviceAddress(),
+                        )
                         if (target != null) connectTo(target)
                     },
                 )
@@ -941,7 +961,7 @@ private fun inferProfileFromDeviceName(name: String): FfiDeviceProfile {
     val lower = name.lowercase()
     return when {
         "pudding" in lower || "md-tws-056" in lower -> FfiDeviceProfile.PUDDING
-        "edge" in lower -> FfiDeviceProfile.EDGE
+        Regex("""(?i)\bedge\b""").containsMatchIn(name) -> FfiDeviceProfile.EDGE
         "golden ages 2" in lower || "ga2" in lower || "梦回2" in lower -> FfiDeviceProfile.GOLDEN_AGES2
         else -> FfiDeviceProfile.SPACE_TRAVEL2_RFCOMM
     }
