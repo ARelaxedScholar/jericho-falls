@@ -22,6 +22,9 @@ object DeviceMatcher {
     /** Mirrors `BluetoothClass.Device.AUDIO_VIDEO_WEARABLE_HEADSET` (`0x0404`). */
     const val DEVICE_WEARABLE_HEADSET: Int = 0x0404
 
+    /** Mirrors `BluetoothClass.Device.AUDIO_VIDEO_LOUDSPEAKER` (`0x0414`). */
+    const val DEVICE_LOUDSPEAKER: Int = 0x0414
+
     /** Mirrors `BluetoothClass.Device.AUDIO_VIDEO_HEADPHONES` (`0x0418`). */
     const val DEVICE_HEADPHONES: Int = 0x0418
 
@@ -31,6 +34,17 @@ object DeviceMatcher {
     /** Mirrors `BluetoothClass.Device.AUDIO_VIDEO_CAR_AUDIO` (`0x0420`). */
     const val DEVICE_CAR_AUDIO: Int = 0x0420
 
+    /** Mirrors `BluetoothClass.Device.AUDIO_VIDEO_SET_TOP_BOX` (`0x0424`). */
+    const val DEVICE_SET_TOP_BOX: Int = 0x0424
+
+    /** Mirrors `BluetoothClass.Device.AUDIO_VIDEO_VIDEO_MONITOR` (`0x0438`). */
+    const val DEVICE_VIDEO_MONITOR: Int = 0x0438
+
+    /** Mirrors `BluetoothClass.Device.AUDIO_VIDEO_VIDEO_DISPLAY_AND_LOUDSPEAKER` (`0x043C`). */
+    const val DEVICE_VIDEO_DISPLAY_AND_LOUDSPEAKER: Int = 0x043C
+
+    /** Negative sentinel for explicitly excluded car/navigation/non-earbud devices. */
+    const val SCORE_EXCLUDED: Int = -1
     const val SCORE_NONE: Int = 0
     const val SCORE_GENERIC_MODEL: Int = 100
     const val SCORE_GAIA_AUDIO_MODEL: Int = 200
@@ -40,11 +54,31 @@ object DeviceMatcher {
     private const val MOONDROP_9ECA_PREFIX = "9ECA0000"
     private const val GAIA_BLE_SERVICE = "00001100-D102-11E1-9B23-00025B00A5A5"
 
-    /** Unambiguous Moondrop brand and distinctive multi-word / hardware-ID markers. */
-    private val EXPLICIT_MARKERS = listOf(
+    /** Non-earbud `AUDIO_VIDEO` minor device classes (cars, speakers, TVs, set-top boxes, monitors). */
+    private val EXCLUDED_AUDIO_VIDEO_CLASSES = setOf(
+        0x0410, // AUDIO_VIDEO_MICROPHONE
+        DEVICE_LOUDSPEAKER,
+        DEVICE_CAR_AUDIO,
+        DEVICE_SET_TOP_BOX,
+        0x0428, // AUDIO_VIDEO_HIFI_AUDIO
+        0x042C, // AUDIO_VIDEO_VCR
+        0x0430, // AUDIO_VIDEO_VIDEO_CAMERA
+        0x0434, // AUDIO_VIDEO_CAMCORDER
+        DEVICE_VIDEO_MONITOR,
+        DEVICE_VIDEO_DISPLAY_AND_LOUDSPEAKER,
+        0x0440, // AUDIO_VIDEO_VIDEO_CONFERENCING
+        0x0448, // AUDIO_VIDEO_VIDEO_GAMING_TOY
+    )
+
+    /** Unambiguous Moondrop brand and hardware-ID markers. */
+    private val EXPLICIT_BRAND_MARKERS = listOf(
         "moondrop",
         "水月雨",
         "md-tws-",
+    )
+
+    /** Distinctive non-brand Moondrop model phrases (only valid on eligible audio classes). */
+    private val EXPLICIT_MODEL_MARKERS = listOf(
         "space travel",
         "golden ages",
         "nekocake",
@@ -75,19 +109,30 @@ object DeviceMatcher {
         "edge headphones",
     )
 
-    /** Whole-word tokens indicating vehicle infotainment, navigation, or non-earbud gear. */
-    private val NON_EARBUD_EXCLUSION_REGEXES = listOf(
+    /**
+     * Normalized tokens indicating vehicle infotainment, navigation, hands-free kits,
+     * or non-earbud gear. Matched after splitting on non-alphanumeric separators,
+     * camelCase boundaries, and letter/digit transitions (plus adjacent token pairs).
+     */
+    private val NON_EARBUD_EXCLUSION_TOKENS = setOf(
         "nav",
         "navi",
         "navigation",
+        "navsys",
+        "satnav",
+        "autonav",
         "gps",
         "garmin",
         "tomtom",
         "wahoo",
         "karoo",
         "car",
+        "carkit",
+        "caraudio",
         "carplay",
         "auto",
+        "handsfree",
+        "headunit",
         "infotainment",
         "uconnect",
         "sync",
@@ -113,6 +158,7 @@ object DeviceMatcher {
         "jeep",
         "dodge",
         "dash",
+        "dashcam",
         "watch",
         "band",
         "tv",
@@ -123,12 +169,19 @@ object DeviceMatcher {
         "iphone",
         "ipad",
         "macbook",
-    ).map { word -> Regex("""(?i)\b${Regex.escape(word)}\b""") }
+    )
+
+    private val NON_ALNUM_SPLIT_REGEX = Regex("""[^A-Za-z0-9\p{IsHan}]+""")
+    private val CAMEL_OR_DIGIT_BOUNDARY_REGEX = Regex(
+        """(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])|(?<=[A-Za-z])(?=[0-9])|(?<=[0-9])(?=[A-Za-z])""",
+    )
 
     /**
      * Score how confidently a bonded Bluetooth device is a Moondrop TWS / headphone.
      *
-     * Returns [SCORE_NONE] (`0`) for non-Moondrop devices and vehicle/navigation gear.
+     * Returns [SCORE_EXCLUDED] (`-1`) for excluded vehicle/navigation/non-earbud gear,
+     * [SCORE_NONE] (`0`) for neutral non-Moondrop audio devices (e.g. a renamed headset),
+     * and positive scores for Moondrop candidates.
      */
     fun scoreDevice(
         name: String,
@@ -140,45 +193,51 @@ object DeviceMatcher {
         val lower = trimmed.lowercase()
         val normalizedUuids = serviceUuids.map { it.uppercase() }
 
-        val isCarAudio = deviceClass == DEVICE_CAR_AUDIO
+        val isExcludedAudioMinor = deviceClass != null && deviceClass in EXCLUDED_AUDIO_VIDEO_CLASSES
         val isHeadphoneOrHeadset =
             deviceClass == DEVICE_HEADPHONES || deviceClass == DEVICE_WEARABLE_HEADSET
         val isNonAudioMajor = majorDeviceClass != null &&
             majorDeviceClass != MAJOR_AUDIO_VIDEO &&
             majorDeviceClass != MAJOR_UNCATEGORIZED
+        val isExcludedClass = isExcludedAudioMinor || isNonAudioMajor
 
         // 1. Moondrop-specific Bluetrum 9ECA0000 GATT service UUID.
-        if (!isCarAudio && normalizedUuids.any { it.startsWith(MOONDROP_9ECA_PREFIX) }) {
+        if (!isExcludedClass && normalizedUuids.any { it.startsWith(MOONDROP_9ECA_PREFIX) }) {
             return SCORE_VERIFIED_UUID
         }
 
-        // 2. Explicit brand or distinctive model marker (e.g. "MOONDROP Space Travel 2",
-        //    "MOONDROP EDGE", "MD-TWS-056", "Space Travel", "Golden Ages 2").
-        if (EXPLICIT_MARKERS.any { marker -> lower.contains(marker) }) {
-            if (!isCarAudio || lower.contains("moondrop") || lower.contains("md-tws-")) {
-                return SCORE_EXPLICIT_BRAND
-            }
+        // 2. Explicit brand or hardware-ID marker (e.g. "MOONDROP Space Travel 2",
+        //    "MOONDROP EDGE", "MD-TWS-056", "水月雨").
+        if (!isExcludedClass && EXPLICIT_BRAND_MARKERS.any { marker -> lower.contains(marker) }) {
+            return SCORE_EXPLICIT_BRAND
         }
 
-        // Everything below is heuristic — immediately exclude car audio, non-audio
-        // major device classes (watches, GPS/bike computers, phones, PCs), and names
-        // containing vehicle/navigation keywords.
-        if (isCarAudio || isNonAudioMajor || hasNonEarbudExclusion(trimmed)) {
-            return SCORE_NONE
+        // 3. Immediately exclude car audio, non-earbud AUDIO_VIDEO minor classes
+        //    (loudspeakers, set-top boxes, video monitors/displays), non-audio major
+        //    device classes (watches, GPS/bike computers, phones, PCs), and names
+        //    containing vehicle/navigation/hands-free tokens.
+        if (isExcludedClass || hasNonEarbudExclusion(trimmed)) {
+            return SCORE_EXCLUDED
+        }
+
+        // 4. Distinctive non-brand Moondrop model phrases (e.g. "Space Travel 2",
+        //    "Golden Ages 2", "NekoCake", "梦回2") on eligible audio classes.
+        if (EXPLICIT_MODEL_MARKERS.any { marker -> lower.contains(marker) }) {
+            return SCORE_EXPLICIT_BRAND
         }
 
         val matchesGenericModel = GENERIC_MODEL_REGEXES.any { it.containsMatchIn(trimmed) }
         val matchesBareEdgeHeadphone =
             isHeadphoneOrHeadset && lower.replace(Regex("""\s+"""), " ") in BARE_EDGE_HEADPHONE_NAMES
 
-        // 3. Qualcomm GAIA BLE service UUID on an audio/headphone device that also
+        // 5. Qualcomm GAIA BLE service UUID on an audio/headphone device that also
         //    matches a Moondrop model name.
         val hasGaiaUuid = normalizedUuids.any { it == GAIA_BLE_SERVICE }
         if (hasGaiaUuid && (matchesGenericModel || matchesBareEdgeHeadphone)) {
             return SCORE_GAIA_AUDIO_MODEL
         }
 
-        // 4. Whole-word generic Moondrop model match (ranked strictly below explicit
+        // 6. Whole-word generic Moondrop model match (ranked strictly below explicit
         //    brand matches so "MOONDROP ..." always wins over ambiguous names).
         if (matchesGenericModel || matchesBareEdgeHeadphone) {
             return SCORE_GENERIC_MODEL
@@ -196,7 +255,7 @@ object DeviceMatcher {
     ): Boolean = scoreDevice(name, majorDeviceClass, deviceClass, serviceUuids) > SCORE_NONE
 
     /**
-     * Sort bonded devices so the user's preferred device (if any) appears first,
+     * Sort bonded devices so the user's eligible preferred device (if any) appears first,
      * followed by highest-confidence Moondrop matches, then alphabetically by name.
      */
     fun sortBondedDevices(
@@ -204,7 +263,9 @@ object DeviceMatcher {
         preferredAddress: String?,
     ): List<BondedDeviceItem> = devices.sortedWith(
         compareByDescending<BondedDeviceItem> {
-            preferredAddress != null && it.address.equals(preferredAddress, ignoreCase = true)
+            preferredAddress != null &&
+                it.address.equals(preferredAddress, ignoreCase = true) &&
+                it.matchScore >= SCORE_NONE
         }
             .thenByDescending { it.matchScore }
             .thenBy { it.name.lowercase() },
@@ -213,8 +274,9 @@ object DeviceMatcher {
     /**
      * Select the default device for automatic connection or one-tap reconnect.
      *
-     * Always prefers [preferredAddress] when still bonded; otherwise selects the
-     * highest-scoring Moondrop candidate (never a non-Moondrop/navigation device).
+     * Prefers [preferredAddress] when still bonded and not excluded (`matchScore >= SCORE_NONE`),
+     * so a user-verified renamed headset reconnects while a poisoned car/navigation/non-audio
+     * address is rejected; otherwise selects the highest-scoring Moondrop candidate.
      */
     fun selectDefaultTarget(
         devices: List<BondedDeviceItem>,
@@ -222,18 +284,31 @@ object DeviceMatcher {
     ): BondedDeviceItem? {
         if (!preferredAddress.isNullOrBlank()) {
             val preferred = devices.firstOrNull {
-                it.address.equals(preferredAddress, ignoreCase = true)
+                it.address.equals(preferredAddress, ignoreCase = true) &&
+                    it.matchScore >= SCORE_NONE
             }
             if (preferred != null) return preferred
         }
         return devices
-            .filter { it.isMoondrop }
+            .filter { it.isMoondrop && it.matchScore > SCORE_NONE }
             .maxWithOrNull(
                 compareBy<BondedDeviceItem> { it.matchScore }
                     .thenByDescending { it.name.lowercase() },
             )
     }
 
-    private fun hasNonEarbudExclusion(name: String): Boolean =
-        NON_EARBUD_EXCLUSION_REGEXES.any { it.containsMatchIn(name) }
+    private fun hasNonEarbudExclusion(name: String): Boolean {
+        val tokens = NON_ALNUM_SPLIT_REGEX
+            .split(name)
+            .asSequence()
+            .filter { it.isNotEmpty() }
+            .flatMap { chunk -> CAMEL_OR_DIGIT_BOUNDARY_REGEX.split(chunk).asSequence() }
+            .map { it.lowercase() }
+            .filter { it.isNotEmpty() }
+            .toList()
+        if (tokens.any { it in NON_EARBUD_EXCLUSION_TOKENS }) {
+            return true
+        }
+        return tokens.zipWithNext { a, b -> a + b }.any { it in NON_EARBUD_EXCLUSION_TOKENS }
+    }
 }

@@ -188,4 +188,183 @@ class DeviceMatcherTest {
         )
         assertNull(DeviceMatcher.selectDefaultTarget(devices, preferredAddress = null))
     }
+
+    @Test
+    fun excludesUnderscoreDigitAndCamelCaseCarNavAndHandsFreeTokens() {
+        val excludedCases = listOf(
+            Triple("Robin MY_CAR", DeviceMatcher.MAJOR_AUDIO_VIDEO, 0x0408),
+            Triple("Alice CAR_AUDIO", DeviceMatcher.MAJOR_AUDIO_VIDEO, 0x0408),
+            Triple("Sparks NAV_SYS", DeviceMatcher.MAJOR_UNCATEGORIZED, DeviceMatcher.MAJOR_UNCATEGORIZED),
+            Triple("Robin AutoNav", DeviceMatcher.MAJOR_AUDIO_VIDEO, 0x0408),
+            Triple("Alice CarKit", DeviceMatcher.MAJOR_AUDIO_VIDEO, 0x0408),
+            Triple("Robin Nav1", DeviceMatcher.MAJOR_AUDIO_VIDEO, 0x0408),
+            Triple("Alice HandsFree", DeviceMatcher.MAJOR_AUDIO_VIDEO, 0x0408),
+        )
+
+        for ((name, major, deviceClass) in excludedCases) {
+            val score = DeviceMatcher.scoreDevice(name, major, deviceClass, emptyList())
+            assertEquals(
+                "Expected '$name' to return SCORE_EXCLUDED",
+                DeviceMatcher.SCORE_EXCLUDED,
+                score,
+            )
+            assertFalse(
+                "Expected '$name' not to be likely Moondrop",
+                DeviceMatcher.isLikelyMoondrop(name, major, deviceClass, emptyList()),
+            )
+        }
+    }
+
+    @Test
+    fun excludesNonEarbudAudioVideoMinorClasses() {
+        val excludedMinorClassCases = listOf(
+            Triple("Robin Speaker", DeviceMatcher.MAJOR_AUDIO_VIDEO, DeviceMatcher.DEVICE_LOUDSPEAKER),
+            Triple("Alice SetTop", DeviceMatcher.MAJOR_AUDIO_VIDEO, DeviceMatcher.DEVICE_SET_TOP_BOX),
+            Triple("Pudding Monitor", DeviceMatcher.MAJOR_AUDIO_VIDEO, DeviceMatcher.DEVICE_VIDEO_MONITOR),
+            Triple(
+                "Sparks Display",
+                DeviceMatcher.MAJOR_AUDIO_VIDEO,
+                DeviceMatcher.DEVICE_VIDEO_DISPLAY_AND_LOUDSPEAKER,
+            ),
+        )
+
+        for ((name, major, deviceClass) in excludedMinorClassCases) {
+            val score = DeviceMatcher.scoreDevice(name, major, deviceClass, emptyList())
+            assertEquals(
+                "Expected '$name' (0x${deviceClass.toString(16)}) to return SCORE_EXCLUDED",
+                DeviceMatcher.SCORE_EXCLUDED,
+                score,
+            )
+            assertFalse(DeviceMatcher.isLikelyMoondrop(name, major, deviceClass, emptyList()))
+        }
+    }
+
+    @Test
+    fun excludesNonAudioMajorClassesEvenWithModelPhrases() {
+        val nonAudioMajorCases = listOf(
+            Triple("Space Travel Phone", 0x0200 /* PHONE */, 0x020C),
+            Triple("Golden Ages Watch", 0x0700 /* WEARABLE */, 0x0704),
+            Triple("Space Travel Laptop", 0x0100 /* COMPUTER */, 0x010C),
+        )
+
+        for ((name, major, deviceClass) in nonAudioMajorCases) {
+            val score = DeviceMatcher.scoreDevice(name, major, deviceClass, emptyList())
+            assertEquals(
+                "Expected '$name' (major=0x${major.toString(16)}) to return SCORE_EXCLUDED",
+                DeviceMatcher.SCORE_EXCLUDED,
+                score,
+            )
+            assertFalse(DeviceMatcher.isLikelyMoondrop(name, major, deviceClass, emptyList()))
+        }
+
+        val watchScore = DeviceMatcher.scoreDevice("Golden Ages Watch", 0x0700, 0x0704)
+        val watchItem = BondedDeviceItem(
+            name = "Golden Ages Watch",
+            address = "AA:BB:CC:DD:EE:99",
+            isMoondrop = watchScore > DeviceMatcher.SCORE_NONE,
+            matchScore = watchScore,
+        )
+        assertNull(DeviceMatcher.selectDefaultTarget(listOf(watchItem), preferredAddress = null))
+        assertNull(
+            DeviceMatcher.selectDefaultTarget(
+                listOf(watchItem),
+                preferredAddress = watchItem.address,
+            ),
+        )
+    }
+
+    @Test
+    fun poisonedPreferredAddressNeverOverridesExcludedCarOrNavDevice() {
+        val fordScore = DeviceMatcher.scoreDevice(
+            "Ford Edge",
+            DeviceMatcher.MAJOR_AUDIO_VIDEO,
+            DeviceMatcher.DEVICE_CAR_AUDIO,
+        )
+        val st2Score = DeviceMatcher.scoreDevice(
+            "MOONDROP Space Travel 2",
+            DeviceMatcher.MAJOR_AUDIO_VIDEO,
+            DeviceMatcher.DEVICE_WEARABLE_HEADSET,
+        )
+        assertEquals(DeviceMatcher.SCORE_EXCLUDED, fordScore)
+        assertEquals(DeviceMatcher.SCORE_EXPLICIT_BRAND, st2Score)
+
+        val fordEdge = BondedDeviceItem(
+            name = "Ford Edge",
+            address = "AA:BB:CC:DD:EE:01",
+            isMoondrop = fordScore > DeviceMatcher.SCORE_NONE,
+            matchScore = fordScore,
+        )
+        val spaceTravel2 = BondedDeviceItem(
+            name = "MOONDROP Space Travel 2",
+            address = "AA:BB:CC:DD:EE:02",
+            isMoondrop = st2Score > DeviceMatcher.SCORE_NONE,
+            matchScore = st2Score,
+        )
+
+        // Falls back to eligible Moondrop device when preferredAddress is poisoned with a car.
+        val selected = DeviceMatcher.selectDefaultTarget(
+            listOf(fordEdge, spaceTravel2),
+            preferredAddress = fordEdge.address,
+        )
+        assertEquals(spaceTravel2.address, selected?.address)
+
+        // Returns null when only the poisoned car device is bonded.
+        assertNull(
+            DeviceMatcher.selectDefaultTarget(
+                listOf(fordEdge),
+                preferredAddress = fordEdge.address,
+            ),
+        )
+    }
+
+    @Test
+    fun verifiedRenamedNeutralHeadsetStillReconnectsViaPreferredAddress() {
+        val renamedScore = DeviceMatcher.scoreDevice(
+            "My Daily Buds",
+            DeviceMatcher.MAJOR_AUDIO_VIDEO,
+            DeviceMatcher.DEVICE_WEARABLE_HEADSET,
+        )
+        assertEquals(DeviceMatcher.SCORE_NONE, renamedScore)
+
+        val renamedHeadset = BondedDeviceItem(
+            name = "My Daily Buds",
+            address = "11:22:33:44:55:66",
+            isMoondrop = false,
+            matchScore = renamedScore,
+        )
+        val spaceTravel2 = BondedDeviceItem(
+            name = "MOONDROP Space Travel 2",
+            address = "AA:BB:CC:DD:EE:02",
+            isMoondrop = true,
+            matchScore = DeviceMatcher.SCORE_EXPLICIT_BRAND,
+        )
+
+        val selected = DeviceMatcher.selectDefaultTarget(
+            listOf(spaceTravel2, renamedHeadset),
+            preferredAddress = renamedHeadset.address,
+        )
+        assertEquals(renamedHeadset.address, selected?.address)
+    }
+
+    @Test
+    fun genericModelWordsStillMatchLegitimateEarbuds() {
+        for (modelName in listOf("Robin", "Alice", "Pudding", "Sparks")) {
+            assertEquals(
+                "Expected '$modelName' to match SCORE_GENERIC_MODEL",
+                DeviceMatcher.SCORE_GENERIC_MODEL,
+                DeviceMatcher.scoreDevice(
+                    modelName,
+                    DeviceMatcher.MAJOR_AUDIO_VIDEO,
+                    DeviceMatcher.DEVICE_WEARABLE_HEADSET,
+                ),
+            )
+            assertTrue(
+                DeviceMatcher.isLikelyMoondrop(
+                    modelName,
+                    DeviceMatcher.MAJOR_AUDIO_VIDEO,
+                    DeviceMatcher.DEVICE_WEARABLE_HEADSET,
+                ),
+            )
+        }
+    }
 }

@@ -164,6 +164,7 @@ private fun JerichoAppShell(
     var sessionState by remember { mutableStateOf(session.currentState()) }
     var activeDeviceName by remember { mutableStateOf("Space Travel 2") }
     var lastConnectedAddress by remember { mutableStateOf(store.loadLastDeviceAddress()) }
+    var pendingConnectAddress by remember { mutableStateOf<String?>(null) }
     var isConnected by remember { mutableStateOf(false) }
     var isConnecting by remember { mutableStateOf(false) }
     var isAudioOnlyDevice by remember { mutableStateOf(false) }
@@ -313,15 +314,17 @@ private fun JerichoAppShell(
             activeProfile = targetProfile
         }
         activeDeviceName = device.name
-        lastConnectedAddress = device.address
-        if (rememberSelection) {
-            store.saveLastDeviceAddress(device.address)
-        }
+        pendingConnectAddress = device.address
         discoveredUuids = runCatching {
             btAdapter?.getRemoteDevice(device.address)?.uuids?.map { it.uuid.toString().uppercase() }.orEmpty()
         }.getOrDefault(emptyList())
 
         if (isKnownAudioOnlyModel(device.name)) {
+            if (rememberSelection && device.matchScore >= DeviceMatcher.SCORE_NONE) {
+                lastConnectedAddress = device.address
+                store.saveLastDeviceAddress(device.address)
+            }
+            pendingConnectAddress = null
             isConnected = false
             isConnecting = false
             isAudioOnlyDevice = true
@@ -512,7 +515,12 @@ private fun JerichoAppShell(
                     isConnecting = false
                     isAudioOnlyDevice = false
                     connectionStatus = "Connected"
-                    lastConnectedAddress?.let { store.saveLastDeviceAddress(it) }
+                    val verifiedAddress = pendingConnectAddress ?: lastConnectedAddress
+                    if (verifiedAddress != null) {
+                        lastConnectedAddress = verifiedAddress
+                        store.saveLastDeviceAddress(verifiedAddress)
+                    }
+                    pendingConnectAddress = null
                     // Sync real hardware state on connect (capabilities, battery, gain, multipoint, LED, firmware).
                     scope.launch(Dispatchers.IO) {
                         val initFrames = listOfNotNull(
@@ -540,7 +548,12 @@ private fun JerichoAppShell(
                                 isConnecting = false
                                 isAudioOnlyDevice = false
                                 connectionStatus = "Connected"
-                                lastConnectedAddress?.let { store.saveLastDeviceAddress(it) }
+                                val verifiedAddress = pendingConnectAddress ?: lastConnectedAddress
+                                if (verifiedAddress != null) {
+                                    lastConnectedAddress = verifiedAddress
+                                    store.saveLastDeviceAddress(verifiedAddress)
+                                }
+                                pendingConnectAddress = null
                                 // Fetch remaining state after the first verified reply (including battery
                                 // so L/R/Case telemetry is always populated even if an early reply coalesced).
                                 scope.launch(Dispatchers.IO) {
@@ -575,6 +588,7 @@ private fun JerichoAppShell(
                     liveSession.step(FfiSessionInput.TransportDisconnected(event.transport, status))
                     isConnected = false
                     isConnecting = false
+                    pendingConnectAddress = null
                     if (!isAudioOnlyDevice) {
                         connectionStatus = "Disconnected"
                     }
@@ -626,7 +640,7 @@ private fun JerichoAppShell(
                 val preferredAddress = lastConnectedAddress ?: store.loadLastDeviceAddress()
                 val isPreferred = preferredAddress != null &&
                     dev.address.equals(preferredAddress, ignoreCase = true)
-                if (score > DeviceMatcher.SCORE_NONE || isPreferred) {
+                if (score > DeviceMatcher.SCORE_NONE || (isPreferred && score >= DeviceMatcher.SCORE_NONE)) {
                     scope.launch {
                         delay(600L)
                         if (!isConnected && !isConnecting) {
@@ -942,7 +956,7 @@ private fun JerichoAppShell(
                     isConnected = isConnected,
                     adapter = btAdapter,
                     deviceName = activeDeviceName,
-                    deviceAddress = lastConnectedAddress,
+                    deviceAddress = pendingConnectAddress ?: lastConnectedAddress,
                     discoveredSdpUuids = discoveredUuids,
                     scope = scope,
                 ).toMarkdownSection()
