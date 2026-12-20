@@ -1,0 +1,3 @@
+- Add hardware-verified Moondrop Golden Ages 2 (fw 1.2.0) BLE GATT support: native 5-band onboard PEQ, Multipoint toggle, Firmware readout, and 4-mode ANC (Off / ANC / Wind / Ambient)
+- Sync live hardware ANC state on connect and bind the Home Noise Control bar directly to live session state
+- Harden jericho-cli stdout/stderr writes against ENOSPC and broken pipes without panicking

@@ -81,6 +81,13 @@ private val ST2_ANC_MODES = listOf(
     FfiAncMode.TRANSPARENCY,
 )
 
+private val FULL_ANC_MODES = listOf(
+    FfiAncMode.OFF,
+    FfiAncMode.ANC_ON,
+    FfiAncMode.WIND_REDUCTION,
+    FfiAncMode.TRANSPARENCY,
+)
+
 /**
  * Sleek Material 3 Daily-Driver Dashboard (`SPEC.md` §5.1).
  *
@@ -103,6 +110,7 @@ fun DashboardScreen(
     hasBtPermission: Boolean,
     bondedDevices: List<BondedDeviceItem>,
     preferredDeviceAddress: String? = null,
+    currentAncMode: FfiAncMode = FfiAncMode.OFF,
     currentGain: FfiGainLevel,
     currentPeqProfile: FfiPeqProfile? = null,
     multipointEnabled: Boolean?,
@@ -128,7 +136,6 @@ fun DashboardScreen(
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var selectedAnc by remember { mutableStateOf(FfiAncMode.OFF) }
     var showDeviceSheet by remember { mutableStateOf(false) }
     var showAllBluetooth by remember { mutableStateOf(false) }
     val style = LocalJerichoStyle.current
@@ -466,15 +473,20 @@ fun DashboardScreen(
                     letterSpacing = 1.2.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                val ancModes = if (
+                    activeProfile == FfiDeviceProfile.GOLDEN_AGES2 ||
+                    activeProfile == FfiDeviceProfile.PUDDING
+                ) {
+                    FULL_ANC_MODES
+                } else {
+                    ST2_ANC_MODES
+                }
                 StudioSegmentedBar(
-                    items = ST2_ANC_MODES,
-                    selected = selectedAnc,
+                    items = ancModes,
+                    selected = currentAncMode,
                     enabled = isConnected,
                     labelOf = { ancLabel(it) },
-                    onSelect = { mode ->
-                        selectedAnc = mode
-                        onSetAnc(mode)
-                    },
+                    onSelect = onSetAnc,
                 )
                 Text(
                     text = formatSectionLabel("Hardware Gain", style),

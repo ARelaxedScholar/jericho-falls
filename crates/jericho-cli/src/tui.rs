@@ -4,7 +4,7 @@
 //! offline preview). Keeps zero `unwrap`/`expect`/`panic`/unchecked indexing
 //! per workspace clippy rules.
 
-use std::io;
+use std::io::{self, Write};
 use std::time::Duration;
 
 use crossterm::event::{self, Event, KeyCode, KeyEventKind};
@@ -197,7 +197,7 @@ pub async fn run_tui(mac: Option<BluetoothAddr>, channel: u8, demo: bool) -> i32
                 Some(s)
             }
             Err(err) => {
-                eprintln!("RFCOMM connect failed: {err}");
+                let _ = writeln!(io::stderr(), "RFCOMM connect failed: {err}");
                 return 1;
             }
         }
@@ -206,13 +206,13 @@ pub async fn run_tui(mac: Option<BluetoothAddr>, channel: u8, demo: bool) -> i32
     };
 
     if let Err(err) = enable_raw_mode() {
-        eprintln!("failed to enable terminal raw mode: {err}");
+        let _ = writeln!(io::stderr(), "failed to enable terminal raw mode: {err}");
         return 1;
     }
     let mut stdout = io::stdout();
     if let Err(err) = execute!(stdout, EnterAlternateScreen) {
         let _ = disable_raw_mode();
-        eprintln!("failed to enter alternate screen: {err}");
+        let _ = writeln!(io::stderr(), "failed to enter alternate screen: {err}");
         return 1;
     }
 
@@ -221,7 +221,7 @@ pub async fn run_tui(mac: Option<BluetoothAddr>, channel: u8, demo: bool) -> i32
         Ok(t) => t,
         Err(err) => {
             let _ = disable_raw_mode();
-            eprintln!("failed to create terminal: {err}");
+            let _ = writeln!(io::stderr(), "failed to create terminal: {err}");
             return 1;
         }
     };
@@ -231,7 +231,7 @@ pub async fn run_tui(mac: Option<BluetoothAddr>, channel: u8, demo: bool) -> i32
 
     loop {
         if let Err(err) = terminal.draw(|f| draw_ui(f, &state)) {
-            eprintln!("render error: {err}");
+            let _ = writeln!(io::stderr(), "render error: {err}");
             exit_code = 1;
             break;
         }

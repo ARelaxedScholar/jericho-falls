@@ -191,8 +191,9 @@ jobs:
         with:
           generate_release_notes: true
           prerelease: ${{ contains(github.ref_name, '-') }}
+          body: |
+            ### Install
+            - Download and install **`app-release.apk`** on Android (well under 5 MB, 16 KB ELF aligned).
+            - Debug APKs, the Play Store `.aab`, and the optional AI companion APK remain available in the GitHub Actions `jericho-falls-apks` build artifact.
           files: |
-            android/app/build/outputs/apk/debug/app-debug.apk
             android/app/build/outputs/apk/release/app-release*.apk
-            android/app/build/outputs/bundle/release/app-release.aab
-            android/companion-ai/build/outputs/apk/debug/companion-ai-debug.apk

@@ -833,9 +833,27 @@ impl DeviceSession {
         let frame = match guard.profile() {
             DeviceProfile::SpaceTravel1 => GaiaV4RfcommCodec::new().encode_query_battery()?,
             DeviceProfile::SpaceTravel2 => Moondrop9EcaCodec::new().encode_query_battery()?,
-            DeviceProfile::GoldenAges2 => GaiaV3BleCodec::new().encode_query_battery()?,
+            DeviceProfile::GoldenAges2 => GaiaV3BleCodec::new().encode_query_battery_with_case(),
             DeviceProfile::SpaceTravel2Rfcomm | DeviceProfile::Pudding | DeviceProfile::Edge => {
                 SpaceTravel2RfcommCodec::new().encode_query_battery()?
+            }
+        };
+        Ok(frame)
+    }
+
+    /// Encode an ANC mode read frame for profiles with verified ANC read-back (`GoldenAges2`, `Pudding`).
+    pub fn encode_query_anc_mode(&self) -> Result<Vec<u8>, JerichoError> {
+        let guard = self.inner.read().map_err(|_| JerichoError::LockPoisoned)?;
+        let frame = match guard.profile() {
+            DeviceProfile::GoldenAges2 => GaiaV3BleCodec::new().encode_query_anc_mode(),
+            DeviceProfile::Pudding => SpaceTravel2RfcommCodec::new().encode_query_anc_v2_rfcomm()?,
+            DeviceProfile::SpaceTravel1
+            | DeviceProfile::SpaceTravel2
+            | DeviceProfile::SpaceTravel2Rfcomm
+            | DeviceProfile::Edge => {
+                return Err(
+                    ProtocolError::unverified(jericho_core::constants::field::COMMAND_ID).into(),
+                );
             }
         };
         Ok(frame)
@@ -875,9 +893,8 @@ impl DeviceSession {
             })?;
         let frames = match guard.profile() {
             DeviceProfile::SpaceTravel1 => GaiaV4RfcommCodec::new().encode_apply_peq(fitted)?,
-            DeviceProfile::SpaceTravel2 | DeviceProfile::GoldenAges2 => {
-                Moondrop9EcaCodec::new().encode_apply_peq(fitted)?
-            }
+            DeviceProfile::SpaceTravel2 => Moondrop9EcaCodec::new().encode_apply_peq(fitted)?,
+            DeviceProfile::GoldenAges2 => GaiaV3BleCodec::new().encode_apply_peq(fitted)?,
             DeviceProfile::SpaceTravel2Rfcomm | DeviceProfile::Edge => {
                 SpaceTravel2RfcommCodec::new().encode_apply_peq(fitted)?
             }
@@ -928,9 +945,8 @@ impl DeviceSession {
             DeviceProfile::SpaceTravel2Rfcomm | DeviceProfile::Pudding | DeviceProfile::Edge => {
                 SpaceTravel2RfcommCodec::new().encode_query_firmware()?
             }
-            DeviceProfile::SpaceTravel1
-            | DeviceProfile::SpaceTravel2
-            | DeviceProfile::GoldenAges2 => {
+            DeviceProfile::GoldenAges2 => GaiaV3BleCodec::new().encode_query_firmware(),
+            DeviceProfile::SpaceTravel1 | DeviceProfile::SpaceTravel2 => {
                 return Err(ProtocolError::unverified(jericho_core::constants::field::COMMAND_ID).into());
             }
         };
@@ -944,9 +960,8 @@ impl DeviceSession {
             DeviceProfile::SpaceTravel2Rfcomm | DeviceProfile::Pudding | DeviceProfile::Edge => {
                 SpaceTravel2RfcommCodec::new().encode_query_multipoint()?
             }
-            DeviceProfile::SpaceTravel1
-            | DeviceProfile::SpaceTravel2
-            | DeviceProfile::GoldenAges2 => {
+            DeviceProfile::GoldenAges2 => GaiaV3BleCodec::new().encode_query_multipoint(),
+            DeviceProfile::SpaceTravel1 | DeviceProfile::SpaceTravel2 => {
                 return Err(
                     ProtocolError::unverified(jericho_core::constants::field::ST2_RF_MULTIPOINT)
                         .into(),
@@ -963,9 +978,8 @@ impl DeviceSession {
             DeviceProfile::SpaceTravel2Rfcomm | DeviceProfile::Pudding | DeviceProfile::Edge => {
                 SpaceTravel2RfcommCodec::new().encode_set_multipoint(enabled)?
             }
-            DeviceProfile::SpaceTravel1
-            | DeviceProfile::SpaceTravel2
-            | DeviceProfile::GoldenAges2 => {
+            DeviceProfile::GoldenAges2 => GaiaV3BleCodec::new().encode_set_multipoint(enabled),
+            DeviceProfile::SpaceTravel1 | DeviceProfile::SpaceTravel2 => {
                 return Err(
                     ProtocolError::unverified(jericho_core::constants::field::ST2_RF_MULTIPOINT)
                         .into(),
@@ -1300,5 +1314,48 @@ mod tests {
         assert!(fitted.bands.len() <= 5);
         let serialized = serialize_autoeq_txt(parsed);
         assert!(serialized.contains("Preamp: -2.0 dB"));
+    }
+
+    #[test]
+    fn ffi_golden_ages_2_ble_session_encodes_peq_firmware_multipoint_and_anc() {
+        let session = DeviceSession::new(FfiDeviceProfile::GoldenAges2, 1);
+        assert_eq!(session.current_state().expect("state").peq_band_cap, 5);
+        assert_eq!(
+            session.encode_query_firmware().expect("fw"),
+            vec![0x00, 0x1D, 0x00, 0x05]
+        );
+        assert_eq!(
+            session.encode_query_anc_mode().expect("anc"),
+            vec![0x00, 0x1D, 0x10, 0x03]
+        );
+        assert_eq!(
+            session.encode_query_multipoint().expect("mp"),
+            vec![0x00, 0x1D, 0x28, 0x01]
+        );
+        assert_eq!(
+            session.encode_set_multipoint(true).expect("set mp"),
+            vec![0x00, 0x1D, 0x28, 0x02, 0x01]
+        );
+
+        session
+            .step(FfiSessionInput::HandshakeVerified {
+                transport: FfiTransport::BleGatt,
+            })
+            .expect("verify ble");
+        let packets = session.encode_apply_composite_eq().expect("ga2 5-band peq");
+        assert_eq!(packets.frames.len(), 3);
+        assert_eq!(packets.frames[0], vec![0x00, 0x1D, 0x0A, 0x03, 0x3F]);
+        assert_eq!(packets.frames[1].len(), 43);
+        assert_eq!(packets.frames[2], vec![0x00, 0x1D, 0x0A, 0x05, 0x00, 0x04]);
+
+        let fw_outcome = session
+            .decode_and_apply_frame(vec![0x00, 0x1D, 0x01, 0x05, 0x31, 0x2E, 0x32, 0x2E, 0x30])
+            .expect("decode fw");
+        assert_eq!(
+            fw_outcome.event,
+            Some(FfiProtocolEvent::FirmwareVersion {
+                version: "1.2.0".to_owned(),
+            })
+        );
     }
 }

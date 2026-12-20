@@ -4,7 +4,7 @@ Thank you for helping add or complete support for your Moondrop wireless earbuds
 
 Jericho Falls is a 100% free, open-source, clean-room companion app. Because we never guess Bluetooth opcodes or copy third-party code, every button, ANC mode, battery reading, and EQ curve must be backed by a real packet capture from physical hardware.
 
-This takes about **5 minutes** and requires **zero coding**.
+This takes **10 seconds** with the in-app **Lightspeed Auto-Mapper** (or ~5 minutes for a full HCI capture) and requires **zero coding**.
 
 ---
 
@@ -16,9 +16,23 @@ This takes about **5 minutes** and requires **zero coding**.
 
 ---
 
-## Option A: Capture on Android with the Official App (Recommended)
+## Option A: One-Tap In-App Lightspeed Auto-Mapper (Recommended, 10 Seconds)
 
-This is the easiest and most complete way to map ANC, Battery, Gain, Custom PEQ, Game Mode, and Touch Remapping in one shot.
+Start here for any unsupported or partially supported Moondrop model. No Developer Options, no `adb`, and no PC needed.
+
+1. Install **Jericho Falls** (`app-release.apk`) from [GitHub Releases](https://github.com/ARelaxedScholar/jericho-falls/releases/latest) and connect your earbuds to your phone.
+2. Open **Settings** (gear icon) and scroll to the **Help Map My Earbuds** card.
+3. Tap **Probe, Copy Report & Open GitHub**.
+   - Jericho Falls runs a safe 2-second **read-only** probe, strips your Bluetooth MAC address automatically, copies the sanitized report to your clipboard, and opens the [Device Mapping issue form](https://github.com/ARelaxedScholar/jericho-falls/issues/new?template=device-mapping.yml).
+4. On GitHub, long-press the **Report** box, tap **Paste**, and tap **Submit**.
+
+*(If the browser did not open, tap **Copy Sanitized Report** in the same card and paste it into the [Device Mapping issue form](https://github.com/ARelaxedScholar/jericho-falls/issues/new?template=device-mapping.yml).)*
+
+---
+
+## Option B: Full Android HCI Snoop Capture (For Write Commands & Custom PEQ)
+
+If we already have your read-only probe and need to map **write** commands (Custom PEQ saving, ANC switching, Game Mode, or Touch Remapping) from the official Moondrop app, capture an HCI snoop log:
 
 ### Step 1: Enable Bluetooth HCI Snoop Logging
 1. On your Android phone, open **Settings -> About phone** and tap **Build number** 7 times to unlock Developer options (skip if already unlocked).
@@ -77,7 +91,7 @@ Connect your earbuds, open the official Moondrop app, and perform each action be
 
 ---
 
-## Option B: Quick Capture on Linux (No Android Phone Needed)
+## Option C: Quick Capture on Linux (No Android Phone Needed)
 
 If your earbuds are paired to a Linux computer:
 

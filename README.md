@@ -5,7 +5,7 @@
 <h1 align="center">Jericho Falls</h1>
 
 <p align="center">
-  <strong>A 2.6 MB, 100% free, open-source companion app and Parametric EQ engine for Moondrop wireless earbuds and headphones.</strong><br/>
+  <strong>A ~3.4 MB, 100% free, open-source companion app and Parametric EQ engine for Moondrop wireless earbuds and headphones.</strong><br/>
   No account walls. No ads. No telemetry. Runs 100% offline.
 </p>
 
@@ -24,7 +24,7 @@
   </a>
 </p>
 
-Jericho Falls replaces bloated, account-walled vendor apps with a formally verified, sans-I/O Rust core (`jericho-core`) bridged via Mozilla UniFFI to a thin Jetpack Compose Android app (`~2.6 MB` release APK) and a native Linux desktop CLI (`jericho-cli`).
+Jericho Falls replaces bloated, account-walled vendor apps with a formally verified, sans-I/O Rust core (`jericho-core`) bridged via Mozilla UniFFI to a thin Jetpack Compose Android app (`~3.4 MB` release APK) and a native Linux desktop CLI (`jericho-cli`).
 
 <p align="center">
   <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/1.png" width="240" alt="Home: Battery, ANC & Hardware Gain" />
@@ -39,11 +39,12 @@ Jericho Falls replaces bloated, account-walled vendor apps with a formally verif
 | Model | Connection | Verified Controls | Hardware PEQ |
 | :--- | :--- | :--- | :--- |
 | **Moondrop Space Travel 2** (`fw 1.6.0`) | Classic SPP / RFCOMM | Battery (L/R), ANC (`Off`/`ANC`/`Transparency`), Gain (`High`/`Medium`/`Low`), Multipoint, Firmware | **5-band hardware PEQ** (`0A 03` / `0A 06` / `0A 05`) |
+| **Moondrop Golden Ages 2** (`fw 1.2.0`) | BLE GATT (GAIA V3) | Battery (L/R/Case), ANC (`Off`/`ANC`/`Wind`/`Transparency`), Gain, Multipoint, Firmware | **5-band hardware PEQ** (43-byte BLE `0A 03` / `0A 06` / `0A 05`) |
 | **Moondrop Pudding** (`MD-TWS-056`, `fw 3.5.6`) | Classic SPP / RFCOMM | Battery (L/R/Case), ANC V2, Gain, Indicator LED, Multipoint, Firmware | **Native 10-band hardware PEQ** (74-byte `00..09`) |
 | **Moondrop Edge** (Over-Ear ANC, `fw 1.4.0`) | Classic SPP / RFCOMM | Single-channel Battery, ANC, Gain, Multipoint, Firmware | **5-band hardware PEQ** (39-byte `00..04`) |
 | **Moondrop Block** (`MD-TWS-030`) & audio-only models | A2DP (no control protocol) | Software DSP over A2DP | **10-band Android Software PEQ**, AutoEq, Ear Calibration, L/R Balance |
 
-**Have another Moondrop model?** (Space Travel Gen 1, Golden Ages 2, Robin, Ultrasonic, Nekocake, etc.)
+**Have another Moondrop model?** (Space Travel Gen 1, Robin, Ultrasonic, Nekocake, etc.)
 You can help unlock it in 5 minutes without writing code using the in-app **Lightspeed Auto-Mapper** or **[`CONTRIBUTING_DEVICES.md`](CONTRIBUTING_DEVICES.md)**.
 
 ---
@@ -59,7 +60,7 @@ You can help unlock it in 5 minutes without writing code using the in-app **Ligh
 
 ## Why Jericho Falls?
 
-- **Lightspeed First:** Instant startup, zero background polling (Android `CompanionDeviceManager` presence wakeups), `< 1 ms` median biquad curve-refitting in release builds, and a **~2.6 MB** release APK (well under the 5 MB ceiling) with Android 15+ 16 KB ELF page alignment.
+- **Lightspeed First:** Instant startup, zero background polling (Android `CompanionDeviceManager` presence wakeups), `< 1 ms` median biquad curve-refitting in release builds, and a **~3.4 MB** release APK (well under the 5 MB ceiling) with Android 15+ 16 KB ELF page alignment.
 - **100% Free & Strictly Non-Commercial:** Zero ads, zero paywalls, zero subscriptions, zero telemetry, zero accounts, and zero donation links. Both the base controller and the optional Edge AI companion are free forever.
 - **Zero-Knowledge Privacy by Construction:** Works 100% offline forever. Optional multi-device sync encrypts all presets, calibration profiles, and listening analytics locally on your device (`HKDF-SHA256` + `XChaCha20-Poly1305`) before anything leaves your phone or desktop.
 - **Clean-Room & Hardware-Safe:** Written cleanly from scratch under `MIT OR Apache-2.0`. Firmware OTA flashing and factory resets are intentionally out of scope to eliminate bricking risks.
@@ -74,7 +75,7 @@ You can help unlock it in 5 minutes without writing code using the in-app **Ligh
   - **Layer 0 (Ear Calibration):** Optional ~60-second A2DP listening quiz synthesizing a personal correction profile and software L/R balance trim without mutating your taste EQ.
   - **Layer 1 (Taste / AutoEq):** Full AutoEq and Equalizer APO `.txt` import/export (including Peaking `PK` and Low/High Shelf `LSC`/`LSQ`/`HSC`/`HSQ` filters), iterative deltas, and a bounded 32-step Undo stack.
   - **Layer 2 (Dynamic Loudness):** Deterministic ISO 226:2023 equal-loudness compensation for quiet listening levels.
-  - **Hardware Biquad Refitter:** Exact pass-through when your peaking bands fit the hardware (5 bands on Space Travel 2 & Edge, 10 bands on Pudding), and sub-millisecond deterministic curve-refitting hard-clamped to `[-12.0 dB, +12.0 dB]` when compressing larger stacks.
+  - **Hardware Biquad Refitter:** Exact pass-through when your peaking bands fit the hardware (5 bands on Space Travel 2, Golden Ages 2, & Edge; 10 bands on Pudding), and sub-millisecond deterministic curve-refitting hard-clamped to `[-12.0 dB, +12.0 dB]` when compressing larger stacks.
 - **Accurate Telemetry & Controls:** Single-bud battery reporting (`"In Case"` / `"Offline"`, never fake `0%`), per-model ANC mode switching, hardware gain control, spatial audio (`30°` head-tracking default), Android Quick Settings Tile, Home Screen Widget, 14 themes, and a built-in **Protocol Lab** hex decoder + sanitized trace exporter.
 - **Native Desktop CLI (`jericho-cli`):** Direct Linux Classic Bluetooth RFCOMM transport with `status`, `anc`, `gain`, `eq`, and `sniff` commands.
 
@@ -104,7 +105,7 @@ You can help unlock it in 5 minutes without writing code using the in-app **Ligh
 | [`crates/jericho-ffi`](crates/jericho-ffi) | Mozilla UniFFI 0.33 bridge (`cdylib` + `staticlib`) generating Kotlin (`com.jerichofalls.core`) and Swift (`JerichoCore`) bindings |
 | [`crates/jericho-cli`](crates/jericho-cli) | Cross-platform desktop CLI and Protocol Lab sniffer (native Linux RFCOMM) |
 | [`crates/jericho-syncd`](crates/jericho-syncd) | Optional open-source zero-knowledge blind-blob HTTP sync relay (`axum` + Dockerfile) |
-| [`android/app`](android/app) | Lean Jetpack Compose base APK (`com.jerichofalls.app`, ~2.6 MB release) |
+| [`android/app`](android/app) | Lean Jetpack Compose base APK (`com.jerichofalls.app`, ~3.4 MB release) |
 | [`android/feature-edgeai`](android/feature-edgeai) | Thin AIDL client library in the base APK (zero native AI runtimes) |
 | [`android/companion-ai`](android/companion-ai) | Standalone free Tier 2 AI companion APK (`com.jerichofalls.ai`) |
 | [`SPEC.md`](SPEC.md) | Canonical architectural specification and release gates |

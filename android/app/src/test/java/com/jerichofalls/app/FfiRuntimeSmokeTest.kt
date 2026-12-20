@@ -8,6 +8,9 @@ import com.jerichofalls.core.FfiDeviceProfile
 import com.jerichofalls.core.FfiFilterType
 import com.jerichofalls.core.FfiPeqBand
 import com.jerichofalls.core.FfiPeqProfile
+import com.jerichofalls.core.FfiProtocolEvent
+import com.jerichofalls.core.FfiSessionInput
+import com.jerichofalls.core.FfiTransport
 import com.jerichofalls.core.computePeqResponseDb
 import com.jerichofalls.core.decryptVaultSnapshotJson
 import com.jerichofalls.core.deriveRelayCredentials
@@ -44,7 +47,22 @@ class FfiRuntimeSmokeTest {
         val ga2 = DeviceSession(FfiDeviceProfile.GOLDEN_AGES2, 1u)
         assertTrue(ga2.encodeQueryBattery().isNotEmpty())
         assertTrue(ga2.encodeQuerySupportedFeatures().isNotEmpty())
+        assertTrue(ga2.encodeQueryFirmware().isNotEmpty())
+        assertTrue(ga2.encodeQueryAncMode().isNotEmpty())
+        assertTrue(ga2.encodeQueryMultipoint().isNotEmpty())
+        assertTrue(ga2.encodeSetMultipoint(true).isNotEmpty())
         assertTrue(ga2.encodeSetAncMode(FfiAncMode.TRANSPARENCY).isNotEmpty())
+        ga2.step(FfiSessionInput.HandshakeVerified(FfiTransport.BLE_GATT))
+        val ga2Peq = ga2.encodeApplyCompositeEq()
+        assertEquals(3, ga2Peq.frames.size)
+        assertEquals(43, ga2Peq.frames[1].size)
+        val ga2FwOutcome = ga2.decodeAndApplyFrame(
+            byteArrayOf(0x00, 0x1D, 0x01, 0x05, 0x31, 0x2E, 0x32, 0x2E, 0x30),
+        )
+        assertEquals(
+            FfiProtocolEvent.FirmwareVersion("1.2.0"),
+            ga2FwOutcome.event,
+        )
 
         val edge = DeviceSession(FfiDeviceProfile.EDGE, 1u)
         assertTrue(edge.encodeQueryBattery().isNotEmpty())

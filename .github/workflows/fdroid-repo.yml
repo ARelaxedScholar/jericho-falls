@@ -111,7 +111,7 @@ jobs:
           repo_url: "${REPO_URL}"
           repo_name: "Jericho Falls F-Droid Repo"
           repo_icon: "icon.png"
-          repo_description: "Official F-Droid repository for Jericho Falls, a 2.6 MB open-source companion app and Parametric EQ for Moondrop wireless earbuds."
+          repo_description: "Official F-Droid repository for Jericho Falls, a ~3.4 MB open-source companion app and Parametric EQ for Moondrop wireless earbuds."
           archive_older: 0
           keystore: "${KEYSTORE_FILE}"
           repo_keyalias: "${KEY_ALIAS}"

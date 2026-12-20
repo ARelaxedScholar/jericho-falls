@@ -521,15 +521,16 @@ private fun JerichoAppShell(
                         store.saveLastDeviceAddress(verifiedAddress)
                     }
                     pendingConnectAddress = null
-                    // Sync real hardware state on connect (capabilities, battery, gain, multipoint, LED, firmware).
+                    // Sync real hardware state on connect (capabilities, firmware, battery, ANC, gain, multipoint, LED).
                     scope.launch(Dispatchers.IO) {
                         val initFrames = listOfNotNull(
                             runCatching { liveSession.encodeQuerySupportedFeatures() }.getOrNull(),
+                            runCatching { liveSession.encodeQueryFirmware() }.getOrNull(),
                             runCatching { liveSession.encodeQueryBattery() }.getOrNull(),
+                            runCatching { liveSession.encodeQueryAncMode() }.getOrNull(),
                             runCatching { liveSession.encodeQueryGain() }.getOrNull(),
                             runCatching { liveSession.encodeQueryMultipoint() }.getOrNull(),
                             runCatching { liveSession.encodeQueryLed() }.getOrNull(),
-                            runCatching { liveSession.encodeQueryFirmware() }.getOrNull(),
                         )
                         for (frame in initFrames) {
                             transport.send(frame)
@@ -560,6 +561,7 @@ private fun JerichoAppShell(
                                     delay(120L)
                                     val followUp = listOfNotNull(
                                         runCatching { liveSession.encodeQueryBattery() }.getOrNull(),
+                                        runCatching { liveSession.encodeQueryAncMode() }.getOrNull(),
                                         runCatching { liveSession.encodeQuerySupportedFeatures() }.getOrNull(),
                                         runCatching { liveSession.encodeQueryMultipoint() }.getOrNull(),
                                         runCatching { liveSession.encodeQueryLed() }.getOrNull(),
@@ -778,6 +780,7 @@ private fun JerichoAppShell(
                     hasBtPermission = hasBtPermission,
                     bondedDevices = allBondedDevices,
                     preferredDeviceAddress = lastConnectedAddress,
+                    currentAncMode = currentAncMode,
                     currentGain = currentGain,
                     currentPeqProfile = lastPeqProfile,
                     multipointEnabled = multipointEnabled,
@@ -801,6 +804,7 @@ private fun JerichoAppShell(
                         scope.launch(Dispatchers.IO) {
                             listOfNotNull(
                                 runCatching { session.encodeQueryBattery() }.getOrNull(),
+                                runCatching { session.encodeQueryAncMode() }.getOrNull(),
                                 runCatching { session.encodeQueryGain() }.getOrNull(),
                                 runCatching { session.encodeQueryMultipoint() }.getOrNull(),
                             ).forEach { frame ->

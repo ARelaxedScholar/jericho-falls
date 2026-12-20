@@ -188,6 +188,12 @@ fn verified_cases() -> Vec<VerifiedCase> {
             DeviceProfile::GoldenAges2.model_id(),
         ),
         VerifiedCase::new(
+            "§1.3",
+            "PEQ band count (verified 5-band on Golden Ages 2 BLE GATT firmware 1.2.0)",
+            "Some(5)",
+            format!("{:?}", DeviceProfile::GoldenAges2.peq_band_count()),
+        ),
+        VerifiedCase::new(
             "§1.2",
             "Primary Transport",
             "BleGatt",
@@ -2043,6 +2049,150 @@ fn moondrop_edge_rfcomm_golden_vectors() {
     assert_eq!(frames[1].len(), 8 + 39);
     assert_eq!(&frames[1][8..], payload.as_slice());
     assert_eq!(spaced_hex(&frames[2]), "FF 04 00 02 00 1D 0A 05 00 04");
+}
+
+#[test]
+fn golden_ages_2_ble_gatt_live_probe_golden_vectors() {
+    assert_eq!(
+        DeviceProfile::GoldenAges2.model_id(),
+        constants::MODEL_ID_GOLDEN_AGES_2
+    );
+    assert_eq!(DeviceProfile::GoldenAges2.transport(), Transport::BleGatt);
+    assert_eq!(DeviceProfile::GoldenAges2.peq_band_count(), Some(5));
+
+    let ga2 = GaiaV3BleCodec::new();
+
+    // 1. Live GA2 (`fw 1.2.0`, Xiaomi 24069PC21G, BLE GATT `00001100`, MTU 103) BASIC_FEATURES.
+    assert_eq!(
+        spaced_hex(&ga2.encode_query_supported_features()),
+        "00 1D 00 01"
+    );
+    let ga2_features_rx = hex(
+        "00 1D 01 01 \
+         00 \
+         03 01 05 01 16 01 06 02 00 02 08 01 0F 01 10 01 14 01 15 01 0D 01 12 01 0E 01",
+    );
+    let pdu = GaiaV3BleCodec::decode_pdu(&ga2_features_rx).expect("valid GA2 BASIC_FEATURES PDU");
+    let feats = GaiaV3BleCodec::parse_supported_features(pdu.payload);
+    assert!(feats.contains(&constants::GAIA_FEAT_BASIC));
+    assert!(feats.contains(&constants::GAIA_FEAT_PEQ));
+    assert!(feats.contains(&constants::GAIA_FEAT_AUDIO_CURATION));
+    assert!(feats.contains(&constants::GAIA_FEAT_BATTERY));
+    assert!(feats.contains(&constants::GAIA_FEAT_GAIN));
+    assert!(feats.contains(&constants::GAIA_FEAT_MULTIPOINT));
+    assert!(!feats.contains(&constants::GAIA_FEAT_ANC_V1));
+    assert!(!feats.contains(&constants::GAIA_FEAT_ANC_V2));
+    assert!(!feats.contains(&constants::GAIA_FEAT_LED));
+
+    // 2. Live Firmware readout (`1.2.0`).
+    assert_eq!(spaced_hex(&ga2.encode_query_firmware()), "00 1D 00 05");
+    assert_eq!(
+        ga2.decode_frame(&hex("00 1D 01 05 31 2E 32 2E 30"))
+            .expect("valid GA2 firmware reply"),
+        Some(ProtocolEvent::FirmwareVersion(b"1.2.0".to_vec()))
+    );
+
+    // 3. Live Battery readout (`BATTERY_LR` & `BATTERY_LRC` -> Left 100%, Right 100%).
+    assert_eq!(
+        spaced_hex(&ga2.encode_query_battery().expect("GA2 battery query")),
+        "00 1D 1A 01 01 02"
+    );
+    assert_eq!(
+        spaced_hex(&ga2.encode_query_battery_with_case()),
+        "00 1D 1A 01 01 02 03"
+    );
+    assert_eq!(
+        ga2.decode_frame(&hex("00 1D 1B 01 01 64 02 64"))
+            .expect("valid GA2 battery reply"),
+        Some(ProtocolEvent::Battery(BatterySnapshot {
+            left: BudBattery::Percentage(100),
+            right: BudBattery::Percentage(100),
+            case: None,
+        }))
+    );
+
+    // 4. Live 4-byte AudioCuration ANC reply (`00 01 00 00` -> mode 0 = Off, Static).
+    assert_eq!(spaced_hex(&ga2.encode_query_anc_mode()), "00 1D 10 03");
+    assert_eq!(
+        ga2.decode_frame(&hex("00 1D 11 03 00 01 00 00"))
+            .expect("valid GA2 4-byte AudioCuration reply"),
+        Some(ProtocolEvent::AncMode(AncMode::Off))
+    );
+
+    // 5. Live Gain (`02` = Low) and Multipoint (`00` = Off) readouts + Multipoint set/ACK.
+    assert_eq!(spaced_hex(&ga2.encode_query_gain()), "00 1D 1E 01");
+    assert_eq!(
+        ga2.decode_frame(&hex("00 1D 1F 01 02"))
+            .expect("valid GA2 gain reply"),
+        Some(ProtocolEvent::GainLevel(GainLevel::Low))
+    );
+    assert_eq!(spaced_hex(&ga2.encode_query_multipoint()), "00 1D 28 01");
+    assert_eq!(
+        ga2.decode_frame(&hex("00 1D 29 01 00"))
+            .expect("valid GA2 multipoint off reply"),
+        Some(ProtocolEvent::Multipoint(false))
+    );
+    assert_eq!(
+        ga2.decode_frame(&hex("00 1D 29 01 01"))
+            .expect("valid GA2 multipoint on reply"),
+        Some(ProtocolEvent::Multipoint(true))
+    );
+    assert_eq!(
+        spaced_hex(&ga2.encode_set_multipoint(false)),
+        "00 1D 28 02 00"
+    );
+    assert_eq!(
+        spaced_hex(&ga2.encode_set_multipoint(true)),
+        "00 1D 28 02 01"
+    );
+    assert_eq!(
+        ga2.decode_frame(&hex("00 1D 29 02 00"))
+            .expect("valid GA2 multipoint write ACK"),
+        Some(ProtocolEvent::Acknowledged)
+    );
+
+    // 6. Live 43-byte 5-band BLE PEQ read-back (`PEQ_0_4` & `PEQ_5_9` both return header `00 04`).
+    let rx_43 = hex(
+        "00 1D 0B 05 \
+         00 04 00 00 \
+         00 1E 0B 5C 00 00 00 \
+         00 FA 0B 5C 00 00 00 \
+         03 E8 0B 5C 00 00 00 \
+         0F A0 0B 5C 00 00 00 \
+         27 10 0B 5C 00 00 00",
+    );
+    let decoded_peq = ga2
+        .decode_frame(&rx_43)
+        .expect("valid GA2 43-byte BLE PEQ reply");
+    let Some(ProtocolEvent::PeqReadBack(payload)) = decoded_peq else {
+        panic!("expected PeqReadBack, got {decoded_peq:?}");
+    };
+    assert_eq!(payload.len(), constants::PEQ_PAYLOAD_LEN);
+
+    let profile = jericho_core::unpack_peq_39_bytes(&payload).expect("unpack 5-band GA2 PEQ");
+    assert_eq!(profile.bands.len(), 5);
+    assert!(profile.preamp_db.abs() < 1e-4);
+    assert_eq!(profile.bands[0].freq_hz, 30);
+    assert_eq!(profile.bands[1].freq_hz, 250);
+    assert_eq!(profile.bands[2].freq_hz, 1_000);
+    assert_eq!(profile.bands[3].freq_hz, 4_000);
+    assert_eq!(profile.bands[4].freq_hz, 10_000);
+    for band in &profile.bands {
+        assert!((band.q - (2908.0 / 4096.0)).abs() < 1e-4);
+        assert!(band.gain_db.abs() < 1e-4);
+    }
+
+    // Round-trip through the 3-step BLE GATT 5-band PEQ write pipeline:
+    // 00 1D 0A 03 3F -> 00 1D 0A 06 <39B> (43B <= 100B ATT payload @ MTU 103) -> 00 1D 0A 05 00 04.
+    let frames = ga2
+        .encode_apply_peq(&profile)
+        .expect("encode 5-band GA2 BLE PEQ pipeline");
+    assert_eq!(frames.len(), 3);
+    assert_eq!(spaced_hex(&frames[0]), "00 1D 0A 03 3F");
+    assert_eq!(frames[1].len(), 4 + 39);
+    assert_eq!(&frames[1][..4], &[0x00, 0x1D, 0x0A, 0x06]);
+    assert_eq!(&frames[1][4..], payload.as_slice());
+    assert_eq!(spaced_hex(&frames[2]), "00 1D 0A 05 00 04");
 }
 
 proptest! {

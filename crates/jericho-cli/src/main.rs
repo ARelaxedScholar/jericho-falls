@@ -11,6 +11,7 @@ mod transport;
 mod tui;
 
 use std::fs;
+use std::io::{self, Write};
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -286,6 +287,27 @@ fn format_bud_battery(b: BudBattery) -> String {
     }
 }
 
+fn write_line_to(writer: &mut impl Write, line: &str) -> io::Result<()> {
+    writeln!(writer, "{line}")?;
+    writer.flush()
+}
+
+fn write_stdout_line(line: &str) -> io::Result<()> {
+    let mut out = io::stdout().lock();
+    write_line_to(&mut out, line)
+}
+
+fn write_stderr_line(line: &str) {
+    let mut err = io::stderr().lock();
+    let _ = writeln!(err, "{line}");
+    let _ = err.flush();
+}
+
+fn report_stdout_err(err: &io::Error) -> i32 {
+    write_stderr_line(&format!("stdout write error: {err}"));
+    1
+}
+
 #[tokio::main]
 async fn main() {
     let cli = Cli::parse();
@@ -303,10 +325,10 @@ async fn run(cli: Cli) -> i32 {
             channel,
             replay,
         } => run_status(profile, mac, channel, &replay).await,
-        Command::Vectors => {
-            print_vectors();
-            0
-        }
+        Command::Vectors => match print_vectors() {
+            Ok(()) => 0,
+            Err(err) => report_stdout_err(&err),
+        },
         Command::Anc {
             mode,
             profile,
@@ -318,12 +340,14 @@ async fn run(cli: Cli) -> i32 {
             let codec = codec_for(core_profile);
             match codec.encode_set_anc_mode(AncMode::from(mode)) {
                 Ok(frame) => {
-                    println!(
+                    if let Err(err) = write_stdout_line(&format!(
                         "encoded {} byte ANC frame ({}): {}",
                         frame.len(),
                         core_profile.model_id(),
                         format_hex_bytes(&frame)
-                    );
+                    )) {
+                        return report_stdout_err(&err);
+                    }
                     if dry_run || mac.is_none() {
                         return 0;
                     }
@@ -334,7 +358,7 @@ async fn run(cli: Cli) -> i32 {
                     0
                 }
                 Err(error) => {
-                    eprintln!("fail-closed: {error}");
+                    write_stderr_line(&format!("fail-closed: {error}"));
                     2
                 }
             }
@@ -350,12 +374,14 @@ async fn run(cli: Cli) -> i32 {
             let codec = codec_for(core_profile);
             match codec.encode_set_gain(GainLevel::from(level)) {
                 Ok(frame) => {
-                    println!(
+                    if let Err(err) = write_stdout_line(&format!(
                         "encoded {} byte gain frame ({}): {}",
                         frame.len(),
                         core_profile.model_id(),
                         format_hex_bytes(&frame)
-                    );
+                    )) {
+                        return report_stdout_err(&err);
+                    }
                     if dry_run || mac.is_none() {
                         return 0;
                     }
@@ -366,7 +392,7 @@ async fn run(cli: Cli) -> i32 {
                     0
                 }
                 Err(error) => {
-                    eprintln!("fail-closed: {error}");
+                    write_stderr_line(&format!("fail-closed: {error}"));
                     2
                 }
             }
@@ -381,11 +407,13 @@ async fn run(cli: Cli) -> i32 {
             let codec = SpaceTravel2RfcommCodec::new();
             match codec.encode_set_multipoint(enabled) {
                 Ok(frame) => {
-                    println!(
+                    if let Err(err) = write_stdout_line(&format!(
                         "encoded {} byte multipoint frame: {}",
                         frame.len(),
                         format_hex_bytes(&frame)
-                    );
+                    )) {
+                        return report_stdout_err(&err);
+                    }
                     if dry_run || mac.is_none() {
                         return 0;
                     }
@@ -395,13 +423,16 @@ async fn run(cli: Cli) -> i32 {
                     0
                 }
                 Err(error) => {
-                    eprintln!("fail-closed: {error}");
+                    write_stderr_line(&format!("fail-closed: {error}"));
                     2
                 }
             }
         }
         Command::Tui { mac, channel, demo } => tui::run_tui(mac, channel, demo).await,
-        Command::Eq { action } => run_eq(action),
+        Command::Eq { action } => {
+            let mut stdout = io::stdout().lock();
+            run_eq_to(action, &mut stdout)
+        }
         Command::Sniff {
             profile,
             mac,
@@ -411,39 +442,40 @@ async fn run(cli: Cli) -> i32 {
             trace_out,
         } => run_sniff(profile, mac, channel, count, &replay, trace_out).await,
         Command::Sync { action } => match run_sync_command(action) {
-            Ok(msg) => {
-                println!("{msg}");
-                0
-            }
+            Ok(msg) => match write_stdout_line(&msg) {
+                Ok(()) => 0,
+                Err(err) => report_stdout_err(&err),
+            },
             Err(err) => {
-                eprintln!("sync error: {err}");
+                write_stderr_line(&format!("sync error: {err}"));
                 1
             }
         },
         Command::Stats { range, data_dir } => match run_stats_command(range, data_dir) {
-            Ok(msg) => {
-                println!("{msg}");
-                0
-            }
+            Ok(msg) => match write_stdout_line(&msg) {
+                Ok(()) => 0,
+                Err(err) => report_stdout_err(&err),
+            },
             Err(err) => {
-                eprintln!("stats error: {err}");
+                write_stderr_line(&format!("stats error: {err}"));
                 1
             }
         },
         Command::NowPlaying => match media::query_mpris_now_playing() {
             Ok(Some(meta)) => {
-                println!(
-                    "{}",
-                    serde_json::to_string_pretty(&meta).unwrap_or_else(|_| format!("{meta:?}"))
-                );
-                0
+                let text =
+                    serde_json::to_string_pretty(&meta).unwrap_or_else(|_| format!("{meta:?}"));
+                match write_stdout_line(&text) {
+                    Ok(()) => 0,
+                    Err(err) => report_stdout_err(&err),
+                }
             }
-            Ok(None) => {
-                println!("No active MPRIS2 media player detected.");
-                0
-            }
+            Ok(None) => match write_stdout_line("No active MPRIS2 media player detected.") {
+                Ok(()) => 0,
+                Err(err) => report_stdout_err(&err),
+            },
             Err(err) => {
-                eprintln!("media observer error: {err}");
+                write_stderr_line(&format!("media observer error: {err}"));
                 1
             }
         },
@@ -453,17 +485,18 @@ async fn run(cli: Cli) -> i32 {
 async fn send_single_frame(mac: BluetoothAddr, channel: u8, frame: Vec<u8>) -> i32 {
     match RfcommStream::connect(mac, channel, Duration::from_secs(5)).await {
         Ok(stream) => match stream.send_frame(frame).await {
-            Ok(()) => {
-                println!("transmitted over RFCOMM channel {channel}");
-                0
-            }
+            Ok(()) => match write_stdout_line(&format!("transmitted over RFCOMM channel {channel}"))
+            {
+                Ok(()) => 0,
+                Err(err) => report_stdout_err(&err),
+            },
             Err(err) => {
-                eprintln!("RFCOMM write error: {err}");
+                write_stderr_line(&format!("RFCOMM write error: {err}"));
                 1
             }
         },
         Err(err) => {
-            eprintln!("RFCOMM connect error (channel {channel}): {err}");
+            write_stderr_line(&format!("RFCOMM connect error (channel {channel}): {err}"));
             1
         }
     }
@@ -476,8 +509,10 @@ async fn run_status(
     replay: &[String],
 ) -> i32 {
     if mac.is_none() && replay.is_empty() {
-        print_status_matrix();
-        return 0;
+        return match print_status_matrix() {
+            Ok(()) => 0,
+            Err(err) => report_stdout_err(&err),
+        };
     }
 
     let profile = DeviceProfile::from(profile_arg);
@@ -487,21 +522,31 @@ async fn run_status(
         for hex in replay {
             match parse_hex_bytes(hex) {
                 Ok(bytes) => match session.on_frame_received(&bytes) {
-                    Ok((Some(ev), _)) => print_event(&ev),
-                    Ok((None, _)) => println!("rx: ignored/no-op frame"),
+                    Ok((Some(ev), _)) => {
+                        if let Err(err) = print_event(&ev) {
+                            return report_stdout_err(&err);
+                        }
+                    }
+                    Ok((None, _)) => {
+                        if let Err(err) = write_stdout_line("rx: ignored/no-op frame") {
+                            return report_stdout_err(&err);
+                        }
+                    }
                     Err(err) => {
-                        eprintln!("decode error: {err}");
+                        write_stderr_line(&format!("decode error: {err}"));
                         return 2;
                     }
                 },
                 Err(err) => {
-                    eprintln!("invalid hex: {err}");
+                    write_stderr_line(&format!("invalid hex: {err}"));
                     return 2;
                 }
             }
         }
-        print_session_battery(&session);
-        return 0;
+        return match print_session_battery(&session) {
+            Ok(()) => 0,
+            Err(err) => report_stdout_err(&err),
+        };
     }
 
     if let Some(addr) = mac {
@@ -510,37 +555,53 @@ async fn run_status(
         let query = match codec.encode_query_battery() {
             Ok(frame) => frame,
             Err(err) => {
-                eprintln!("fail-closed: {err}");
+                write_stderr_line(&format!("fail-closed: {err}"));
                 return 2;
             }
         };
         let stream = match RfcommStream::connect(addr, ch, Duration::from_secs(5)).await {
             Ok(s) => s,
             Err(err) => {
-                eprintln!("RFCOMM connect error (channel {ch}): {err}");
+                write_stderr_line(&format!("RFCOMM connect error (channel {ch}): {err}"));
                 return 1;
             }
         };
         if let Err(err) = stream.send_frame(query).await {
-            eprintln!("RFCOMM write error: {err}");
+            write_stderr_line(&format!("RFCOMM write error: {err}"));
             return 1;
         }
         match stream.recv_frame(256).await {
             Ok(reply) => {
-                println!("rx ({} bytes): {}", reply.len(), format_hex_bytes(&reply));
+                if let Err(err) = write_stdout_line(&format!(
+                    "rx ({} bytes): {}",
+                    reply.len(),
+                    format_hex_bytes(&reply)
+                )) {
+                    return report_stdout_err(&err);
+                }
                 match session.on_frame_received(&reply) {
-                    Ok((Some(ev), _)) => print_event(&ev),
-                    Ok((None, _)) => println!("rx: no event"),
+                    Ok((Some(ev), _)) => {
+                        if let Err(err) = print_event(&ev) {
+                            return report_stdout_err(&err);
+                        }
+                    }
+                    Ok((None, _)) => {
+                        if let Err(err) = write_stdout_line("rx: no event") {
+                            return report_stdout_err(&err);
+                        }
+                    }
                     Err(err) => {
-                        eprintln!("decode error: {err}");
+                        write_stderr_line(&format!("decode error: {err}"));
                         return 2;
                     }
                 }
-                print_session_battery(&session);
-                0
+                match print_session_battery(&session) {
+                    Ok(()) => 0,
+                    Err(err) => report_stdout_err(&err),
+                }
             }
             Err(err) => {
-                eprintln!("RFCOMM read error: {err}");
+                write_stderr_line(&format!("RFCOMM read error: {err}"));
                 1
             }
         }
@@ -549,39 +610,41 @@ async fn run_status(
     }
 }
 
-fn run_eq(action: EqCommand) -> i32 {
+fn run_eq_to(action: EqCommand, out: &mut impl Write) -> i32 {
     match action {
         EqCommand::Fit { file, bands } => {
             let raw = match fs::read_to_string(&file) {
                 Ok(text) => text,
                 Err(err) => {
-                    eprintln!("failed to read {}: {err}", file.display());
+                    write_stderr_line(&format!("failed to read {}: {err}", file.display()));
                     return 1;
                 }
             };
             let parsed = match parse_autoeq_txt(&raw) {
                 Ok(profile) => profile,
                 Err(err) => {
-                    eprintln!("AutoEq parse error: {err}");
+                    write_stderr_line(&format!("AutoEq parse error: {err}"));
                     return 2;
                 }
             };
             let fitted = fit_composite_to_hardware_bands(&[parsed], bands);
-            println!("{}", serialize_autoeq_txt(&fitted));
-            0
+            match write_line_to(out, &serialize_autoeq_txt(&fitted)) {
+                Ok(()) => 0,
+                Err(err) => report_stdout_err(&err),
+            }
         }
         EqCommand::Apply { file, profile } => {
             let raw = match fs::read_to_string(&file) {
                 Ok(text) => text,
                 Err(err) => {
-                    eprintln!("failed to read {}: {err}", file.display());
+                    write_stderr_line(&format!("failed to read {}: {err}", file.display()));
                     return 1;
                 }
             };
             let parsed = match parse_autoeq_txt(&raw) {
                 Ok(p) => p,
                 Err(err) => {
-                    eprintln!("AutoEq parse error: {err}");
+                    write_stderr_line(&format!("AutoEq parse error: {err}"));
                     return 2;
                 }
             };
@@ -597,25 +660,33 @@ fn run_eq(action: EqCommand) -> i32 {
             let (composed, effects) = match session.apply_composite_eq() {
                 Ok(pair) => pair,
                 Err(err) => {
-                    eprintln!("fail-closed: {err}");
+                    write_stderr_line(&format!("fail-closed: {err}"));
                     return 2;
                 }
             };
-            println!("verified PEQ pipeline effects: {effects:?}");
+            if let Err(err) = write_line_to(out, &format!("verified PEQ pipeline effects: {effects:?}"))
+            {
+                return report_stdout_err(&err);
+            }
             let codec = codec_for(core_profile);
             let Some(fitted) = composed.fitted_hardware else {
-                eprintln!("fail-closed: no hardware fit available");
+                write_stderr_line("fail-closed: no hardware fit available");
                 return 2;
             };
             match codec.encode_apply_peq(&fitted) {
                 Ok(frames) => {
                     for (idx, frame) in frames.iter().enumerate() {
-                        println!("step {}: {}", idx + 1, format_hex_bytes(frame));
+                        if let Err(err) = write_line_to(
+                            out,
+                            &format!("step {}: {}", idx + 1, format_hex_bytes(frame)),
+                        ) {
+                            return report_stdout_err(&err);
+                        }
                     }
                     0
                 }
                 Err(err) => {
-                    eprintln!("fail-closed on wire packing: {err}");
+                    write_stderr_line(&format!("fail-closed on wire packing: {err}"));
                     2
                 }
             }
@@ -638,19 +709,33 @@ async fn run_sniff(
         for (idx, hex) in replay.iter().enumerate() {
             match parse_hex_bytes(hex) {
                 Ok(bytes) => {
-                    println!(
+                    if let Err(err) = write_stdout_line(&format!(
                         "[replay #{idx}] ({} bytes): {}",
                         bytes.len(),
                         format_hex_bytes(&bytes)
-                    );
+                    )) {
+                        return report_stdout_err(&err);
+                    }
                     match session.on_frame_received(&bytes) {
-                        Ok((Some(ev), _)) => print_event(&ev),
-                        Ok((None, _)) => println!("  -> no event"),
-                        Err(err) => println!("  -> error: {err}"),
+                        Ok((Some(ev), _)) => {
+                            if let Err(err) = print_event(&ev) {
+                                return report_stdout_err(&err);
+                            }
+                        }
+                        Ok((None, _)) => {
+                            if let Err(err) = write_stdout_line("  -> no event") {
+                                return report_stdout_err(&err);
+                            }
+                        }
+                        Err(err) => {
+                            if let Err(io_err) = write_stdout_line(&format!("  -> error: {err}")) {
+                                return report_stdout_err(&io_err);
+                            }
+                        }
                     }
                 }
                 Err(err) => {
-                    eprintln!("invalid hex at replay #{idx}: {err}");
+                    write_stderr_line(&format!("invalid hex at replay #{idx}: {err}"));
                     return 2;
                 }
             }
@@ -660,7 +745,7 @@ async fn run_sniff(
         let stream = match RfcommStream::connect(addr, ch, Duration::from_secs(10)).await {
             Ok(s) => s,
             Err(err) => {
-                eprintln!("RFCOMM connect error (channel {ch}): {err}");
+                write_stderr_line(&format!("RFCOMM connect error (channel {ch}): {err}"));
                 return 1;
             }
         };
@@ -668,97 +753,119 @@ async fn run_sniff(
             match stream.recv_frame(512).await {
                 Ok(bytes) if bytes.is_empty() => break,
                 Ok(bytes) => {
-                    println!(
+                    if let Err(err) = write_stdout_line(&format!(
                         "[live #{idx}] ({} bytes): {}",
                         bytes.len(),
                         format_hex_bytes(&bytes)
-                    );
+                    )) {
+                        return report_stdout_err(&err);
+                    }
                     match session.on_frame_received(&bytes) {
-                        Ok((Some(ev), _)) => print_event(&ev),
-                        Ok((None, _)) => println!("  -> no event"),
-                        Err(err) => println!("  -> error: {err}"),
+                        Ok((Some(ev), _)) => {
+                            if let Err(err) = print_event(&ev) {
+                                return report_stdout_err(&err);
+                            }
+                        }
+                        Ok((None, _)) => {
+                            if let Err(err) = write_stdout_line("  -> no event") {
+                                return report_stdout_err(&err);
+                            }
+                        }
+                        Err(err) => {
+                            if let Err(io_err) = write_stdout_line(&format!("  -> error: {err}")) {
+                                return report_stdout_err(&io_err);
+                            }
+                        }
                     }
                 }
                 Err(err) => {
-                    eprintln!("RFCOMM read stopped at frame #{idx}: {err}");
+                    write_stderr_line(&format!("RFCOMM read stopped at frame #{idx}: {err}"));
                     break;
                 }
             }
         }
     } else {
-        eprintln!("sniff requires either --mac <MAC> or at least one --replay <HEX>");
+        write_stderr_line("sniff requires either --mac <MAC> or at least one --replay <HEX>");
         return 2;
     }
 
     if let Some(path) = trace_out {
         let json = session.export_sanitized_trace();
         if let Err(err) = fs::write(&path, json) {
-            eprintln!("failed to write trace to {}: {err}", path.display());
+            write_stderr_line(&format!("failed to write trace to {}: {err}", path.display()));
             return 1;
         }
-        println!("sanitized trace written to {}", path.display());
+        if let Err(err) = write_stdout_line(&format!("sanitized trace written to {}", path.display()))
+        {
+            return report_stdout_err(&err);
+        }
     }
     0
 }
 
-fn print_event(ev: &ProtocolEvent) {
+fn print_event(ev: &ProtocolEvent) -> io::Result<()> {
     match ev {
-        ProtocolEvent::Battery(b) => {
-            println!(
-                "  -> Battery: left={}, right={}, case={}",
-                format_bud_battery(b.left),
-                format_bud_battery(b.right),
-                b.case
-                    .map_or_else(|| "none".to_owned(), format_bud_battery)
-            );
-        }
-        other => println!("  -> {other:?}"),
+        ProtocolEvent::Battery(b) => write_stdout_line(&format!(
+            "  -> Battery: left={}, right={}, case={}",
+            format_bud_battery(b.left),
+            format_bud_battery(b.right),
+            b.case
+                .map_or_else(|| "none".to_owned(), format_bud_battery)
+        )),
+        other => write_stdout_line(&format!("  -> {other:?}")),
     }
 }
 
-fn print_session_battery(session: &DeviceSession) {
+fn print_session_battery(session: &DeviceSession) -> io::Result<()> {
     let snap = session.state().battery_snapshot();
-    println!(
+    write_stdout_line(&format!(
         "Battery — Left: {}, Right: {}, Case: {}",
         format_bud_battery(snap.left),
         format_bud_battery(snap.right),
         snap.case
             .map_or_else(|| "Absent".to_owned(), format_bud_battery)
-    );
+    ))
 }
 
-fn print_status_matrix() {
-    println!(
+fn print_status_matrix() -> io::Result<()> {
+    let mut out = io::stdout().lock();
+    writeln!(
+        out,
         "{:<36} {:<14} {:<16} PEQ bands",
         "Model", "Transport", "Codec"
-    );
+    )?;
     for profile in DeviceProfile::ALL {
         let bands = profile
             .peq_band_count()
             .map_or_else(|| "unverified".to_owned(), |count| count.to_string());
-        println!(
+        writeln!(
+            out,
             "{:<36} {:<14} {:<16} {}",
             profile.model_id(),
             format!("{:?}", profile.transport()),
             profile.protocol_id(),
             bands
-        );
+        )?;
     }
+    out.flush()
 }
 
-fn print_vectors() {
-    println!("RFCOMM channel (ST1)   : {}", constants::RFCOMM_CHANNEL);
-    println!("RFCOMM channel (ST2)   : {}", constants::ST2_RF_CHANNEL);
-    println!("SPP service UUID       : {}", constants::SPP_SERVICE_UUID);
-    println!("Negotiated MTU         : {}", constants::NEGOTIATED_MTU);
-    println!("GAIA vendor id         : {:#04x}", constants::GAIA_VENDOR_ID);
-    println!(
+fn print_vectors() -> io::Result<()> {
+    let mut out = io::stdout().lock();
+    writeln!(out, "RFCOMM channel (ST1)   : {}", constants::RFCOMM_CHANNEL)?;
+    writeln!(out, "RFCOMM channel (ST2)   : {}", constants::ST2_RF_CHANNEL)?;
+    writeln!(out, "SPP service UUID       : {}", constants::SPP_SERVICE_UUID)?;
+    writeln!(out, "Negotiated MTU         : {}", constants::NEGOTIATED_MTU)?;
+    writeln!(out, "GAIA vendor id         : {:#04x}", constants::GAIA_VENDOR_ID)?;
+    writeln!(
+        out,
         "9ECA0000 prefix        : {} ({})",
         constants::MOONDROP_SERVICE_PREFIX,
         format_hex_bytes(&constants::MOONDROP_SERVICE_PREFIX_BYTES)
-    );
-    println!("CCCD                   : {}", constants::CCCD_UUID);
-    println!(
+    )?;
+    writeln!(out, "CCCD                   : {}", constants::CCCD_UUID)?;
+    writeln!(
+        out,
         "PEQ opcodes            : {:02X} {:02X} / {:02X} {:02X} / {:02X} {:02X}",
         constants::GAIA_FEATURE_PEQ,
         constants::GAIA_CMD_PEQ_ACTIVATE_CUSTOM_SLOT,
@@ -766,11 +873,15 @@ fn print_vectors() {
         constants::GAIA_CMD_PEQ_WRITE,
         constants::GAIA_FEATURE_PEQ,
         constants::GAIA_CMD_PEQ_READ
-    );
-    println!("PEQ payload length     : {} bytes", constants::PEQ_PAYLOAD_LEN);
-    println!();
-    println!("Cells marked [VERIFY] in PROTOCOL_VECTORS.md are not implemented:");
-    println!("codecs return ProtocolError::UnverifiedProtocolField(\"<exact field name>\").");
+    )?;
+    writeln!(out, "PEQ payload length     : {} bytes", constants::PEQ_PAYLOAD_LEN)?;
+    writeln!(out)?;
+    writeln!(out, "Cells marked [VERIFY] in PROTOCOL_VECTORS.md are not implemented:")?;
+    writeln!(
+        out,
+        "codecs return ProtocolError::UnverifiedProtocolField(\"<exact field name>\")."
+    )?;
+    out.flush()
 }
 
 #[cfg(test)]
@@ -841,5 +952,35 @@ mod tests {
         assert!(trace.contains("moondrop_space_travel_2_rfcomm"));
         assert!(trace.contains("Percentage(90)"));
         assert!(trace.contains("Unknown"));
+    }
+
+    struct EnospcWriter;
+
+    impl Write for EnospcWriter {
+        fn write(&mut self, _buf: &[u8]) -> io::Result<usize> {
+            Err(io::Error::from_raw_os_error(28))
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Err(io::Error::from_raw_os_error(28))
+        }
+    }
+
+    #[test]
+    fn eq_fit_handles_enospc_stdout_error_without_panicking() {
+        let sample_path = std::env::temp_dir().join("jericho_cli_enospc_sample.txt");
+        let sample = "Preamp: -4.2 dB\nFilter 1: ON PK Fc 60 Hz Gain 3.5 dB Q 0.71\nFilter 2: ON PK Fc 3000 Hz Gain -2.0 dB Q 1.4\n";
+        fs::write(&sample_path, sample).expect("write sample");
+
+        let mut sink = EnospcWriter;
+        let code = run_eq_to(
+            EqCommand::Fit {
+                file: sample_path.clone(),
+                bands: 5,
+            },
+            &mut sink,
+        );
+        let _ = fs::remove_file(&sample_path);
+        assert_eq!(code, 1);
     }
 }

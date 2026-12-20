@@ -37,14 +37,16 @@
 | **Client Characteristic Config (CCCD)** | `00002902-0000-1000-8000-00805F9B34FB` (`0x01, 0x00` enable notify) | `[VERIFIED]` |
 | **Codec Target** | `Moondrop9EcaCodec` (coexists with `GaiaV3BleCodec` on same GATT link) | `[VERIFIED]` |
 
-### 1.3 Qualcomm GAIA over BLE GATT (Golden Ages 2, Space Travel 2 BLE, U.C.T.S, Qualcomm Models)
+### 1.3 Qualcomm GAIA over BLE GATT (Golden Ages 2 `fw 1.2.0`, Space Travel 2 BLE, U.C.T.S, Qualcomm Models)
 | Field | Value | Status |
 | :--- | :--- | :--- |
+| **Model ID (live BLE GATT capture)** | `moondrop_golden_ages_2` (`fw 1.2.0`, negotiated GATT `mtu = 103`, LE Audio + GAIA BLE; no `9ECA0000` service) | `[VERIFIED]` |
 | **Primary Transport** | BLE GATT | `[VERIFIED]` |
-| **GAIA BLE Service UUID** | `00001100-d102-11e1-9b23-00025b00a5a5` *(`FxxkMoondrop/ADAPTATION.md`)* | `[VERIFIED]` |
+| **GAIA BLE Service UUID** | `00001100-d102-11e1-9b23-00025b00a5a5` *(`FxxkMoondrop/ADAPTATION.md` & live GA2 `fw 1.2.0` probe)* | `[VERIFIED]` |
 | **GAIA Command Characteristic (Write)** | `00001101-d102-11e1-9b23-00025b00a5a5` | `[VERIFIED]` |
 | **GAIA Response Characteristic (Notify)** | `00001102-d102-11e1-9b23-00025b00a5a5` | `[VERIFIED]` |
 | **GAIA Data Characteristic (Notify)** | `00001103-d102-11e1-9b23-00025b00a5a5` | `[VERIFIED]` |
+| **Hardware PEQ (Golden Ages 2 `fw 1.2.0`)** | 5 bands (`39` bytes, header `00 04`); `PEQ_0_4` and `PEQ_5_9` both return `00 1D 0B 05 00 04 ...` | `[VERIFIED]` |
 | **Codec Target** | `GaiaV3BleCodec` | `[VERIFIED]` |
 
 ### 1.5 Moondrop Pudding (`MD-TWS-056`) — Classic SPP/RFCOMM GAIA V4
@@ -289,12 +291,14 @@ Hex:  | 0x00 | 0x1D | CMD_VAL_H | CMD_VAL_L |  PAYLOAD  |
 ### 2B.2 Verified Feature IDs & Commands
 | Feature | ID | Commands | Notes | Status |
 | :--- | :---: | :--- | :--- | :--- |
-| **BASIC** | `0x00` | `1 = GET_SUPPORTED_FEATURES` | Dual-format RX: odd-length `[has_more, feat, ver, ...]` pair list (Pudding) OR 4-byte-multiple 32-bit feature bitmap (GA2) | `[VERIFIED]` |
+| **BASIC** | `0x00` | `1 = GET_SUPPORTED_FEATURES`, `5 = GET_FIRMWARE_VERSION` | `00 1D 00 01` -> odd-length `[has_more, feat, ver, ...]` pair list (Pudding 23B, GA2 27B) or 32-bit bitmap; `00 1D 00 05` -> `00 1D 01 05 <ASCII>` (`1.2.0` on GA2) | `[VERIFIED]` |
 | **ANC V1** | `0x02` | `1 = GET_ANC_STATE`, `2 = SET_ANC_STATE` | Legacy ANC path | `[VERIFIED]` |
-| **AudioCuration (AC)** | `0x08` | `3 = GET_CURRENT_MODE`, `4 = SET_MODE` | **GA2 asymmetry:** SET `Off=1, AncOn=2, Wind=3, Transparency=4`; GET `0=Off, 1=AncOn, 2=Transparency, 3=Wind` (0-based!) | `[VERIFIED]` |
+| **EQ / PEQ** | `0x05` | `3 = ACTIVATE_CUSTOM_SLOT`, `5 = READ_PEQ`, `6 = WRITE_PEQ` | `00 1D 0A 03 3F` -> `00 1D 0A 06 <39B>` -> `00 1D 0A 05 00 04` (`00 1D 0B 05 <39B>` verified live on GA2 `fw 1.2.0`) | `[VERIFIED]` |
+| **AudioCuration (AC)** | `0x08` | `3 = GET_CURRENT_MODE`, `4 = SET_MODE` | **GA2 asymmetry:** SET `Off=1, AncOn=2, Wind=3, Transparency=4`; GET `00 1D 11 03 <mode> <type> 00 00` (`0=Off, 1=AncOn, 2=Transparency, 3=Wind`, 0-based!) | `[VERIFIED]` |
 | **Battery** | `0x0D` | `1 = GET_BATTERY_LEVELS` | TX `[1, 2]` or `[1, 2, 3]`; RX pairs `[id, pct]` (`1=Left`, `2=Right`, `3=Case`) | `[VERIFIED]` |
 | **Gain** | `0x0F` | `1 = GET_GAIN`, `2 = SET_GAIN` | `00 1D 1E 01` / `00 1D 1E 02 <v>`; `2=Low, 1=Medium, 0=High` (reversed) | `[VERIFIED]` |
 | **Indicator LED** | `0x13` | `1 = GET_LED`, `2 = SET_LED` | `00 1D 26 01` / `00 1D 26 02 <v>`; `0=Off, 1=On` | `[VERIFIED]` |
+| **Multipoint (Handset)** | `0x14` | `1 = GET_MULTIPOINT`, `2 = SET_MULTIPOINT` | `00 1D 28 01` -> `00 1D 29 01 <00|01>` (`0=Off, 1=On`, verified live on GA2 `fw 1.2.0`); `00 1D 28 02 <00|01>` -> `00 1D 29 02` | `[VERIFIED]` |
 | **ANC V2** | `0x20` | `3 = GET_CURRENT_MODE`, `4 = SET_CURRENT_MODE` | `00 1D 40 03/04`; `0=Off, 1=AncOn (Base), 2=Transparency, 3=Wind, 4=Adaptive, 5=Live` | `[VERIFIED]` |
 
 ---
@@ -372,8 +376,9 @@ Total = 4 + (5 * 7) = 39 bytes
 | `4 + (i * 7) + 3..4` | `2 B` | `BAND[i].GAIN_DB` | `i16` fixed-point (e.g., `(gain_db * 100.0).round() as i16` or `* 10.0`) — confirm scale & endianness | `[VERIFY]` |
 | `4 + (i * 7) + 5..6` | `2 B` | `BAND[i].Q_FACTOR` | `u16` fixed-point (e.g., `(q * 100.0).round() as u16` or `* 1000.0`) — confirm scale & endianness | `[VERIFY]` |
 
-**Band-count evidence status — `[VERIFIED]` 5-band (ST1 / ST2 / Edge) & 10-band (Pudding `fw 3.5.6`).**
+**Band-count evidence status — `[VERIFIED]` 5-band (ST1 / ST2 / GA2 / Edge) & 10-band (Pudding `fw 3.5.6`).**
 - **Space Travel Gen 1, Space Travel 2 (`fw 1.6.0`), & Moondrop Edge (`fw 1.4.0`, Lightspeed Auto-Mapper capture):** 5 bands (`39` bytes, header `00 04`). On Moondrop Edge, `PEQ_0_4`, `PEQ_5_9`, and `PEQ_0_9` all return the same 39-byte `0B 05 00 04 ...` block.
+- **Moondrop Golden Ages 2 (`fw 1.2.0`, Lightspeed Auto-Mapper BLE GATT capture):** **5 bands (`39` bytes, header `00 04`)** over Qualcomm GAIA BLE `00001100-d102-11e1-9b23-00025b00a5a5` (negotiated `mtu = 103`). Both `PEQ_0_4` (`00 1D 0A 05 00 04`) and `PEQ_5_9` (`00 1D 0A 05 05 09`) return the 43-byte `00 1D 0B 05 00 04 00 00 <5 × 7B>` reply (`30 / 250 / 1000 / 4000 / 10000 Hz`, `Q 0.71` / `0x0B5C`, `Peaking`, `0.0 dB`). `DeviceProfile::GoldenAges2.peq_band_count()` is `Some(5)` and writes `00 1D 0A 03 3F` -> `00 1D 0A 06 <39B>` -> `00 1D 0A 05 00 04`.
 - **Moondrop Pudding (`fw 3.5.6`, Lightspeed Auto-Mapper capture):** **10 bands (`74` bytes, header `00 09`)** hardware-verified via `PEQ_0_4` (`0A 05 00 04` -> 39B), `PEQ_5_9` (`0A 05 05 09` -> 39B), and `PEQ_0_9` (`0A 05 00 09` -> 74B `0B 05 00 09 FD 8B <10 × 7B>`). `DeviceProfile::Pudding.peq_band_count()` is `Some(10)` and writes the 3-step sequence `0A 03 3F` -> `0A 06 <74B: 00 09 ...>` -> `0A 05 00 09`.
 - External notes: `FxxkMoondrop/ADAPTATION.md` documents a 9ECA per-point PEQ API (`GET_PEQ_CONFIG` / `GET_PEQ_POINT` / `SET_PEQ_POINT` / `COMMIT_PEQ`) without a band count and marks that client unverified on hardware (`SpaceTravel2` BLE remains `None` / fail-closed).
 
@@ -463,18 +468,25 @@ Once captured from real hardware, paste raw space-separated uppercase hex frames
   - `WindReduction` write, game-mode write, and custom-PEQ write → `UnverifiedProtocolField`.
 
 ### Vector 6: GAIA V3/V4 Core PDU (`GaiaV3BleCodec` — Golden Ages 2 & Pudding)
-- **Status:** `[VERIFIED]` (`FxxkMoondrop/ADAPTATION.md` & `PuddingPods/PUDDING_ADAPTATION.md`).
+- **Status:** `[VERIFIED]` (`FxxkMoondrop/ADAPTATION.md`, `PuddingPods/PUDDING_ADAPTATION.md`, & live Golden Ages 2 `fw 1.2.0` BLE GATT Lightspeed capture).
 - **BASIC Supported Features Query TX:** `00 1D 00 01`
 - **BASIC Supported Features RX (Pudding 23-byte pair list):** `00 1D 01 01 00 00 02 01 01 05 01 0D 01 0E 01 0F 01 10 01 13 01 14 01 16 01 20 01`
+- **BASIC Supported Features RX (GA2 `fw 1.2.0` 27-byte pair list):** `00 1D 01 01 00 03 01 05 01 16 01 06 02 00 02 08 01 0F 01 10 01 14 01 15 01 0D 01 12 01 0E 01`
+- **Firmware Query TX / RX (GA2 `fw 1.2.0`):** `00 1D 00 05` -> `00 1D 01 05 31 2E 32 2E 30`
 - **ANC V2 Query TX (Pudding):** `00 1D 40 03`
 - **ANC V2 Response RX (Adaptive = `04`):** `00 1D 41 03 04` (or `00 1D C0 03 04` when `type=2` RESPONSE bit is in bit 7)
 - **ANC V2 Set TX (Base ANC = `01`):** `00 1D 40 04 01`
 - **AudioCuration Set TX (GA2 Transparency = `04`):** `00 1D 10 04 04`
-- **AudioCuration Get RX (GA2 0-based Transparency = `02`):** `00 1D 11 03 02`
-- **Battery Query TX (L/R):** `00 1D 1A 01 01 02`
-- **Battery Response RX (L 100%, R 100%, Case 94%):** `00 1D 1B 01 01 64 02 64 03 5E`
+- **AudioCuration Get TX / RX (GA2 `fw 1.2.0` 4-byte Off = `00`, Static = `01`):** `00 1D 10 03` -> `00 1D 11 03 00 01 00 00` (and 0-based Transparency = `00 1D 11 03 02`)
+- **Battery Query TX (L/R & L/R/Case):** `00 1D 1A 01 01 02`, `00 1D 1A 01 01 02 03`
+- **Battery Response RX (GA2 L 100%, R 100%):** `00 1D 1B 01 01 64 02 64`
+- **Battery Response RX (Pudding L 100%, R 100%, Case 94%):** `00 1D 1B 01 01 64 02 64 03 5E`
+- **Gain Query TX / RX (GA2 Low = `02`):** `00 1D 1E 01` -> `00 1D 1F 01 02`
 - **Gain Set TX (Low = `02`, Medium = `01`, High = `00`):** `00 1D 1E 02 02`, `00 1D 1E 02 01`, `00 1D 1E 02 00`
+- **Multipoint Query TX / RX (GA2 Off = `00`):** `00 1D 28 01` -> `00 1D 29 01 00`
+- **Multipoint Set TX (Off = `00`, On = `01`):** `00 1D 28 02 00`, `00 1D 28 02 01`
 - **Indicator LED Set TX (Off = `00`, On = `01`):** `00 1D 26 02 00`, `00 1D 26 02 01`
+- **5-Band BLE PEQ Read TX / RX (GA2 `fw 1.2.0`, 43 bytes = `4B` header + `39B` curve):** `00 1D 0A 05 00 04` -> `00 1D 0B 05 00 04 00 00 00 1E 0B 5C 00 00 00 00 FA 0B 5C 00 00 00 03 E8 0B 5C 00 00 00 0F A0 0B 5C 00 00 00 27 10 0B 5C 00 00 00`
 
 ### Vector 7: Bluetrum `9ECA0000` Private Protocol (`Moondrop9EcaCodec`)
 - **Status:** `[VERIFIED]` framing & command IDs (`FxxkMoondrop/ADAPTATION.md`).

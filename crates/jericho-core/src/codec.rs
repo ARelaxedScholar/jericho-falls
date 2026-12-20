@@ -850,6 +850,39 @@ impl GaiaV3BleCodec {
         )
     }
 
+    /// Encode firmware version read (`00 1D 00 05`) — §2B.2 `[VERIFIED]`.
+    #[must_use]
+    pub fn encode_query_firmware(&self) -> Vec<u8> {
+        Self::encode_pdu(
+            constants::GAIA_FEAT_BASIC,
+            constants::GAIA_PDU_TYPE_COMMAND,
+            constants::GAIA_CMD_BASIC_GET_FIRMWARE_VERSION,
+            &[],
+        )
+    }
+
+    /// Encode multipoint (dual-device) read (`00 1D 28 01`) — §2B.2 `[VERIFIED]`.
+    #[must_use]
+    pub fn encode_query_multipoint(&self) -> Vec<u8> {
+        Self::encode_pdu(
+            constants::GAIA_FEAT_MULTIPOINT,
+            constants::GAIA_PDU_TYPE_COMMAND,
+            constants::GAIA_CMD_MULTIPOINT_GET,
+            &[],
+        )
+    }
+
+    /// Encode multipoint (dual-device) toggle write (`00 1D 28 02 <00|01>`) — §2B.2 `[VERIFIED]`.
+    #[must_use]
+    pub fn encode_set_multipoint(&self, enabled: bool) -> Vec<u8> {
+        Self::encode_pdu(
+            constants::GAIA_FEAT_MULTIPOINT,
+            constants::GAIA_PDU_TYPE_COMMAND,
+            constants::GAIA_CMD_MULTIPOINT_SET,
+            &[u8::from(enabled)],
+        )
+    }
+
     /// Decode GA2's 0-based `AudioCuration.GET_CURRENT_MODE` reply byte — §2B.2 `[VERIFIED]`.
     ///
     /// # Errors
@@ -923,13 +956,69 @@ impl ProtocolCodec for GaiaV3BleCodec {
         Err(ProtocolError::unverified(field::COMMAND_ID))
     }
 
-    fn encode_apply_peq(&self, _profile: &PeqProfile) -> Result<Vec<Vec<u8>>, ProtocolError> {
-        Err(ProtocolError::unverified(field::PEQ_PACKING))
+    fn encode_apply_peq(&self, profile: &PeqProfile) -> Result<Vec<Vec<u8>>, ProtocolError> {
+        // Hardware-verified 3-step 5-band BLE PEQ write pipeline on Golden Ages 2
+        // (`fw 1.2.0`, `AGENTS.md` §3.1, `PROTOCOL_VECTORS.md` §2B.2, §4.2):
+        // 1. `00 1D 0A 03 3F` — activate Custom EQ slot (`0x3F`).
+        // 2. `00 1D 0A 06 <39 bytes>` — write 5-band shared-stereo PEQ curve.
+        // 3. `00 1D 0A 05 00 04` — read back bands `0..=4` to verify persistence.
+        let activate = Self::encode_pdu(
+            constants::GAIA_FEAT_PEQ,
+            constants::GAIA_PDU_TYPE_COMMAND,
+            constants::GAIA_CMD_PEQ_ACTIVATE_CUSTOM_SLOT,
+            &[constants::ST2_RF_PEQ_CUSTOM_SLOT],
+        );
+        let payload = pack_peq_39_bytes(profile);
+        let write = Self::encode_pdu(
+            constants::GAIA_FEAT_PEQ,
+            constants::GAIA_PDU_TYPE_COMMAND,
+            constants::GAIA_CMD_PEQ_WRITE,
+            &payload,
+        );
+        let readback = Self::encode_pdu(
+            constants::GAIA_FEAT_PEQ,
+            constants::GAIA_PDU_TYPE_COMMAND,
+            constants::GAIA_CMD_PEQ_READ,
+            &[
+                constants::ST2_RF_PEQ_START_BAND,
+                constants::ST2_RF_PEQ_END_BAND,
+            ],
+        );
+        Ok(vec![activate, write, readback])
     }
 
     fn decode_frame(&self, raw: &[u8]) -> Result<Option<ProtocolEvent>, ProtocolError> {
         let pdu = Self::decode_pdu(raw)?;
+        if pdu.pdu_type == constants::GAIA_PDU_TYPE_ERROR {
+            return Ok(None);
+        }
         match (pdu.feature_id, pdu.command_id) {
+            // Firmware version response (`00 1D 01 05 <ASCII>`, e.g. `1.2.0` on Golden Ages 2).
+            (constants::GAIA_FEAT_BASIC, constants::GAIA_CMD_BASIC_GET_FIRMWARE_VERSION) => {
+                if pdu.payload.is_empty() {
+                    return Err(ProtocolError::PayloadLengthMismatch {
+                        declared: 1,
+                        actual: 0,
+                    });
+                }
+                Ok(Some(ProtocolEvent::FirmwareVersion(pdu.payload.to_vec())))
+            }
+            // Hardware PEQ read-back (`00 1D 0B 05 <39B|74B>`).
+            (constants::GAIA_FEAT_PEQ, constants::GAIA_CMD_PEQ_READ) => {
+                if pdu.payload.len() != constants::PEQ_PAYLOAD_LEN
+                    && pdu.payload.len() != constants::PEQ_10_PAYLOAD_LEN
+                {
+                    return Err(ProtocolError::PayloadLengthMismatch {
+                        declared: constants::PEQ_PAYLOAD_LEN,
+                        actual: pdu.payload.len(),
+                    });
+                }
+                Ok(Some(ProtocolEvent::PeqReadBack(pdu.payload.to_vec())))
+            }
+            (
+                constants::GAIA_FEAT_PEQ,
+                constants::GAIA_CMD_PEQ_WRITE | constants::GAIA_CMD_PEQ_ACTIVATE_CUSTOM_SLOT,
+            ) => Ok(Some(ProtocolEvent::Acknowledged)),
             // Battery response: pairs of [battery_id, percent].
             (constants::GAIA_FEAT_BATTERY, constants::GAIA_CMD_BATTERY_GET_LEVELS) => {
                 if pdu.payload.is_empty() || pdu.payload.len() % 2 != 0 {
@@ -1017,7 +1106,29 @@ impl ProtocolCodec for GaiaV3BleCodec {
                 let level = GainLevel::from_st2_wire_byte(gain_byte)?;
                 Ok(Some(ProtocolEvent::GainLevel(level)))
             }
-            (constants::GAIA_FEAT_GAIN, constants::GAIA_CMD_GAIN_SET) => Ok(None),
+            (constants::GAIA_FEAT_GAIN, constants::GAIA_CMD_GAIN_SET) => {
+                Ok(Some(ProtocolEvent::Acknowledged))
+            }
+            // Multipoint (Handset Service `0x14`: `00 1D 29 01 <00|01>` / `00 1D 29 02`).
+            (constants::GAIA_FEAT_MULTIPOINT, constants::GAIA_CMD_MULTIPOINT_GET) => {
+                let Some(&state) = pdu.payload.first() else {
+                    return Err(ProtocolError::PayloadLengthMismatch {
+                        declared: 1,
+                        actual: 0,
+                    });
+                };
+                match state {
+                    constants::ST2_RF_MULTIPOINT_OFF => Ok(Some(ProtocolEvent::Multipoint(false))),
+                    constants::ST2_RF_MULTIPOINT_ON => Ok(Some(ProtocolEvent::Multipoint(true))),
+                    other => Err(ProtocolError::UnknownWireValue {
+                        field: field::ST2_RF_MULTIPOINT_VALUE,
+                        value: other,
+                    }),
+                }
+            }
+            (constants::GAIA_FEAT_MULTIPOINT, constants::GAIA_CMD_MULTIPOINT_SET) => {
+                Ok(Some(ProtocolEvent::Acknowledged))
+            }
             _ => Ok(None),
         }
     }

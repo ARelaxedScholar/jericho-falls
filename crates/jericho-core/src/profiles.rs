@@ -36,7 +36,7 @@ pub enum DeviceProfile {
     /// It must only be chosen by an explicit user/platform selection; a generic
     /// SPP UUID or an advertised name is not sufficient to identify the model.
     SpaceTravel2Rfcomm,
-    /// Golden Ages 2 — BLE GATT, GAIA V3 (`00001100-...`) + Bluetrum `9ECA0000`.
+    /// Golden Ages 2 (`fw 1.2.0`) — BLE GATT, Qualcomm GAIA V3 (`00001100-...`), 5-band PEQ.
     GoldenAges2,
     /// Moondrop Pudding (`MD-TWS-056`) — Classic SPP/RFCOMM, GAIA V4 ANC V2.
     Pudding,
@@ -96,19 +96,21 @@ impl DeviceProfile {
     /// Hardware PEQ band cap.
     ///
     /// - Space Travel Gen 1, Space Travel 2 Classic SPP/RFCOMM (`fw 1.6.0`),
-    ///   and Moondrop Edge (`fw 1.4.0`): 5 bands (39-byte block, header `00 04`).
+    ///   Golden Ages 2 BLE GATT (`fw 1.2.0`), and Moondrop Edge (`fw 1.4.0`):
+    ///   5 bands (39-byte block, header `00 04`).
     /// - Moondrop Pudding (`fw 3.5.6`): 10 bands (74-byte block, header `00 09`),
     ///   hardware-verified via Lightspeed Auto-Mapper `PEQ_0_9` (`0A 05 00 09` ->
     ///   74-byte `0B 05 00 09` reply).
-    /// - BLE GATT packing on `9ECA0000` / Golden Ages 2 remains `[VERIFY]`, hence `None`.
+    /// - BLE GATT packing on `9ECA0000` (`SpaceTravel2`) remains `[VERIFY]`, hence `None`.
     #[must_use]
     pub const fn peq_band_count(self) -> Option<u8> {
         match self {
-            Self::SpaceTravel1 | Self::SpaceTravel2Rfcomm | Self::Edge => {
-                Some(constants::PEQ_BAND_COUNT)
-            }
+            Self::SpaceTravel1
+            | Self::SpaceTravel2Rfcomm
+            | Self::GoldenAges2
+            | Self::Edge => Some(constants::PEQ_BAND_COUNT),
             Self::Pudding => Some(constants::PEQ_10_BAND_COUNT),
-            Self::SpaceTravel2 | Self::GoldenAges2 => None,
+            Self::SpaceTravel2 => None,
         }
     }
 

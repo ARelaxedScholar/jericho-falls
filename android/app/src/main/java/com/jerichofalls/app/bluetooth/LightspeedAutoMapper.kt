@@ -155,6 +155,7 @@ object LightspeedAutoMapper {
                 ReadOnlyProbe("MULTIPOINT", gaiaBleFrame(0x28, 0x01)),
                 ReadOnlyProbe("PEQ_0_4", gaiaBleFrame(0x0A, 0x05, byteArrayOf(0x00, 0x04))),
                 ReadOnlyProbe("PEQ_5_9", gaiaBleFrame(0x0A, 0x05, byteArrayOf(0x05, 0x09))),
+                ReadOnlyProbe("PEQ_0_9", gaiaBleFrame(0x0A, 0x05, byteArrayOf(0x00, 0x09))),
             )
         } else {
             rfcommProbes()

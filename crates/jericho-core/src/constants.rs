@@ -348,6 +348,7 @@ pub const GAIA_PDU_TYPE_ERROR: u8 = 3;
 /// GAIA V3/V4 feature IDs — §2B.2 `[VERIFIED]`.
 pub const GAIA_FEAT_BASIC: u8 = 0x00;
 pub const GAIA_FEAT_ANC_V1: u8 = 0x02;
+pub const GAIA_FEAT_PEQ: u8 = 0x05;
 pub const GAIA_FEAT_AUDIO_CURATION: u8 = 0x08;
 pub const GAIA_FEAT_BATTERY: u8 = 0x0D;
 pub const GAIA_FEAT_GAIN: u8 = 0x0F;
@@ -357,6 +358,7 @@ pub const GAIA_FEAT_ANC_V2: u8 = 0x20;
 
 /// GAIA V3/V4 command IDs — §2B.2 `[VERIFIED]`.
 pub const GAIA_CMD_BASIC_GET_SUPPORTED_FEATURES: u8 = 1;
+pub const GAIA_CMD_BASIC_GET_FIRMWARE_VERSION: u8 = 5;
 pub const GAIA_CMD_ANC_V1_GET_STATE: u8 = 1;
 pub const GAIA_CMD_ANC_V1_SET_STATE: u8 = 2;
 pub const GAIA_CMD_AC_GET_CURRENT_MODE: u8 = 3;
@@ -368,6 +370,8 @@ pub const GAIA_CMD_GAIN_GET: u8 = 1;
 pub const GAIA_CMD_GAIN_SET: u8 = 2;
 pub const GAIA_CMD_LED_GET: u8 = 1;
 pub const GAIA_CMD_LED_SET: u8 = 2;
+pub const GAIA_CMD_MULTIPOINT_GET: u8 = 1;
+pub const GAIA_CMD_MULTIPOINT_SET: u8 = 2;
 
 /// GAIA battery component IDs — §2B.2 `[VERIFIED]`.
 pub const GAIA_BATTERY_ID_LEFT: u8 = 1;

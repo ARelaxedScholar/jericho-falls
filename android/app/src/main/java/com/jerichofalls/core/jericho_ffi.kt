@@ -769,6 +769,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_jericho_ffi_checksum_method_devicesession_encode_apply_composite_eq(
     ): Int
+    external fun uniffi_jericho_ffi_checksum_method_devicesession_encode_query_anc_mode(
+    ): Int
     external fun uniffi_jericho_ffi_checksum_method_devicesession_encode_query_battery(
     ): Int
     external fun uniffi_jericho_ffi_checksum_method_devicesession_encode_query_firmware(
@@ -851,6 +853,8 @@ internal object UniffiLib {
     external fun uniffi_jericho_ffi_fn_method_devicesession_decode_and_apply_frame(`ptr`: Long,`raw`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_jericho_ffi_fn_method_devicesession_encode_apply_composite_eq(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_jericho_ffi_fn_method_devicesession_encode_query_anc_mode(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_jericho_ffi_fn_method_devicesession_encode_query_battery(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
@@ -1089,6 +1093,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_jericho_ffi_checksum_method_devicesession_encode_apply_composite_eq() and 0xFFFF) != 25910) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_jericho_ffi_checksum_method_devicesession_encode_query_anc_mode() and 0xFFFF) != 56155) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_jericho_ffi_checksum_method_devicesession_encode_query_battery() and 0xFFFF) != 16268) {
@@ -1644,6 +1651,11 @@ public interface DeviceSessionInterface {
     fun `encodeApplyCompositeEq`(): FfiApplyEqPackets
     
     /**
+     * Encode an ANC mode read frame for profiles with verified ANC read-back (`GoldenAges2`, `Pudding`).
+     */
+    fun `encodeQueryAncMode`(): kotlin.ByteArray
+    
+    /**
      * Encode a battery query frame for this session's active device profile.
      */
     fun `encodeQueryBattery`(): kotlin.ByteArray
@@ -1951,6 +1963,23 @@ open class DeviceSession: Disposable, AutoCloseable, DeviceSessionInterface
     callWithHandle {
     uniffiRustCallWithError(JerichoException) { _status ->
     UniffiLib.uniffi_jericho_ffi_fn_method_devicesession_encode_apply_composite_eq(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Encode an ANC mode read frame for profiles with verified ANC read-back (`GoldenAges2`, `Pudding`).
+     */
+    @Throws(JerichoException::class)override fun `encodeQueryAncMode`(): kotlin.ByteArray {
+            return FfiConverterByteArray.lift(
+    callWithHandle {
+    uniffiRustCallWithError(JerichoException) { _status ->
+    UniffiLib.uniffi_jericho_ffi_fn_method_devicesession_encode_query_anc_mode(
         it,
         _status)
 }
