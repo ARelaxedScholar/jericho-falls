@@ -72,6 +72,24 @@
 | **Hardware PEQ** | 5 bands (`39` bytes, header `00 04`); `PEQ_0_4`, `PEQ_5_9`, and `PEQ_0_9` all return `0B 05 00 04 ...` | `[VERIFIED]` |
 | **Codec Target** | `SpaceTravel2RfcommCodec` (`space_travel_2_rfcomm`) | `[VERIFIED]` |
 
+### 1.7 Moondrop EVO 2 (`fw 1.2.0`, Issue #14) — Classic SPP/RFCOMM
+*Capture credit: `@fishyPo0p` (OnePlus CPH2747, Android 17 / SDK 37, Lightspeed Auto-Mapper).*
+
+| Field | Value | Status |
+| :--- | :--- | :--- |
+| **Model ID** | `moondrop_evo_2` *(not yet added to `DeviceProfile`)* | `[VERIFY]` |
+| **Primary Transport** | Classic Bluetooth RFCOMM / SPP (`secure-spp`, requested channel `1`) | `[VERIFIED]` |
+| **SDP UUIDs** | `00001101` (SPP), `0000110B` (A2DP Sink), `0000110E` (AVRCP), `0000111E` (HFP) | `[VERIFIED]` |
+| **Firmware Observed** | `1.2.0` (`FF 04 00 05 00 1D 01 05 31 2E 32 2E 30`) | `[VERIFIED]` |
+| **BASIC Features (`00 01`)** | 23-byte reply `01 01`: `has_more=0`, pairs `03:1, 05:1, 16:1, 06:2, 00:2, 0F:1, 10:1, 14:1, 15:1, 0D:1, 0E:1` *(RFCOMM decoder returns `UnknownCommand`)* | `[VERIFIED]` raw / `[VERIFY]` decoder |
+| **Battery** | `1B 01 01 28 02 32` (`L = 40%`, `R = 50%`, no case byte in `BATTERY_LR` or `BATTERY_LRC`) | `[VERIFIED]` |
+| **Gain / Multipoint** | Gain `1E 01` -> `1F 01 01` (`Medium`); Multipoint `28 01` -> `29 01 00` (`Off`) | `[VERIFIED]` |
+| **Multipoint Policy (`28 03`)** | `29 03 04` *(mode labels open; RFCOMM decoder returns `UnknownCommand`)* | `[VERIFY]` |
+| **Auxiliary Toggle/Slider (`1C 01`)** | `1D 01 01 32 00` *(feature label open; RFCOMM decoder returns `UnknownCommand`)* | `[VERIFY]` |
+| **ANC / LED Probes** | No reply: `ANC_V1`, `ANC_AC`, `ANC_CYCLE`, `ANC_V2`, `LED` | `[VERIFIED]` observed |
+| **Hardware PEQ** | **10 bands (`74` bytes, header `00 09`)**; `PEQ_0_4`, `PEQ_5_9`, and `PEQ_0_9` all return the same 74-byte `0B 05 00 09 FF 76 <10 × 7B>` block | `[VERIFIED]` read-back / `[VERIFY]` write path |
+| **Codec Target** | `SpaceTravel2RfcommCodec` (`space_travel_2_rfcomm`) | `[VERIFIED]` |
+
 > **Classic variant of the same hardware:** the BT8932F-based Space Travel 2 also
 > exposes a Classic SPP/RFCOMM control path. It is a **separate profile and
 > codec** (`SpaceTravel2RfcommCodec`, §2A), selected explicitly by the user or
@@ -380,6 +398,7 @@ Total = 4 + (5 * 7) = 39 bytes
 - **Space Travel Gen 1, Space Travel 2 (`fw 1.6.0`), & Moondrop Edge (`fw 1.4.0`, Lightspeed Auto-Mapper capture):** 5 bands (`39` bytes, header `00 04`). On Moondrop Edge, `PEQ_0_4`, `PEQ_5_9`, and `PEQ_0_9` all return the same 39-byte `0B 05 00 04 ...` block.
 - **Moondrop Golden Ages 2 (`fw 1.2.0`, Lightspeed Auto-Mapper BLE GATT capture):** **5 bands (`39` bytes, header `00 04`)** over Qualcomm GAIA BLE `00001100-d102-11e1-9b23-00025b00a5a5` (negotiated `mtu = 103`). Both `PEQ_0_4` (`00 1D 0A 05 00 04`) and `PEQ_5_9` (`00 1D 0A 05 05 09`) return the 43-byte `00 1D 0B 05 00 04 00 00 <5 × 7B>` reply (`30 / 250 / 1000 / 4000 / 10000 Hz`, `Q 0.71` / `0x0B5C`, `Peaking`, `0.0 dB`). `DeviceProfile::GoldenAges2.peq_band_count()` is `Some(5)` and writes `00 1D 0A 03 3F` -> `00 1D 0A 06 <39B>` -> `00 1D 0A 05 00 04`.
 - **Moondrop Pudding (`fw 3.5.6`, Lightspeed Auto-Mapper capture):** **10 bands (`74` bytes, header `00 09`)** hardware-verified via `PEQ_0_4` (`0A 05 00 04` -> 39B), `PEQ_5_9` (`0A 05 05 09` -> 39B), and `PEQ_0_9` (`0A 05 00 09` -> 74B `0B 05 00 09 FD 8B <10 × 7B>`). `DeviceProfile::Pudding.peq_band_count()` is `Some(10)` and writes the 3-step sequence `0A 03 3F` -> `0A 06 <74B: 00 09 ...>` -> `0A 05 00 09`.
+- **Moondrop EVO 2 (`fw 1.2.0`, Issue #14, Lightspeed Auto-Mapper capture):** **10 bands (`74` bytes, header `00 09`)** over Classic SPP/RFCOMM (`secure-spp`, channel `1`). Unlike Pudding, `PEQ_0_4` (`0A 05 00 04`), `PEQ_5_9` (`0A 05 05 09`), and `PEQ_0_9` (`0A 05 00 09`) all return the full 74-byte `0B 05 00 09 FF 76 <10 × 7B>` block (`preamp -2.30 dB`, bands `28 / 170 / 200 / 730 / 1100 / 2600 / 4500 / 7400 / 7694 / 8000 Hz`). Write pipeline (`0A 03 3F` -> `0A 06 <74B>` -> `0A 05 00 09`) is not yet hardware-captured on EVO 2 (`[VERIFY]`).
 - External notes: `FxxkMoondrop/ADAPTATION.md` documents a 9ECA per-point PEQ API (`GET_PEQ_CONFIG` / `GET_PEQ_POINT` / `SET_PEQ_POINT` / `COMMIT_PEQ`) without a band count and marks that client unverified on hardware (`SpaceTravel2` BLE remains `None` / fail-closed).
 
 ---
@@ -493,6 +512,20 @@ Once captured from real hardware, paste raw space-separated uppercase hex frames
 - **PING Command TX (`seq=1`):** `A5 01 01 7F 01 00`
 - **GET_FW_VERSION Command TX (`seq=2`):** `A5 01 01 04 02 00`
 - **GET_AUDIO_SOURCE Response RX (`seq=3`, Bluetooth=`0x00`):** `A5 01 02 01 03 01 00`
+
+### Vector 8: Moondrop EVO 2 Classic SPP/RFCOMM (`fw 1.2.0`, Issue #14)
+- **Status:** `[VERIFIED]` read-only probe capture (`@fishyPo0p`, OnePlus CPH2747, Android 17 / SDK 37, `secure-spp` channel `1`). Write commands, `DeviceProfile::Evo2`, `BASIC_FEATURES` (`01 01`), `MP_POLICY` (`29 03`), and `AUX_1C` (`1D 01`) decoding remain `[VERIFY]`.
+- **BASIC_FEATURES TX / RX (23 bytes):** `FF 04 00 00 00 1D 00 01` -> `FF 04 00 17 00 1D 01 01 00 03 01 05 01 16 01 06 02 00 02 0F 01 10 01 14 01 15 01 0D 01 0E 01`
+- **FIRMWARE TX / RX (`1.2.0`):** `FF 04 00 00 00 1D 00 05` -> `FF 04 00 05 00 1D 01 05 31 2E 32 2E 30`
+- **BATTERY_LR TX / RX (`L=40%`, `R=50%`):** `FF 04 00 02 00 1D 1A 01 01 02` -> `FF 04 00 04 00 1D 1B 01 01 28 02 32`
+- **BATTERY_LRC TX / RX (no case byte returned):** `FF 04 00 03 00 1D 1A 01 01 02 03` -> `FF 04 00 04 00 1D 1B 01 01 28 02 32`
+- **GAIN TX / RX (`Medium = 01`):** `FF 04 00 00 00 1D 1E 01` -> `FF 04 00 01 00 1D 1F 01 01`
+- **MULTIPOINT TX / RX (`Off = 00`):** `FF 04 00 00 00 1D 28 01` -> `FF 04 00 01 00 1D 29 01 00`
+- **MP_POLICY TX / RX (`04`, label open):** `FF 04 00 00 00 1D 28 03` -> `FF 04 00 01 00 1D 29 03 04`
+- **AUX_1C TX / RX (`01 32 00`, label open):** `FF 04 00 00 00 1D 1C 01` -> `FF 04 00 03 00 1D 1D 01 01 32 00`
+- **10-Band PEQ Read TX (`PEQ_0_4`, `PEQ_5_9`, `PEQ_0_9`):** `FF 04 00 02 00 1D 0A 05 00 04`, `FF 04 00 02 00 1D 0A 05 05 09`, `FF 04 00 02 00 1D 0A 05 00 09`
+- **10-Band PEQ Read RX (identical 74-byte block for all 3 queries):** `FF 04 00 4A 00 1D 0B 05 00 09 FF 76 00 1C 0C CC 00 00 8A 00 AA 09 99 00 FF 64 00 C8 10 00 00 FF E2 02 DA 0C CC 00 00 3C 04 4C 14 CC 00 00 1E 0A 28 1B 33 00 FF 94 11 94 1E 66 00 FF E2 1C E8 2C CC 00 FF 40 1E 0E 0B 4F 00 00 00 1F 40 0B 4F 00 00 00`
+- **No reply:** `ANC_V1`, `ANC_AC`, `ANC_CYCLE`, `ANC_V2`, `LED`
 
 ---
 
