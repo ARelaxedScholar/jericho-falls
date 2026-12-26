@@ -2195,6 +2195,130 @@ fn golden_ages_2_ble_gatt_live_probe_golden_vectors() {
     assert_eq!(spaced_hex(&frames[2]), "00 1D 0A 05 00 04");
 }
 
+#[test]
+fn moondrop_evo_2_rfcomm_issue_14_vectors() {
+    let codec = st2_rf();
+
+    // Issue #14: Live MOONDROP EVO 2 (fw 1.2.0, OnePlus CPH2747, Android 17 / SDK 37)
+    // Classic RFCOMM secure-spp channel 1 Lightspeed Auto-Mapper probe (@fishyPo0p).
+    assert_eq!(
+        codec
+            .decode_frame(&hex("FF 04 00 05 00 1D 01 05 31 2E 32 2E 30"))
+            .expect("valid EVO 2 firmware reply"),
+        Some(ProtocolEvent::FirmwareVersion(b"1.2.0".to_vec()))
+    );
+
+    // BATTERY_LR and BATTERY_LRC both return 4 bytes (`01 28 02 32` -> L 40%, R 50%, no case).
+    let expected_battery = Some(ProtocolEvent::Battery(BatterySnapshot {
+        left: BudBattery::Percentage(40),
+        right: BudBattery::Percentage(50),
+        case: None,
+    }));
+    assert_eq!(
+        codec
+            .decode_frame(&hex("FF 04 00 04 00 1D 1B 01 01 28 02 32"))
+            .expect("valid EVO 2 battery reply"),
+        expected_battery
+    );
+
+    // Gain (`01` = Medium) and Multipoint (`00` = Off).
+    assert_eq!(
+        codec
+            .decode_frame(&hex("FF 04 00 01 00 1D 1F 01 01"))
+            .expect("valid EVO 2 gain reply"),
+        Some(ProtocolEvent::GainLevel(GainLevel::Medium))
+    );
+    assert_eq!(
+        codec
+            .decode_frame(&hex("FF 04 00 01 00 1D 29 01 00"))
+            .expect("valid EVO 2 multipoint reply"),
+        Some(ProtocolEvent::Multipoint(false))
+    );
+
+    // Observed frames currently unimplemented in `SpaceTravel2RfcommCodec` fail closed
+    // with `UnknownCommand` rather than mis-decoding or panicking.
+    assert_eq!(
+        codec.decode_frame(&hex(
+            "FF 04 00 17 00 1D 01 01 \
+             00 03 01 05 01 16 01 06 02 00 02 0F 01 10 01 14 01 15 01 0D 01 0E 01"
+        )),
+        Err(ProtocolError::UnknownCommand {
+            feature: 0x01,
+            command: 0x01,
+        })
+    );
+    assert_eq!(
+        codec.decode_frame(&hex("FF 04 00 01 00 1D 29 03 04")),
+        Err(ProtocolError::UnknownCommand {
+            feature: 0x29,
+            command: 0x03,
+        })
+    );
+    assert_eq!(
+        codec.decode_frame(&hex("FF 04 00 03 00 1D 1D 01 01 32 00")),
+        Err(ProtocolError::UnknownCommand {
+            feature: 0x1D,
+            command: 0x01,
+        })
+    );
+
+    // PEQ_0_4, PEQ_5_9, and PEQ_0_9 all return the identical 74-byte 10-band block (`00 09`).
+    let rx_74 = hex(
+        "FF 04 00 4A 00 1D 0B 05 \
+         00 09 FF 76 \
+         00 1C 0C CC 00 00 8A \
+         00 AA 09 99 00 FF 64 \
+         00 C8 10 00 00 FF E2 \
+         02 DA 0C CC 00 00 3C \
+         04 4C 14 CC 00 00 1E \
+         0A 28 1B 33 00 FF 94 \
+         11 94 1E 66 00 FF E2 \
+         1C E8 2C CC 00 FF 40 \
+         1E 0E 0B 4F 00 00 00 \
+         1F 40 0B 4F 00 00 00",
+    );
+    let decoded_peq = codec
+        .decode_frame(&rx_74)
+        .expect("valid EVO 2 74B 10-band PEQ reply");
+    let Some(ProtocolEvent::PeqReadBack(payload)) = decoded_peq else {
+        panic!("expected PeqReadBack, got {decoded_peq:?}");
+    };
+    assert_eq!(payload.len(), constants::PEQ_10_PAYLOAD_LEN);
+
+    let profile = jericho_core::unpack_peq_74_bytes(&payload).expect("unpack 10-band EVO 2 PEQ");
+    assert_eq!(profile.bands.len(), 10);
+    assert!((profile.preamp_db - (-138.0 / 60.0)).abs() < 1e-3);
+
+    let expected_bands: [(u16, i16, u16); 10] = [
+        (28, 138, 0x0CCC),
+        (170, -156, 0x0999),
+        (200, -30, 0x1000),
+        (730, 60, 0x0CCC),
+        (1_100, 30, 0x14CC),
+        (2_600, -108, 0x1B33),
+        (4_500, -30, 0x1E66),
+        (7_400, -192, 0x2CCC),
+        (7_694, 0, 0x0B4F),
+        (8_000, 0, 0x0B4F),
+    ];
+    for (band, (freq_hz, gain_raw, q_raw)) in profile.bands.iter().zip(expected_bands) {
+        assert_eq!(band.filter_type, FilterType::Peaking);
+        assert_eq!(band.freq_hz, freq_hz);
+        assert!((band.gain_db - (f32::from(gain_raw) / 60.0)).abs() < 1e-3);
+        assert!((band.q - (f32::from(q_raw) / 4096.0)).abs() < 1e-3);
+    }
+
+    // Round-trip through the 10-band 74-byte encoder matches the captured payload verbatim.
+    let frames = codec
+        .encode_apply_peq_10_band(&profile)
+        .expect("encode EVO 2 10-band pipeline");
+    assert_eq!(frames.len(), 3);
+    assert_eq!(spaced_hex(&frames[0]), "FF 04 00 01 00 1D 0A 03 3F");
+    assert_eq!(frames[1].len(), 8 + 74);
+    assert_eq!(&frames[1][8..], payload.as_slice());
+    assert_eq!(spaced_hex(&frames[2]), "FF 04 00 02 00 1D 0A 05 00 09");
+}
+
 proptest! {
     #[test]
     fn anc_wire_bytes_round_trip(byte in any::<u8>()) {
