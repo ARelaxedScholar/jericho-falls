@@ -77,7 +77,7 @@
 
 | Field | Value | Status |
 | :--- | :--- | :--- |
-| **Model ID** | `moondrop_evo_2` *(not yet added to `DeviceProfile`)* | `[VERIFY]` |
+| **Model ID** | `moondrop_evo_2` (`DeviceProfile::Evo2`, 10-band hardware PEQ, no ANC hardware) | `[VERIFIED]` |
 | **Primary Transport** | Classic Bluetooth RFCOMM / SPP (`secure-spp`, requested channel `1`) | `[VERIFIED]` |
 | **SDP UUIDs** | `00001101` (SPP), `0000110B` (A2DP Sink), `0000110E` (AVRCP), `0000111E` (HFP) | `[VERIFIED]` |
 | **Firmware Observed** | `1.2.0` (`FF 04 00 05 00 1D 01 05 31 2E 32 2E 30`) | `[VERIFIED]` |

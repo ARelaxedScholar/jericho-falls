@@ -466,28 +466,30 @@ fun DashboardScreen(
                 modifier = Modifier.padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Text(
-                    text = formatSectionLabel("Noise Control", style),
-                    style = MaterialTheme.typography.labelMedium,
-                    fontFamily = style.readoutFontFamily,
-                    letterSpacing = 1.2.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                val ancModes = if (
-                    activeProfile == FfiDeviceProfile.GOLDEN_AGES2 ||
-                    activeProfile == FfiDeviceProfile.PUDDING
-                ) {
-                    FULL_ANC_MODES
-                } else {
-                    ST2_ANC_MODES
+                if (activeProfile != FfiDeviceProfile.EVO2) {
+                    Text(
+                        text = formatSectionLabel("Noise Control", style),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontFamily = style.readoutFontFamily,
+                        letterSpacing = 1.2.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    val ancModes = if (
+                        activeProfile == FfiDeviceProfile.GOLDEN_AGES2 ||
+                        activeProfile == FfiDeviceProfile.PUDDING
+                    ) {
+                        FULL_ANC_MODES
+                    } else {
+                        ST2_ANC_MODES
+                    }
+                    StudioSegmentedBar(
+                        items = ancModes,
+                        selected = currentAncMode,
+                        enabled = isConnected,
+                        labelOf = { ancLabel(it) },
+                        onSelect = onSetAnc,
+                    )
                 }
-                StudioSegmentedBar(
-                    items = ancModes,
-                    selected = currentAncMode,
-                    enabled = isConnected,
-                    labelOf = { ancLabel(it) },
-                    onSelect = onSetAnc,
-                )
                 Text(
                     text = formatSectionLabel("Hardware Gain", style),
                     style = MaterialTheme.typography.labelMedium,

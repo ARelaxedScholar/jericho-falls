@@ -2197,6 +2197,11 @@ fn golden_ages_2_ble_gatt_live_probe_golden_vectors() {
 
 #[test]
 fn moondrop_evo_2_rfcomm_issue_14_vectors() {
+    assert_eq!(DeviceProfile::Evo2.model_id(), constants::MODEL_ID_EVO_2);
+    assert_eq!(DeviceProfile::Evo2.peq_band_count(), Some(10));
+    assert_eq!(DeviceProfile::Evo2.transport(), Transport::ClassicRfcomm);
+    assert!(!DeviceProfile::Evo2.supports_anc());
+
     let codec = st2_rf();
 
     // Issue #14: Live MOONDROP EVO 2 (fw 1.2.0, OnePlus CPH2747, Android 17 / SDK 37)

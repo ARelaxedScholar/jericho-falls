@@ -979,6 +979,7 @@ private fun inferProfileFromDeviceName(name: String): FfiDeviceProfile {
     val lower = name.lowercase()
     return when {
         "pudding" in lower || "md-tws-056" in lower -> FfiDeviceProfile.PUDDING
+        Regex("""(?i)\bevo\s*2\b""").containsMatchIn(name) -> FfiDeviceProfile.EVO2
         Regex("""(?i)\bedge\b""").containsMatchIn(name) -> FfiDeviceProfile.EDGE
         "golden ages 2" in lower || "ga2" in lower || "梦回2" in lower -> FfiDeviceProfile.GOLDEN_AGES2
         else -> FfiDeviceProfile.SPACE_TRAVEL2_RFCOMM

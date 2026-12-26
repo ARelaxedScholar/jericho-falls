@@ -1092,7 +1092,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_jericho_ffi_checksum_method_devicesession_decode_and_apply_frame() and 0xFFFF) != 57341) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_jericho_ffi_checksum_method_devicesession_encode_apply_composite_eq() and 0xFFFF) != 25910) {
+    if ((lib.uniffi_jericho_ffi_checksum_method_devicesession_encode_apply_composite_eq() and 0xFFFF) != 42473) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_jericho_ffi_checksum_method_devicesession_encode_query_anc_mode() and 0xFFFF) != 56155) {
@@ -1646,7 +1646,7 @@ public interface DeviceSessionInterface {
     /**
      * Refit the 3-layer composite EQ to the device's verified hardware band cap,
      * advance the verified state machine, and encode the ordered 3-step wire
-     * frames (`0A 03 3F` -> `0A 06 <39 bytes>` -> `0A 05 00 04`).
+     * frames (`0A 03 3F` -> `0A 06 <39|74 bytes>` -> `0A 05 00 <04|09>`).
      */
     fun `encodeApplyCompositeEq`(): FfiApplyEqPackets
     
@@ -1956,7 +1956,7 @@ open class DeviceSession: Disposable, AutoCloseable, DeviceSessionInterface
     /**
      * Refit the 3-layer composite EQ to the device's verified hardware band cap,
      * advance the verified state machine, and encode the ordered 3-step wire
-     * frames (`0A 03 3F` -> `0A 06 <39 bytes>` -> `0A 05 00 04`).
+     * frames (`0A 03 3F` -> `0A 06 <39|74 bytes>` -> `0A 05 00 <04|09>`).
      */
     @Throws(JerichoException::class)override fun `encodeApplyCompositeEq`(): FfiApplyEqPackets {
             return FfiConverterTypeFfiApplyEqPackets.lift(
@@ -3185,7 +3185,8 @@ enum class FfiDeviceProfile {
     SPACE_TRAVEL2_RFCOMM,
     GOLDEN_AGES2,
     PUDDING,
-    EDGE;
+    EDGE,
+    EVO2;
 
     
 

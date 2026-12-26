@@ -41,6 +41,7 @@ Jericho Falls replaces bloated, account-walled vendor apps with a formally verif
 | **Moondrop Space Travel 2** (`fw 1.6.0`) | Classic SPP / RFCOMM | Battery (L/R), ANC (`Off`/`ANC`/`Transparency`), Gain (`High`/`Medium`/`Low`), Multipoint, Firmware | **5-band hardware PEQ** (`0A 03` / `0A 06` / `0A 05`) |
 | **Moondrop Golden Ages 2** (`fw 1.2.0`) | BLE GATT (GAIA V3) | Battery (L/R/Case), ANC (`Off`/`ANC`/`Wind`/`Transparency`), Gain, Multipoint, Firmware | **5-band hardware PEQ** (43-byte BLE `0A 03` / `0A 06` / `0A 05`) |
 | **Moondrop Pudding** (`MD-TWS-056`, `fw 3.5.6`) | Classic SPP / RFCOMM | Battery (L/R/Case), ANC V2, Gain, Indicator LED, Multipoint, Firmware | **Native 10-band hardware PEQ** (74-byte `00..09`) |
+| **Moondrop EVO 2** (IEM Earhook, `fw 1.2.0`) | Classic SPP / RFCOMM | Battery (L/R), Gain, Multipoint, Firmware (no ANC hardware) | **Native 10-band hardware PEQ** (74-byte `00..09`) |
 | **Moondrop Edge** (Over-Ear ANC, `fw 1.4.0`) | Classic SPP / RFCOMM | Single-channel Battery, ANC, Gain, Multipoint, Firmware | **5-band hardware PEQ** (39-byte `00..04`) |
 | **Moondrop Block** (`MD-TWS-030`) & audio-only models | A2DP (no control protocol) | Software DSP over A2DP | **10-band Android Software PEQ**, AutoEq, Ear Calibration, L/R Balance |
 
@@ -75,7 +76,7 @@ You can help unlock it in 5 minutes without writing code using the in-app **Ligh
   - **Layer 0 (Ear Calibration):** Optional ~60-second A2DP listening quiz synthesizing a personal correction profile and software L/R balance trim without mutating your taste EQ.
   - **Layer 1 (Taste / AutoEq):** Full AutoEq and Equalizer APO `.txt` import/export (including Peaking `PK` and Low/High Shelf `LSC`/`LSQ`/`HSC`/`HSQ` filters), iterative deltas, and a bounded 32-step Undo stack.
   - **Layer 2 (Dynamic Loudness):** Deterministic ISO 226:2023 equal-loudness compensation for quiet listening levels.
-  - **Hardware Biquad Refitter:** Exact pass-through when your peaking bands fit the hardware (5 bands on Space Travel 2, Golden Ages 2, & Edge; 10 bands on Pudding), and sub-millisecond deterministic curve-refitting hard-clamped to `[-12.0 dB, +12.0 dB]` when compressing larger stacks.
+  - **Hardware Biquad Refitter:** Exact pass-through when your peaking bands fit the hardware (5 bands on Space Travel 2, Golden Ages 2, & Edge; 10 bands on Pudding & EVO 2), and sub-millisecond deterministic curve-refitting hard-clamped to `[-12.0 dB, +12.0 dB]` when compressing larger stacks.
 - **Accurate Telemetry & Controls:** Single-bud battery reporting (`"In Case"` / `"Offline"`, never fake `0%`), per-model ANC mode switching, hardware gain control, spatial audio (`30°` head-tracking default), Android Quick Settings Tile, Home Screen Widget, 14 themes, and a built-in **Protocol Lab** hex decoder + sanitized trace exporter.
 - **Native Desktop CLI (`jericho-cli`):** Direct Linux Classic Bluetooth RFCOMM transport with `status`, `anc`, `gain`, `eq`, and `sniff` commands.
 

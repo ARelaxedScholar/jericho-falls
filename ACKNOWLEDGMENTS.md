@@ -13,6 +13,7 @@ We gratefully acknowledge the upstream open-source reverse-engineering documenta
   - `@ziyadizuhir-png` (MOONDROP Pudding `MD-TWS-056` / `fw 3.5.6` live RFCOMM capture & native 10-band PEQ / 3-way battery verification, Issue #2)
   - `Rukariio` (MOONDROP EDGE `fw 1.4.0` live RFCOMM Lightspeed probe, single-channel over-ear battery & 5-band PEQ verification; MOONDROP Block `MD-TWS-030` probe confirming audio-only A2DP behavior)
   - `@cobaltty` (Moondrop Golden Ages 2 `fw 1.2.0` live BLE GATT Lightspeed probe, 5-band BLE PEQ, Multipoint, Firmware `1.2.0`, and AudioCuration ANC verification, Issue #12)
+  - `@fishyPo0p` (MOONDROP EVO 2 `fw 1.2.0` live RFCOMM Lightspeed probe, native 10-band PEQ, L/R battery, Gain, and Multipoint verification, Issue #14)
 - **Audio & Psychoacoustic Standards:**
   - ISO 226:2023 (*Acoustics: Normal equal-loudness-level contours*)
   - Robert Bristow-Johnson (*Audio EQ Cookbook* RBJ biquad filter equations)

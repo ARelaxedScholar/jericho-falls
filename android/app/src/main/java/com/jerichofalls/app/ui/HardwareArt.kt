@@ -43,6 +43,7 @@ import com.jerichofalls.core.computePeqResponseDb
  *
  * Adapts geometry to the active Moondrop model:
  * - `PUDDING`: ergonomic bean-shaped IEM housing
+ * - `EVO2`: over-ear Bluetooth earhook + 2-pin IEM housing
  * - `SPACE_TRAVEL2_RFCOMM` / `GOLDEN_AGES2`: Moondrop stem TWS silhouette
  */
 @Composable
@@ -94,6 +95,32 @@ fun EarbudIllustration(
                 drawPath(outer, color = fill)
                 drawPath(outer, color = outline, style = Stroke(width = 2.6f, join = StrokeJoin.Round))
                 drawPath(inner, color = accent, style = Stroke(width = 2.2f, join = StrokeJoin.Round))
+            } else if (profile == FfiDeviceProfile.EVO2) {
+                // Wireless Bluetooth earhook adapter + 2-pin IEM shell (MOONDROP EVO 2).
+                val hook = Path().apply {
+                    moveTo(w * 0.36f, h * 0.44f)
+                    cubicTo(w * 0.34f, h * 0.14f, w * 0.72f, h * 0.10f, w * 0.78f, h * 0.40f)
+                    cubicTo(w * 0.82f, h * 0.62f, w * 0.74f, h * 0.84f, w * 0.58f, h * 0.86f)
+                }
+                drawPath(
+                    hook,
+                    color = outline,
+                    style = Stroke(width = 4.2f, cap = StrokeCap.Round, join = StrokeJoin.Round),
+                )
+                drawPath(
+                    hook,
+                    color = accent,
+                    style = Stroke(width = 1.8f, cap = StrokeCap.Round, join = StrokeJoin.Round),
+                )
+                val shell = Path().apply {
+                    moveTo(w * 0.20f, h * 0.48f)
+                    cubicTo(w * 0.22f, h * 0.34f, w * 0.48f, h * 0.36f, w * 0.50f, h * 0.54f)
+                    cubicTo(w * 0.52f, h * 0.72f, w * 0.34f, h * 0.80f, w * 0.22f, h * 0.68f)
+                    close()
+                }
+                drawPath(shell, color = fill)
+                drawPath(shell, color = outline, style = Stroke(width = 2.4f, join = StrokeJoin.Round))
+                drawCircle(color = accent, radius = w * 0.05f, center = Offset(w * 0.35f, h * 0.56f))
             } else {
                 // Iconic Moondrop stem TWS silhouette (Space Travel 2 / Golden Ages 2).
                 val headLeft = w * 0.22f

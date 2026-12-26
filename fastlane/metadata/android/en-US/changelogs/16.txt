@@ -1,0 +1,3 @@
+- Add hardware-verified Moondrop EVO 2 (fw 1.2.0) support over Classic SPP/RFCOMM: native 10-band onboard PEQ (74-byte 00..09), L/R battery, Gain, Multipoint, and Firmware readout
+- Hide unsupported ANC controls on EVO 2 and add an over-ear Bluetooth earhook + 2-pin IEM silhouette
+- Credit @fishyPo0p (Issue #14) and merge EVO 2 protocol vector regression tests (PR #15)

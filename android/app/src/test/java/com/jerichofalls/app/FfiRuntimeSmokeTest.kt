@@ -75,6 +75,29 @@ class FfiRuntimeSmokeTest {
             com.jerichofalls.core.FfiBudBattery.Percentage(90u),
             edge.currentState().leftBattery,
         )
+
+        val evo2 = DeviceSession(FfiDeviceProfile.EVO2, 1u)
+        assertEquals(10u.toUByte(), evo2.currentState().peqBandCap)
+        assertTrue(evo2.encodeQueryBattery().isNotEmpty())
+        assertTrue(evo2.encodeQueryFirmware().isNotEmpty())
+        assertTrue(evo2.encodeQueryGain().isNotEmpty())
+        assertTrue(evo2.encodeQueryMultipoint().isNotEmpty())
+        evo2.step(FfiSessionInput.HandshakeVerified(FfiTransport.CLASSIC_RFCOMM))
+        val evo2Peq = evo2.encodeApplyCompositeEq()
+        assertEquals(3, evo2Peq.frames.size)
+        assertEquals(8 + 74, evo2Peq.frames[1].size)
+        val evo2BatteryFrame = byteArrayOf(
+            0xFF.toByte(), 0x04, 0x00, 0x04, 0x00, 0x1D, 0x1B, 0x01, 0x01, 0x28, 0x02, 0x32,
+        )
+        evo2.onFrameReceived(evo2BatteryFrame)
+        assertEquals(
+            com.jerichofalls.core.FfiBudBattery.Percentage(40u),
+            evo2.currentState().leftBattery,
+        )
+        assertEquals(
+            com.jerichofalls.core.FfiBudBattery.Percentage(50u),
+            evo2.currentState().rightBattery,
+        )
     }
 
     @Test

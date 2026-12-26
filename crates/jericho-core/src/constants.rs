@@ -28,6 +28,9 @@ pub const MODEL_ID_PUDDING: &str = "moondrop_pudding";
 /// Moondrop Edge (over-ear ANC headphones, `fw 1.4.0`) model id — §1.6 `[VERIFIED]`.
 pub const MODEL_ID_EDGE: &str = "moondrop_edge";
 
+/// Moondrop EVO 2 (wireless IEM earhook adapter, `fw 1.2.0`) model id — §1.7 `[VERIFIED]`.
+pub const MODEL_ID_EVO_2: &str = "moondrop_evo_2";
+
 /// Bluetrum `9ECA0000` full GATT service & characteristic UUIDs — §1.2 `[VERIFIED]`.
 pub const ECA_SERVICE_UUID: &str = "9eca0000-7f3a-4f32-9a38-a91b2c6e0100";
 pub const ECA_COMMAND_CHAR_UUID: &str = "9eca0001-7f3a-4f32-9a38-a91b2c6e0100";
