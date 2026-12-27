@@ -753,8 +753,6 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_jericho_ffi_checksum_func_parse_autoeq_txt(
     ): Int
-    external fun uniffi_jericho_ffi_checksum_func_parse_response_curve(
-    ): Int
     external fun uniffi_jericho_ffi_checksum_func_route_from_fingerprint(
     ): Int
     external fun uniffi_jericho_ffi_checksum_func_route_voice_utterance(
@@ -910,7 +908,7 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_jericho_ffi_fn_func_encrypt_vault_snapshot_json(`masterKeyBytes`: RustBuffer.ByValue,`nonceBytes`: RustBuffer.ByValue,`snapshotJson`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
-    external fun uniffi_jericho_ffi_fn_func_fit_autoeq_target(`measurement`: RustBuffer.ByValue,`target`: RustBuffer.ByValue,`bands`: Byte,uniffi_out_err: Pointer,
+    external fun uniffi_jericho_ffi_fn_func_fit_autoeq_target(`measurement`: RustBuffer.ByValue,`target`: RustBuffer.ByValue,`bands`: Byte,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_jericho_ffi_fn_func_fit_composite_to_hardware_bands(`virtualLayers`: RustBuffer.ByValue,`maxHardwareBands`: Byte,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
@@ -919,8 +917,6 @@ internal object UniffiLib {
     external fun uniffi_jericho_ffi_fn_func_merge_vault_snapshots_json(`localJson`: RustBuffer.ByValue,`remoteJson`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_jericho_ffi_fn_func_parse_autoeq_txt(`rawText`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
-    ): RustBuffer.ByValue
-    external fun uniffi_jericho_ffi_fn_func_parse_response_curve(`text`: RustBuffer.ByValue,uniffi_out_err: Pointer,
     ): RustBuffer.ByValue
     external fun uniffi_jericho_ffi_fn_func_route_from_fingerprint(`fingerprint`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
@@ -1064,7 +1060,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_jericho_ffi_checksum_func_encrypt_vault_snapshot_json() and 0xFFFF) != 19595) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_jericho_ffi_checksum_func_fit_autoeq_target() and 0xFFFF) != 58324) {
+    if ((lib.uniffi_jericho_ffi_checksum_func_fit_autoeq_target() and 0xFFFF) != 62835) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_jericho_ffi_checksum_func_fit_composite_to_hardware_bands() and 0xFFFF) != 10522) {
@@ -1077,9 +1073,6 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_jericho_ffi_checksum_func_parse_autoeq_txt() and 0xFFFF) != 35576) {
-        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
-    }
-    if ((lib.uniffi_jericho_ffi_checksum_func_parse_response_curve() and 0xFFFF) != 61461) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_jericho_ffi_checksum_func_route_from_fingerprint() and 0xFFFF) != 46336) {
@@ -3014,21 +3007,21 @@ public object FfiConverterTypeFfiSessionState: FfiConverterRustBuffer<FfiSession
 
 
 /**
- * Preview of a measurement-to-target fit. No session or transport is involved.
+ * An EQ that moves a measurement towards a target, and the RMS error in dB.
  */
 data class FfiTargetFit (
     var `profile`: FfiPeqProfile
-    ,
+    , 
     var `beforeDb`: kotlin.Double
-    ,
+    , 
     var `afterDb`: kotlin.Double
-
+    
 ){
+    
 
+    
 
-
-
-
+    
     companion object
 }
 
@@ -5039,21 +5032,21 @@ public object FfiConverterSequenceTypeFfiSessionEffect: FfiConverterRustBuffer<L
     
 
         /**
-         * Both input grids must come from `parse_response_curve`.
+         * Fit peaking cuts between two frequency responses given as Hz/dB text.
          */
-    @Throws(JerichoException::class) fun `fitAutoeqTarget`(`measurement`: List<kotlin.Double>, `target`: List<kotlin.Double>, `bands`: kotlin.UByte): FfiTargetFit {
+    @Throws(JerichoException::class) fun `fitAutoeqTarget`(`measurement`: kotlin.String, `target`: kotlin.String, `bands`: kotlin.UByte): FfiTargetFit {
             return FfiConverterTypeFfiTargetFit.lift(
     uniffiRustCallWithError(JerichoException) { _status ->
     UniffiLib.uniffi_jericho_ffi_fn_func_fit_autoeq_target(
-
-
-        FfiConverterSequenceDouble.lower(`measurement`),
-        FfiConverterSequenceDouble.lower(`target`),
+    
+        
+        FfiConverterString.lower(`measurement`),
+        FfiConverterString.lower(`target`),
         FfiConverterUByte.lower(`bands`),_status)
 }
     )
     }
-
+    
 
         /**
          * Fit N virtual PEQ layers onto at most `max_hardware_bands` peaking filters.
@@ -5114,21 +5107,6 @@ public object FfiConverterSequenceTypeFfiSessionEffect: FfiConverterRustBuffer<L
     )
     }
     
-
-        /**
-         * Validate a two-column response and sample it on the AutoEq analysis grid.
-         */
-    @Throws(JerichoException::class) fun `parseResponseCurve`(`text`: kotlin.String): List<kotlin.Double> {
-            return FfiConverterSequenceDouble.lift(
-    uniffiRustCallWithError(JerichoException) { _status ->
-    UniffiLib.uniffi_jericho_ffi_fn_func_parse_response_curve(
-
-
-        FfiConverterString.lower(`text`),_status)
-}
-    )
-    }
-
 
         /**
          * Route a discovered service/SDP fingerprint to a [`FfiDeviceProfile`].

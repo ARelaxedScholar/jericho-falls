@@ -1110,17 +1110,7 @@ pub fn compute_peq_response_db(profile: FfiPeqProfile, frequencies_hz: Vec<f64>)
     jericho_core::compute_peq_response_db(&core_profile, &frequencies_hz)
 }
 
-/// Validate a two-column response and sample it on the AutoEq analysis grid.
-#[uniffi::export]
-pub fn parse_response_curve(text: String) -> Result<Vec<f64>, JerichoError> {
-    jericho_core::target::parse_response_curve(&text)
-        .map(Vec::from)
-        .map_err(|e| JerichoError::Parse {
-            detail: e.to_string(),
-        })
-}
-
-/// Preview of a measurement-to-target fit. No session or transport is involved.
+/// An EQ that moves a measurement towards a target, and the RMS error in dB.
 #[derive(Debug, uniffi::Record)]
 pub struct FfiTargetFit {
     pub profile: FfiPeqProfile,
@@ -1128,17 +1118,20 @@ pub struct FfiTargetFit {
     pub after_db: f64,
 }
 
-/// Both input grids must come from `parse_response_curve`.
+/// Fit peaking cuts between two frequency responses given as Hz/dB text.
 #[uniffi::export]
 pub fn fit_autoeq_target(
-    measurement: Vec<f64>,
-    target: Vec<f64>,
+    measurement: String,
+    target: String,
     bands: u8,
 ) -> Result<FfiTargetFit, JerichoError> {
-    let fit = jericho_core::target::fit_autoeq_target(&measurement, &target, bands)
-        .map_err(|e| JerichoError::Parse {
-            detail: e.to_string(),
-        })?;
+    let parse = |name, text: &str| {
+        jericho_core::target::parse_curve(text).ok_or_else(|| JerichoError::Parse {
+            detail: format!("{name} needs two columns (Hz, dB) from 20 Hz to 10 kHz"),
+        })
+    };
+    let (measurement, target) = (parse("Measurement", &measurement)?, parse("Target", &target)?);
+    let fit = jericho_core::target::fit_target(&measurement, &target, bands);
     Ok(FfiTargetFit {
         profile: fit.profile.into(),
         before_db: fit.before_db,

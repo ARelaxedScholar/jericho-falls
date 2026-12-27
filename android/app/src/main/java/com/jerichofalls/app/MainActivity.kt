@@ -878,6 +878,7 @@ private fun JerichoAppShell(
                     isAudioOnly = isAudioOnlyDevice,
                     softwareDspEnabled = softwareDspEnabled,
                     hardwareBandCount = sessionState.peqBandCap.toInt().coerceAtLeast(5),
+                    deviceName = activeDeviceName.takeIf { isConnected || isAudioOnlyDevice },
                     onPersistPeq = { profile ->
                         lastPeqProfile = profile
                         store.saveLastPeq(profile)

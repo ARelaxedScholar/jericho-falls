@@ -1,232 +1,137 @@
-//! Offline AutoEq matching of a measured frequency response to a target.
-//! Unlike a ParametricEQ.txt profile, neither input is a set of filters.
+//! Fit peaking cuts that move a measured frequency response towards a target.
 
-use crate::dsp::{GRID_POINTS, MIN_FREQ_HZ, biquad_coefficients, compute_peq_response_db};
-use crate::fit::{clamp_gain_deci_db, fitted_band_count};
+use crate::dsp::{GRID_POINTS, MIN_FREQ_HZ, biquad_coefficients};
+use crate::fit::{clamp_gain_deci_db, fit_center_frequencies, fitted_band_count};
 use crate::peq::{FilterType, PeqBand, PeqProfile};
-use thiserror::Error;
 
-// Don't try to invert the steep roll-off of an ear simulator above 10 kHz.
+/// Ear simulators are unreliable above this, so don't try to fix their roll-off.
 const HIGH_HZ: f64 = 10_000.0;
-const MAX_BYTES: usize = 256 * 1024;
+
 type Curve = [f64; GRID_POINTS];
 
-#[derive(Debug, Error, PartialEq)]
-pub enum CurveError {
-    #[error("File exceeds 256 KiB")]
-    TooLarge,
-    #[error("Line {0}: expected two columns (Hz and dB)")]
-    InvalidRow(usize),
-    #[error("Line {0}: frequencies must be positive and strictly increasing")]
-    Frequency(usize),
-    #[error("Line {0}: expected a finite level between -240 and 240 dB")]
-    Level(usize),
-    #[error("The curve must cover 20 Hz through 10 kHz")]
-    Coverage,
-    #[error("Invalid response grid")]
-    InvalidGrid,
-    #[error("Choose 5 or 10 bands")]
-    BandCount,
-}
-
-fn frequencies() -> Curve {
+fn grid() -> Curve {
     std::array::from_fn(|i| {
-        let t = i as f64 / (GRID_POINTS - 1) as f64;
-        MIN_FREQ_HZ * (HIGH_HZ / MIN_FREQ_HZ).powf(t)
+        MIN_FREQ_HZ * (HIGH_HZ / MIN_FREQ_HZ).powf(i as f64 / (GRID_POINTS - 1) as f64)
     })
 }
 
-/// Parse a two-column TXT/CSV response onto the same log grid for both inputs.
-/// Reject malformed rows, duplicates and gaps at either end rather than silently
-/// extrapolating. Extra samples outside the analysis range are allowed.
-pub fn parse_response_curve(text: &str) -> Result<Curve, CurveError> {
-    if text.len() > MAX_BYTES {
-        return Err(CurveError::TooLarge);
-    }
-    let mut previous: Option<(f64, f64)> = None;
-    let mut grid = frequencies();
-    let mut pending = grid.iter_mut().peekable();
-    let mut allow_header = true;
-    for (index, raw) in text.trim_start_matches('\u{feff}').lines().enumerate() {
-        let line = index + 1;
-        let row = raw.split('#').next().unwrap_or_default().trim();
-        if row.is_empty() || row.starts_with('*') {
+/// Read Hz and dB from the first two columns of each line, skipping lines that
+/// don't start with numbers. `None` unless the frequencies increase from 25 Hz
+/// or lower to at least 10 kHz.
+#[must_use]
+pub fn parse_curve(text: &str) -> Option<Curve> {
+    let mut points: Vec<(f64, f64)> = Vec::new();
+    for line in text.lines() {
+        let mut fields = line
+            .split(|c: char| c.is_whitespace() || matches!(c, ',' | ';'))
+            .filter(|field| !field.is_empty())
+            .map(str::parse::<f64>);
+        let (Some(Ok(hz)), Some(Ok(db))) = (fields.next(), fields.next()) else {
             continue;
-        }
-        let (hz, db) = if let Some((a, b)) = row.split_once([',', ';']) {
-            (a.trim(), b.trim())
-        } else {
-            let mut fields = row.split_whitespace();
-            match (fields.next(), fields.next(), fields.next()) {
-                (Some(a), Some(b), None) => (a, b),
-                _ => return Err(CurveError::InvalidRow(line)),
-            }
         };
-        let header = allow_header
-            && matches!(
-                hz.to_ascii_lowercase().as_str(),
-                "frequency" | "frequency (hz)" | "freq" | "hz"
-            )
-            && matches!(
-                db.to_ascii_lowercase().as_str(),
-                "db" | "spl" | "raw" | "spl (db)" | "level" | "target"
-            );
-        allow_header = false;
-        if header {
-            continue;
+        let x = hz.ln();
+        if !x.is_finite()
+            || !(-240.0..=240.0).contains(&db)
+            || points.last().is_some_and(|p| p.0 >= x)
+        {
+            return None;
         }
-        let hz: f64 = hz.parse().map_err(|_| CurveError::InvalidRow(line))?;
-        let db: f64 = db.parse().map_err(|_| CurveError::InvalidRow(line))?;
-        if !hz.is_finite() || hz <= 0.0 || previous.is_some_and(|(last, _)| hz <= last) {
-            return Err(CurveError::Frequency(line));
-        }
-        if !(-240.0..=240.0).contains(&db) {
-            return Err(CurveError::Level(line));
-        }
-        if let Some((last_hz, last_db)) = previous {
-            while let Some(sample) = pending.next_if(|f| **f <= hz) {
-                // ln can round adjacent, distinct frequencies to the same value.
-                let span = hz.ln() - last_hz.ln();
-                let fraction = if span == 0.0 {
-                    0.0
-                } else {
-                    (sample.ln() - last_hz.ln()) / span
-                };
-                *sample = (last_db + (db - last_db) * fraction).clamp(-240.0, 240.0);
-            }
-        } else if hz > MIN_FREQ_HZ {
-            return Err(CurveError::Coverage);
-        }
-        previous = Some((hz, db));
+        points.push((x, db));
     }
-    if pending.next().is_some() {
-        return Err(CurveError::Coverage);
+    if points.first()?.0 > 25_f64.ln() || points.last()?.0 < HIGH_HZ.ln() {
+        return None;
     }
-    Ok(grid)
+    let mut curve = grid();
+    for slot in &mut curve {
+        let x = slot.ln();
+        let next = points
+            .partition_point(|p| p.0 < x)
+            .clamp(1, points.len() - 1);
+        let (a, b) = (points.get(next - 1)?, points.get(next)?);
+        *slot = a.1 + (b.1 - a.1) * ((x - a.0) / (b.0 - a.0)).clamp(0.0, 1.0);
+    }
+    Some(curve)
 }
 
 #[derive(Debug)]
 pub struct TargetFit {
     pub profile: PeqProfile,
-    /// Level-matched RMS difference in dB over the analysis grid.
+    /// RMS difference from the target in dB, ignoring overall level.
     pub before_db: f64,
     pub after_db: f64,
 }
 
-fn center(values: &mut Curve) -> f64 {
-    let mean = values.iter().sum::<f64>() / GRID_POINTS as f64;
-    let mut sum = 0.0;
-    for v in values {
-        *v -= mean;
-        sum += *v * *v;
+fn add(a: &Curve, b: &Curve, scale: f64) -> Curve {
+    let mut sum = *a;
+    for (slot, value) in sum.iter_mut().zip(b) {
+        *slot += scale * value;
     }
-    (sum / GRID_POINTS as f64).sqrt()
+    sum
 }
 
-fn response(band: PeqBand, grid: &Curve) -> Curve {
-    let Some(coeff) = biquad_coefficients(
-        band.filter_type,
-        f64::from(band.freq_hz),
-        f64::from(band.gain_db),
-        f64::from(band.q),
-    ) else {
-        return [0.0; GRID_POINTS];
+fn dot(a: &Curve, b: &Curve) -> f64 {
+    a.iter().zip(b).map(|(x, y)| x * y).sum()
+}
+
+/// Remove the mean level and return the remaining RMS.
+fn center(curve: &mut Curve) -> f64 {
+    let mean = curve.iter().sum::<f64>() / GRID_POINTS as f64;
+    *curve = curve.map(|v| v - mean);
+    (dot(curve, curve) / GRID_POINTS as f64).sqrt()
+}
+
+fn response(band: &PeqBand, grid: &Curve) -> Curve {
+    let (hz, gain, q) = (band.freq_hz.into(), band.gain_db.into(), band.q.into());
+    biquad_coefficients(band.filter_type, hz, gain, q)
+        .map_or([0.0; GRID_POINTS], |c| grid.map(|hz| c.magnitude_db(hz)))
+}
+
+/// Matching pursuit: re-pick each band in turn until no change helps.
+#[must_use]
+pub fn fit_target(measured: &Curve, target: &Curve, bands: u8) -> TargetFit {
+    let grid = grid();
+    let mut residual = add(target, measured, -1.0);
+    let before_db = center(&mut residual);
+    let peak = residual.iter().copied().fold(0.0, f64::max);
+    residual = residual.map(|v| v - peak);
+
+    let cut = |freq_hz, q, gain_db| PeqBand {
+        filter_type: FilterType::Peaking,
+        freq_hz,
+        gain_db,
+        q,
     };
-    grid.map(|hz| coeff.magnitude_db(hz))
-}
-
-/// Fit five or ten shared, cuts-only bells. The starting reference is the peak
-/// of target minus measurement, not the absolute SPL of either recording.
-/// Re-estimate the constant level offset after each sweep. This path is only
-/// used on file import, not by the live composite/hardware refitter.
-pub fn fit_autoeq_target(
-    measurement: &[f64],
-    target: &[f64],
-    bands: u8,
-) -> Result<TargetFit, CurveError> {
-    if !matches!(bands, 5 | 10) {
-        return Err(CurveError::BandCount);
-    }
-    if measurement.len() != GRID_POINTS
-        || target.len() != GRID_POINTS
-        || !measurement
-            .iter()
-            .chain(target)
-            .all(|v| (-240.0..=240.0).contains(v))
-    {
-        return Err(CurveError::InvalidGrid);
-    }
-    let mut delta = [0.0; GRID_POINTS];
-    for ((slot, desired), actual) in delta.iter_mut().zip(target).zip(measurement) {
-        *slot = desired - actual;
-    }
-    let before_db = center(&mut delta);
-    let peak = delta.iter().copied().fold(0.0, f64::max);
-    let mut residual = delta.map(|v| (v - peak).max(-24.0));
-    let grid = frequencies();
-    let count = fitted_band_count(bands);
-    let mut fitted: Vec<_> = (0..count)
-        .map(|i| PeqBand {
-            filter_type: FilterType::Peaking,
-            freq_hz: (MIN_FREQ_HZ * (HIGH_HZ / MIN_FREQ_HZ).powf((i as f64 + 0.5) / count as f64))
-                .round() as u16,
-            q: 1.0,
-            gain_db: 0.0,
-        })
-        .collect();
-
-    // Project the residual onto unit cuts to shortlist a centre, Q and gain.
-    // The true RBJ response is not linear in gain: only accept an improvement
-    // evaluated with the actual quantized band, not the linear estimate.
     let mut candidates = Vec::new();
     for hz in grid {
         for q in [0.4, 0.55, 0.75, 1.0, 1.4, 2.0, 2.8, 4.0] {
-            let band = PeqBand {
-                filter_type: FilterType::Peaking,
-                freq_hz: hz.round() as u16,
-                gain_db: -1.0,
-                q,
-            };
-            let unit = response(band, &grid);
-            let norm = unit.iter().map(|v| v * v).sum::<f64>();
-            candidates.push((band, unit, norm));
+            let band = cut(hz.round() as u16, q, -1.0);
+            let shape = response(&band, &grid);
+            candidates.push((band, shape, dot(&shape, &shape)));
         }
     }
+    let mut fitted: Vec<_> = fit_center_frequencies(fitted_band_count(bands))
+        .into_iter()
+        .map(|hz| cut(hz, 1.0, 0.0))
+        .collect();
     for _ in 0..10 {
         let mut changed = false;
         for band in &mut fitted {
-            let mut remaining = residual;
-            for (slot, old) in remaining.iter_mut().zip(response(*band, &grid)) {
-                *slot += old;
-            }
-            let mut best = *band;
-            let mut improvement = 0.0;
-            for (candidate, unit, norm) in &candidates {
-                let dot: f64 = remaining.iter().zip(unit).map(|(r, u)| r * u).sum();
-                let gain = clamp_gain_deci_db((10.0 * dot / norm).round() as i32).max(0);
-                let cut = f64::from(gain) / 10.0;
-                let score = cut * (2.0 * dot - cut * norm);
-                if score > improvement {
-                    improvement = score;
-                    best = PeqBand {
-                        gain_db: -(cut as f32),
-                        ..*candidate
-                    };
+            let rest = add(&residual, &response(band, &grid), 1.0);
+            let mut best = (0.0, cut(band.freq_hz, 1.0, 0.0));
+            for (candidate, shape, norm) in &candidates {
+                let along = dot(&rest, shape);
+                let gain = clamp_gain_deci_db((10.0 * along / norm).round() as i32).max(0);
+                let gain = f64::from(gain) / 10.0;
+                let score = gain * (2.0 * along - gain * norm);
+                if score > best.0 {
+                    best = (score, cut(candidate.freq_hz, candidate.q, -gain as f32));
                 }
             }
-            if improvement == 0.0 {
-                best.gain_db = 0.0;
-            }
-            if best == *band {
-                continue;
-            }
-            for (slot, new) in remaining.iter_mut().zip(response(best, &grid)) {
-                *slot -= new;
-            }
-            let energy = |curve: &Curve| curve.iter().map(|v| v * v).sum::<f64>();
-            if energy(&remaining) + 1e-10 < energy(&residual) {
-                residual = remaining;
-                *band = best;
+            // The score assumes dB scale linearly with gain, so check the real filter.
+            let next = add(&rest, &response(&best.1, &grid), -1.0);
+            if dot(&next, &next) + 1e-9 < dot(&residual, &residual) {
+                residual = next;
+                *band = best.1;
                 changed = true;
             }
         }
@@ -236,25 +141,66 @@ pub fn fit_autoeq_target(
         }
     }
     fitted.sort_by_key(|band| band.freq_hz);
-    let mut profile = PeqProfile {
-        preamp_db: 0.0,
-        bands: fitted,
-    };
-    for (slot, db) in delta
-        .iter_mut()
-        .zip(compute_peq_response_db(&profile, &grid))
-    {
-        *slot -= db;
+    TargetFit {
+        profile: PeqProfile {
+            preamp_db: 0.0,
+            bands: fitted,
+        },
+        before_db,
+        after_db: center(&mut residual),
     }
-    let after_db = center(&mut delta);
-    if after_db > before_db {
-        for band in &mut profile.bands {
-            band.gain_db = 0.0;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    #[test]
+    fn reads_common_exports_and_rejects_the_rest() {
+        let rew = parse_curve("* REW\r\nFreq SPL Phase\r\n20.3 0 9\r\n10000 10 9\r\n20000 80 9");
+        let csv = parse_curve("frequency,raw\n20.3,0\n10000,10");
+        assert!(rew.is_some());
+        assert_eq!(rew, csv);
+        for bad in [
+            "",
+            "30 1\n10000 1",
+            "20 1\n9000 1",
+            "20 1\n20 1\n10000 1",
+            "20 1\n10000 NaN",
+        ] {
+            assert_eq!(parse_curve(bad), None, "{bad}");
+        }
+        assert_eq!(parse_curve("Filter 1: ON PK Fc 20 Hz Gain 2 dB Q 1"), None);
+    }
+
+    #[test]
+    fn cuts_a_peak_and_ignores_level() {
+        let flat = [75.0; GRID_POINTS];
+        let peak = parse_curve("20 88\n400 88\n1000 94\n2500 88\n10000 88").unwrap();
+        for bands in [5, 10] {
+            let fit = fit_target(&peak, &flat, bands);
+            assert_eq!(fit.profile.bands.len(), usize::from(bands));
+            assert!(fit.after_db < 0.25 * fit.before_db);
+            let same = fit_target(&peak, &peak.map(|v| v + 5.0), bands);
+            assert!(same.profile.bands.iter().all(|b| b.gain_db == 0.0));
         }
     }
-    Ok(TargetFit {
-        profile,
-        before_db,
-        after_db: after_db.min(before_db),
-    })
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(8))]
+        #[test]
+        fn any_curve_stays_within_editor_limits(v in prop::collection::vec(-240.0..240.0, GRID_POINTS)) {
+            let fit = fit_target(&v.try_into().unwrap(), &[0.0; GRID_POINTS], 10);
+            prop_assert!(fit.after_db.is_finite());
+            for b in fit.profile.bands {
+                prop_assert!((-12.0..=0.0).contains(&b.gain_db) && (0.4..=4.0).contains(&b.q));
+            }
+        }
+
+        #[test]
+        fn any_text_is_safe(text in ".{0,512}") {
+            let _ = parse_curve(&text);
+        }
+    }
 }
