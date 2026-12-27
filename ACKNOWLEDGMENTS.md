@@ -19,7 +19,7 @@ We gratefully acknowledge the upstream open-source reverse-engineering documenta
   - Robert Bristow-Johnson (*Audio EQ Cookbook* RBJ biquad filter equations)
   - AutoEq `.txt` Parametric EQ profile format
   - Super* Review ([squig.link](https://squig.link)) frequency response measurements
-  - HiFiEndgame MKV, PEQdB Diamond and PEQdB Ultra targets, approximated from [PEQdB Studio](https://peqdb.com/studio)
+  - HiFiEndgame MKV, PEQdB Diamond β and PEQdB Ultra targets, approximated from [PEQdB Studio](https://peqdb.com/studio)
 - **Core Tooling & Formal Verification:**
   - Mozilla UniFFI (Rust <-> Kotlin / Swift FFI bindings)
   - Verus & Edelweiss (fail-closed formal verification of `jericho-core` invariants)

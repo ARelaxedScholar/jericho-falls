@@ -15,7 +15,7 @@ class AutoEqTargetTest {
     @Test
     fun everyBundledMeasurementFitsEveryTarget() {
         val (targets, measurements) = curves.partition { it.isTarget }
-        assertEquals(listOf("HiFiEndgame MKV", "PEQdB Diamond", "PEQdB Ultra"), targets.map { it.name })
+        assertEquals(listOf("HiFiEndgame MKV", "PEQdB Diamond β", "PEQdB Ultra"), targets.map { it.name })
         assertEquals(12, measurements.distinctBy { it.text }.size)
         for (from in measurements) for (to in targets) for (bands in listOf(5, 10)) {
             val fit = fitAutoeqTarget(from.text, to.text, bands.toUByte())
