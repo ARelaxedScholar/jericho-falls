@@ -2,18 +2,22 @@ package com.jerichofalls.app.ui
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -32,26 +36,35 @@ import com.jerichofalls.core.FfiTargetFit
 import com.jerichofalls.core.JerichoException
 import com.jerichofalls.core.fitAutoeqTarget
 import java.io.InputStream
+import kotlin.math.pow
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** Measurements are named "Model · mode"; targets have no mode. */
-internal data class Curve(val name: String, val text: String) {
-    val isTarget get() = " · " !in name
+/** A bundled measurement or target. Imported files have no [model], and their [data] is already text. */
+internal data class Curve(val model: String?, val name: String, private val data: String) {
+    val isTarget get() = model == "Target"
 
     // Compare the end of the Bluetooth name, so "MOONDROP EDGE 2" is not taken for an Edge.
-    fun isFor(device: String?) =
-        !isTarget && device?.trim()?.endsWith(name.substringBefore(" · "), ignoreCase = true) == true
-}
+    fun isFor(device: String?) = model != null && device?.trim()?.endsWith(model, ignoreCase = true) == true
 
-/** Split the bundled table (Hz, then one named column per curve) into Hz/dB text. */
-internal fun readCurves(input: InputStream): List<Curve> {
-    val rows = input.bufferedReader().readLines().filterNot { it.startsWith("#") }.map { it.split('\t') }
-    return rows[0].indices.drop(1).map { i ->
-        Curve(rows[0][i], rows.drop(1).joinToString("\n") { "${it[0]} ${it[i]}" })
+    /** Hz and dB on each line. Bundled curves are stored as 0.1 dB steps between log-spaced points. */
+    fun text(): String {
+        if (model == null) return data
+        var level = 0
+        return data.split(' ').mapIndexed { i, step ->
+            level += step.toInt()
+            "${20 * 500.0.pow(i / 127.0)} ${level / 10.0}"
+        }.joinToString("\n")
     }
 }
+
+/** Read the bundled table. Each model's first measurement is its default. */
+internal fun readCurves(input: InputStream): List<Curve> =
+    input.bufferedReader().readLines().filterNot { it.startsWith("#") }.map {
+        val (model, name, data) = it.split('\t')
+        Curve(model, name, data)
+    }
 
 /** Fits an EQ from a measurement to a target. Nothing reaches the earbuds until [onLoad]. */
 @Composable
@@ -60,6 +73,7 @@ internal fun AutoEqTargetPanel(bandCount: Int, deviceName: String?, onLoad: (Ffi
     var curves by remember { mutableStateOf(emptyList<Curve>()) }
     var source by remember { mutableStateOf<Curve?>(null) }
     var target by remember { mutableStateOf<Curve?>(null) }
+    var connectedModel by remember { mutableStateOf<String?>(null) }
     var result by remember(source, target, bandCount) { mutableStateOf<Result<FfiTargetFit>?>(null) }
 
     LaunchedEffect(deviceName) {
@@ -69,13 +83,18 @@ internal fun AutoEqTargetPanel(bandCount: Int, deviceName: String?, onLoad: (Ffi
             }
             target = curves.first { it.isTarget }
         }
-        if (source == null) source = curves.firstOrNull { it.isFor(deviceName) }
+        // Follow the connected headphones, unless the user picked other ones or a file.
+        val match = curves.firstOrNull { it.isFor(deviceName) }
+        if (match != null && match.model != connectedModel) {
+            if (source == null || (connectedModel != null && source?.model == connectedModel)) source = match
+            connectedModel = match.model
+        }
     }
     LaunchedEffect(source, target, bandCount) {
         val from = source ?: return@LaunchedEffect
         val to = target ?: return@LaunchedEffect
         result = withContext(Dispatchers.Default) {
-            runCatching { fitAutoeqTarget(from.text, to.text, bandCount.toUByte()) }
+            runCatching { fitAutoeqTarget(from.text(), to.text(), bandCount.toUByte()) }
         }
     }
 
@@ -87,17 +106,17 @@ internal fun AutoEqTargetPanel(bandCount: Int, deviceName: String?, onLoad: (Ffi
         border = jerichoCardBorder(style),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
     ) {
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Match a target", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium)
-            CurveRow(
-                "Measurement · by Super* Review (squig.link)",
-                curves.filterNot { it.isTarget }.sortedByDescending { it.isFor(deviceName) },
-                source,
-            ) { source = it }
-            CurveRow("Target", curves.filter { it.isTarget }, target) { target = it }
+            val (targets, measurements) = curves.partition { it.isTarget }
+            CurveMenu("Headphones", source, measurements.distinctBy { it.model }, { it.model ?: it.name }) { source = it }
+            source?.model?.let { model ->
+                CurveMenu("Measurement", source, measurements.filter { it.model == model }, canImport = false) { source = it }
+            }
+            CurveMenu("Target", target, targets) { target = it }
             Text(
                 text = when {
-                    source == null -> "Choose your earbuds or import a measurement."
+                    source == null -> "Choose your headphones or import a measurement."
                     fit != null -> "Average error %.1f → %.1f dB. This only cuts, so music gets quieter."
                         .format(fit.beforeDb, fit.afterDb)
                     else -> result?.exceptionOrNull()?.let { (it as? JerichoException.Parse)?.detail ?: "$it" }
@@ -114,12 +133,24 @@ internal fun AutoEqTargetPanel(bandCount: Int, deviceName: String?, onLoad: (Ffi
             ) {
                 Text("Load $bandCount-Band EQ")
             }
+            Text(
+                text = "Measurements by Super* Review (squig.link)",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }
 
 @Composable
-private fun CurveRow(label: String, curves: List<Curve>, selected: Curve?, onSelect: (Curve) -> Unit) {
+private fun CurveMenu(
+    label: String,
+    selected: Curve?,
+    curves: List<Curve>,
+    title: (Curve) -> String = { it.name },
+    canImport: Boolean = true,
+    onSelect: (Curve) -> Unit,
+) {
     val resolver = LocalContext.current.contentResolver
     val scope = rememberCoroutineScope()
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -133,23 +164,43 @@ private fun CurveRow(label: String, curves: List<Curve>, selected: Curve?, onSel
                         }
                     }.getOrNull()
                 }
-                onSelect(Curve("Imported", text.orEmpty()))
+                onSelect(Curve(null, "Imported file", text.orEmpty()))
             }
         }
     }
-    Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    Row(
-        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        val imported = selected != null && selected !in curves
-        FilterChip(
-            selected = imported,
-            onClick = { picker.launch(arrayOf("*/*")) },
-            label = { Text(if (imported) "Imported" else "Import…") },
-        )
-        curves.forEach { curve ->
-            FilterChip(selected = curve == selected, onClick = { onSelect(curve) }, label = { Text(curve.name) })
+    var open by remember { mutableStateOf(false) }
+    Box {
+        OutlinedButton(
+            onClick = { open = true },
+            modifier = Modifier.fillMaxWidth(),
+            shape = LocalJerichoStyle.current.buttonShape,
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(selected?.let(title) ?: "Choose…", color = MaterialTheme.colorScheme.onSurface)
+            }
+            Icon(Icons.Rounded.ArrowDropDown, contentDescription = null)
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            if (canImport) {
+                DropdownMenuItem(
+                    text = { Text("Import file…", color = MaterialTheme.colorScheme.primary) },
+                    onClick = {
+                        open = false
+                        picker.launch(arrayOf("*/*"))
+                    },
+                )
+            }
+            curves.forEach { curve ->
+                DropdownMenuItem(
+                    text = { Text(title(curve)) },
+                    onClick = {
+                        open = false
+                        onSelect(curve)
+                    },
+                )
+            }
         }
     }
 }
