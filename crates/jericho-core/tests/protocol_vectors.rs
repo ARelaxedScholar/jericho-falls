@@ -2324,6 +2324,180 @@ fn moondrop_evo_2_rfcomm_issue_14_vectors() {
     assert_eq!(spaced_hex(&frames[2]), "FF 04 00 02 00 1D 0A 05 00 09");
 }
 
+#[test]
+fn moondrop_mirage_issue_16_rfcomm_probe_vectors() {
+    // Live MOONDROP MIRAGE (MD-TWS-063, fw 3.5.2, Nothing A142, Android 17 / SDK 37)
+    // Lightspeed Auto-Mapper capture from Issue #16 (`@windigerbus`).
+    let codec = st2_rf();
+
+    // Firmware reply (`3.5.2`).
+    assert_eq!(
+        codec
+            .decode_frame(&hex("FF 04 00 05 00 1D 01 05 33 2E 35 2E 32"))
+            .expect("valid MIRAGE firmware reply"),
+        Some(ProtocolEvent::FirmwareVersion(b"3.5.2".to_vec()))
+    );
+
+    // Reproducer for Issue #16 / PR #17: both BATTERY_LR and BATTERY_LRC return
+    // `1B 01 01 00 02 50 03 FF` (L unknown, R=80%, case=0xFF). On `origin/main`,
+    // `battery_value(0xFF)` rejects the case slot and drops the valid R=80% reading.
+    let battery_rx = hex("FF 04 00 06 00 1D 1B 01 01 00 02 50 03 FF");
+    assert_eq!(
+        codec.decode_frame(&battery_rx),
+        Err(ProtocolError::UnknownWireValue {
+            field: field::ST2_RF_BATTERY_PERCENT,
+            value: 0xFF,
+        })
+    );
+
+    // ANC V2 (`00` = Off), Gain (`00` = High), LED (`00` = Acknowledged), Multipoint (`00` = Off).
+    assert_eq!(
+        codec
+            .decode_frame(&hex("FF 04 00 01 00 1D 41 03 00"))
+            .expect("valid MIRAGE ANC V2 reply"),
+        Some(ProtocolEvent::AncMode(AncMode::Off))
+    );
+    assert_eq!(
+        codec
+            .decode_frame(&hex("FF 04 00 01 00 1D 1F 01 00"))
+            .expect("valid MIRAGE gain reply"),
+        Some(ProtocolEvent::GainLevel(GainLevel::High))
+    );
+    assert_eq!(
+        codec
+            .decode_frame(&hex("FF 04 00 01 00 1D 27 01 00"))
+            .expect("valid MIRAGE LED reply"),
+        Some(ProtocolEvent::Acknowledged)
+    );
+    assert_eq!(
+        codec
+            .decode_frame(&hex("FF 04 00 01 00 1D 29 01 00"))
+            .expect("valid MIRAGE multipoint reply"),
+        Some(ProtocolEvent::Multipoint(false))
+    );
+
+    // BASIC_FEATURES matches Pudding byte-for-byte, and along with MP_POLICY and AUX_1C
+    // currently fails closed with `UnknownCommand` in `SpaceTravel2RfcommCodec`.
+    let mirage_features_rx = hex(
+        "FF 04 00 17 00 1D 01 01 \
+         00 00 02 01 01 05 01 0D 01 0E 01 0F 01 10 01 13 01 14 01 16 01 20 01",
+    );
+    let pudding_features_pdu = hex(
+        "00 1D 01 01 \
+         00 00 02 01 01 05 01 0D 01 0E 01 0F 01 10 01 13 01 14 01 16 01 20 01",
+    );
+    assert_eq!(&mirage_features_rx[4..], pudding_features_pdu.as_slice());
+    assert_eq!(
+        codec.decode_frame(&mirage_features_rx),
+        Err(ProtocolError::UnknownCommand {
+            feature: 0x01,
+            command: 0x01,
+        })
+    );
+    assert_eq!(
+        codec.decode_frame(&hex("FF 04 00 01 00 1D 29 03 01")),
+        Err(ProtocolError::UnknownCommand {
+            feature: 0x29,
+            command: 0x03,
+        })
+    );
+    assert_eq!(
+        codec.decode_frame(&hex("FF 04 00 03 00 1D 1D 01 01 22 01")),
+        Err(ProtocolError::UnknownCommand {
+            feature: 0x1D,
+            command: 0x01,
+        })
+    );
+
+    // Sliced PEQ read-backs (`00 04` + `05 09`) match Pudding and concatenate into `00 09`.
+    let rx_04 = hex(
+        "FF 04 00 27 00 1D 0B 05 \
+         00 04 00 25 \
+         00 28 08 00 00 FE B6 \
+         00 9F 08 00 00 FE 20 \
+         02 78 08 00 00 FD 30 \
+         09 D6 08 00 00 FE 02 \
+         27 28 0B 33 00 FF 10",
+    );
+    let rx_59 = hex(
+        "FF 04 00 27 00 1D 0B 05 \
+         05 09 00 25 \
+         08 5F 08 7B 00 FE D4 \
+         11 87 28 00 00 00 B4 \
+         1A 03 06 3D 00 00 B4 \
+         03 6A 04 CD 00 FF 34 \
+         1D 34 09 48 00 00 B4",
+    );
+    let rx_74 = hex(
+        "FF 04 00 4A 00 1D 0B 05 \
+         00 09 00 25 \
+         00 28 08 00 00 FE B6 \
+         00 9F 08 00 00 FE 20 \
+         02 78 08 00 00 FD 30 \
+         09 D6 08 00 00 FE 02 \
+         27 28 0B 33 00 FF 10 \
+         08 5F 08 7B 00 FE D4 \
+         11 87 28 00 00 00 B4 \
+         1A 03 06 3D 00 00 B4 \
+         03 6A 04 CD 00 FF 34 \
+         1D 34 09 48 00 00 B4",
+    );
+    let Some(ProtocolEvent::PeqReadBack(payload_04)) =
+        codec.decode_frame(&rx_04).expect("valid MIRAGE 0..4 PEQ")
+    else {
+        panic!("expected PeqReadBack for PEQ_0_4");
+    };
+    let Some(ProtocolEvent::PeqReadBack(payload_59)) =
+        codec.decode_frame(&rx_59).expect("valid MIRAGE 5..9 PEQ")
+    else {
+        panic!("expected PeqReadBack for PEQ_5_9");
+    };
+    let Some(ProtocolEvent::PeqReadBack(payload_74)) =
+        codec.decode_frame(&rx_74).expect("valid MIRAGE 0..9 PEQ")
+    else {
+        panic!("expected PeqReadBack for PEQ_0_9");
+    };
+    assert_eq!(payload_04.len(), constants::PEQ_PAYLOAD_LEN);
+    assert_eq!(payload_59.len(), constants::PEQ_PAYLOAD_LEN);
+    assert_eq!(payload_74.len(), constants::PEQ_10_PAYLOAD_LEN);
+    let mut joined = vec![0x00, 0x09, payload_04[2], payload_04[3]];
+    joined.extend_from_slice(&payload_04[4..]);
+    joined.extend_from_slice(&payload_59[4..]);
+    assert_eq!(joined, payload_74);
+
+    let profile = jericho_core::unpack_peq_74_bytes(&payload_74).expect("unpack 10-band MIRAGE PEQ");
+    assert_eq!(profile.bands.len(), 10);
+    assert!((profile.preamp_db - (37.0 / 60.0)).abs() < 1e-3);
+    let expected_bands: [(u16, i16, u16); 10] = [
+        (40, -330, 0x0800),
+        (159, -480, 0x0800),
+        (632, -720, 0x0800),
+        (2_518, -510, 0x0800),
+        (10_024, -240, 0x0B33),
+        (2_143, -300, 0x087B),
+        (4_487, 180, 0x2800),
+        (6_659, 180, 0x063D),
+        (874, -204, 0x04CD),
+        (7_476, 180, 0x0948),
+    ];
+    for (band, (freq_hz, gain_raw, q_raw)) in profile.bands.iter().zip(expected_bands) {
+        assert_eq!(band.filter_type, FilterType::Peaking);
+        assert_eq!(band.freq_hz, freq_hz);
+        assert!((band.gain_db - (f32::from(gain_raw) / 60.0)).abs() < 1e-3);
+        assert!((band.q - (f32::from(q_raw) / 4096.0)).abs() < 1e-3);
+    }
+
+    // Round-trip through the 10-band 74-byte encoder matches the captured payload verbatim.
+    let frames = codec
+        .encode_apply_peq_10_band(&profile)
+        .expect("encode MIRAGE 10-band pipeline");
+    assert_eq!(frames.len(), 3);
+    assert_eq!(spaced_hex(&frames[0]), "FF 04 00 01 00 1D 0A 03 3F");
+    assert_eq!(frames[1].len(), 8 + 74);
+    assert_eq!(&frames[1][8..], payload_74.as_slice());
+    assert_eq!(spaced_hex(&frames[2]), "FF 04 00 02 00 1D 0A 05 00 09");
+}
+
 proptest! {
     #[test]
     fn anc_wire_bytes_round_trip(byte in any::<u8>()) {

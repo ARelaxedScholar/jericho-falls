@@ -90,6 +90,24 @@
 | **Hardware PEQ** | **10 bands (`74` bytes, header `00 09`)**; `PEQ_0_4`, `PEQ_5_9`, and `PEQ_0_9` all return the same 74-byte `0B 05 00 09 FF 76 <10 × 7B>` block | `[VERIFIED]` read-back / `[VERIFY]` write path |
 | **Codec Target** | `SpaceTravel2RfcommCodec` (`space_travel_2_rfcomm`) | `[VERIFIED]` |
 
+### 1.8 Moondrop MIRAGE (`MD-TWS-063`, `fw 3.5.2`, Issue #16) — Classic SPP/RFCOMM
+*Capture credit: `@windigerbus` (Nothing A142, Android 17 / SDK 37, Lightspeed Auto-Mapper). Note: open PR #17 proposes routing `MOONDROP MIRAGE` / `MD-TWS-063` to `DeviceProfile::Pudding` and treating `0xFF` in the case-battery slot as `BudBattery::Unknown`.*
+
+| Field | Value | Status |
+| :--- | :--- | :--- |
+| **Model ID** | `moondrop_pudding` *(routing proposed in PR #17)* | `[VERIFY]` |
+| **Primary Transport** | Classic Bluetooth RFCOMM / SPP (`secure-spp`, requested channel `1`) | `[VERIFIED]` |
+| **SDP UUIDs** | `00001101` (SPP), `0000110B` (A2DP Sink), `0000110E` (AVRCP), `0000111E` (HFP) | `[VERIFIED]` |
+| **Firmware Observed** | `3.5.2` (`FF 04 00 05 00 1D 01 05 33 2E 35 2E 32`) | `[VERIFIED]` |
+| **BASIC Features (`00 01`)** | 23-byte reply `01 01`, byte-for-byte identical to Pudding (`has_more=0`, pairs `00:2, 01:1, 05:1, 0D:1, 0E:1, 0F:1, 10:1, 13:1, 14:1, 16:1, 20:1`) *(RFCOMM decoder returns `UnknownCommand`)* | `[VERIFIED]` raw / `[VERIFY]` decoder |
+| **Battery (`1A 01`)** | Both `BATTERY_LR` and `BATTERY_LRC` return `1B 01 01 00 02 50 03 FF` (`L=Unknown`, `R=80%`, case=`0xFF`). Current `main` rejects `0xFF` with `UnknownWireValue`, discarding `R=80%`. | `[VERIFIED]` raw / `[VERIFY]` case `0xFF` handling (PR #17) |
+| **ANC V2 (`40 03`)** | `41 03 00` (`Off`). No reply: `ANC_V1`, `ANC_AC`, `ANC_CYCLE` | `[VERIFIED]` read-back / `[VERIFY]` writes |
+| **Gain / LED / Multipoint** | Gain `1E 01` -> `1F 01 00` (`High`); LED `26 01` -> `27 01 00` (`Acknowledged`); Multipoint `28 01` -> `29 01 00` (`Off`) | `[VERIFIED]` read-back / `[VERIFY]` writes |
+| **Multipoint Policy (`28 03`)** | `29 03 01` *(mode labels open; RFCOMM decoder returns `UnknownCommand`)* | `[VERIFY]` |
+| **Auxiliary Toggle/Slider (`1C 01`)** | `1D 01 01 22 01` *(feature label open; RFCOMM decoder returns `UnknownCommand`)* | `[VERIFY]` |
+| **Hardware PEQ** | **10 bands (`74` bytes, header `00 09`)**; unlike EVO 2, slices match Pudding: `PEQ_0_4` returns 39B (`00 04`), `PEQ_5_9` returns 39B (`05 09`), `PEQ_0_9` returns 74B (`00 09 00 25 <10 × 7B>`) | `[VERIFIED]` read-back / `[VERIFY]` write path |
+| **Codec Target** | `SpaceTravel2RfcommCodec` (`space_travel_2_rfcomm`) | `[VERIFIED]` |
+
 > **Classic variant of the same hardware:** the BT8932F-based Space Travel 2 also
 > exposes a Classic SPP/RFCOMM control path. It is a **separate profile and
 > codec** (`SpaceTravel2RfcommCodec`, §2A), selected explicitly by the user or
@@ -399,6 +417,7 @@ Total = 4 + (5 * 7) = 39 bytes
 - **Moondrop Golden Ages 2 (`fw 1.2.0`, Lightspeed Auto-Mapper BLE GATT capture):** **5 bands (`39` bytes, header `00 04`)** over Qualcomm GAIA BLE `00001100-d102-11e1-9b23-00025b00a5a5` (negotiated `mtu = 103`). Both `PEQ_0_4` (`00 1D 0A 05 00 04`) and `PEQ_5_9` (`00 1D 0A 05 05 09`) return the 43-byte `00 1D 0B 05 00 04 00 00 <5 × 7B>` reply (`30 / 250 / 1000 / 4000 / 10000 Hz`, `Q 0.71` / `0x0B5C`, `Peaking`, `0.0 dB`). `DeviceProfile::GoldenAges2.peq_band_count()` is `Some(5)` and writes `00 1D 0A 03 3F` -> `00 1D 0A 06 <39B>` -> `00 1D 0A 05 00 04`.
 - **Moondrop Pudding (`fw 3.5.6`, Lightspeed Auto-Mapper capture):** **10 bands (`74` bytes, header `00 09`)** hardware-verified via `PEQ_0_4` (`0A 05 00 04` -> 39B), `PEQ_5_9` (`0A 05 05 09` -> 39B), and `PEQ_0_9` (`0A 05 00 09` -> 74B `0B 05 00 09 FD 8B <10 × 7B>`). `DeviceProfile::Pudding.peq_band_count()` is `Some(10)` and writes the 3-step sequence `0A 03 3F` -> `0A 06 <74B: 00 09 ...>` -> `0A 05 00 09`.
 - **Moondrop EVO 2 (`fw 1.2.0`, Issue #14, Lightspeed Auto-Mapper capture):** **10 bands (`74` bytes, header `00 09`)** over Classic SPP/RFCOMM (`secure-spp`, channel `1`). Unlike Pudding, `PEQ_0_4` (`0A 05 00 04`), `PEQ_5_9` (`0A 05 05 09`), and `PEQ_0_9` (`0A 05 00 09`) all return the full 74-byte `0B 05 00 09 FF 76 <10 × 7B>` block (`preamp -2.30 dB`, bands `28 / 170 / 200 / 730 / 1100 / 2600 / 4500 / 7400 / 7694 / 8000 Hz`). Write pipeline (`0A 03 3F` -> `0A 06 <74B>` -> `0A 05 00 09`) is not yet hardware-captured on EVO 2 (`[VERIFY]`).
+- **Moondrop MIRAGE (`MD-TWS-063`, `fw 3.5.2`, Issue #16, Lightspeed Auto-Mapper capture):** **10 bands (`74` bytes, header `00 09`)** over Classic SPP/RFCOMM (`secure-spp`, channel `1`). Matches Pudding's sliced read-back: `PEQ_0_4` (`0A 05 00 04`) returns 39B (`00 04`), `PEQ_5_9` (`0A 05 05 09`) returns 39B (`05 09`), and `PEQ_0_9` (`0A 05 00 09`) returns the 74-byte `0B 05 00 09 00 25 <10 × 7B>` block (`preamp +0.62 dB`, bands `40 / 159 / 632 / 2518 / 10024 / 2143 / 4487 / 6659 / 874 / 7476 Hz`). Write pipeline is not yet hardware-captured on MIRAGE (`[VERIFY]`).
 - External notes: `FxxkMoondrop/ADAPTATION.md` documents a 9ECA per-point PEQ API (`GET_PEQ_CONFIG` / `GET_PEQ_POINT` / `SET_PEQ_POINT` / `COMMIT_PEQ`) without a band count and marks that client unverified on hardware (`SpaceTravel2` BLE remains `None` / fail-closed).
 
 ---
@@ -526,6 +545,23 @@ Once captured from real hardware, paste raw space-separated uppercase hex frames
 - **10-Band PEQ Read TX (`PEQ_0_4`, `PEQ_5_9`, `PEQ_0_9`):** `FF 04 00 02 00 1D 0A 05 00 04`, `FF 04 00 02 00 1D 0A 05 05 09`, `FF 04 00 02 00 1D 0A 05 00 09`
 - **10-Band PEQ Read RX (identical 74-byte block for all 3 queries):** `FF 04 00 4A 00 1D 0B 05 00 09 FF 76 00 1C 0C CC 00 00 8A 00 AA 09 99 00 FF 64 00 C8 10 00 00 FF E2 02 DA 0C CC 00 00 3C 04 4C 14 CC 00 00 1E 0A 28 1B 33 00 FF 94 11 94 1E 66 00 FF E2 1C E8 2C CC 00 FF 40 1E 0E 0B 4F 00 00 00 1F 40 0B 4F 00 00 00`
 - **No reply:** `ANC_V1`, `ANC_AC`, `ANC_CYCLE`, `ANC_V2`, `LED`
+
+### Vector 9: Moondrop MIRAGE Classic SPP/RFCOMM (`MD-TWS-063`, `fw 3.5.2`, Issue #16)
+- **Status:** `[VERIFIED]` read-only probe capture (`@windigerbus`, Nothing A142, Android 17 / SDK 37, `secure-spp` channel `1`). Write commands, `BASIC_FEATURES` (`01 01`), `MP_POLICY` (`29 03`), and `AUX_1C` (`1D 01`) decoding remain `[VERIFY]`. PR #17 proposes routing to `DeviceProfile::Pudding` and treating case byte `0xFF` as `BudBattery::Unknown`.
+- **BASIC_FEATURES TX / RX (23 bytes, identical to Pudding):** `FF 04 00 00 00 1D 00 01` -> `FF 04 00 17 00 1D 01 01 00 00 02 01 01 05 01 0D 01 0E 01 0F 01 10 01 13 01 14 01 16 01 20 01`
+- **FIRMWARE TX / RX (`3.5.2`):** `FF 04 00 00 00 1D 00 05` -> `FF 04 00 05 00 1D 01 05 33 2E 35 2E 32`
+- **BATTERY_LR TX / RX (`L=Unknown`, `R=80%`, `case=0xFF`):** `FF 04 00 02 00 1D 1A 01 01 02` -> `FF 04 00 06 00 1D 1B 01 01 00 02 50 03 FF`
+- **BATTERY_LRC TX / RX (`L=Unknown`, `R=80%`, `case=0xFF`):** `FF 04 00 03 00 1D 1A 01 01 02 03` -> `FF 04 00 06 00 1D 1B 01 01 00 02 50 03 FF`
+- **ANC_V2 TX / RX (`Off = 00`):** `FF 04 00 00 00 1D 40 03` -> `FF 04 00 01 00 1D 41 03 00`
+- **GAIN TX / RX (`High = 00`):** `FF 04 00 00 00 1D 1E 01` -> `FF 04 00 01 00 1D 1F 01 00`
+- **LED TX / RX (`00`, acknowledged):** `FF 04 00 00 00 1D 26 01` -> `FF 04 00 01 00 1D 27 01 00`
+- **MULTIPOINT TX / RX (`Off = 00`):** `FF 04 00 00 00 1D 28 01` -> `FF 04 00 01 00 1D 29 01 00`
+- **MP_POLICY TX / RX (`01`, label open):** `FF 04 00 00 00 1D 28 03` -> `FF 04 00 01 00 1D 29 03 01`
+- **AUX_1C TX / RX (`01 22 01`, label open):** `FF 04 00 00 00 1D 1C 01` -> `FF 04 00 03 00 1D 1D 01 01 22 01`
+- **PEQ_0_4 TX / RX (39 bytes, `00 04`):** `FF 04 00 02 00 1D 0A 05 00 04` -> `FF 04 00 27 00 1D 0B 05 00 04 00 25 00 28 08 00 00 FE B6 00 9F 08 00 00 FE 20 02 78 08 00 00 FD 30 09 D6 08 00 00 FE 02 27 28 0B 33 00 FF 10`
+- **PEQ_5_9 TX / RX (39 bytes, `05 09`):** `FF 04 00 02 00 1D 0A 05 05 09` -> `FF 04 00 27 00 1D 0B 05 05 09 00 25 08 5F 08 7B 00 FE D4 11 87 28 00 00 00 B4 1A 03 06 3D 00 00 B4 03 6A 04 CD 00 FF 34 1D 34 09 48 00 00 B4`
+- **PEQ_0_9 TX / RX (74 bytes, `00 09`):** `FF 04 00 02 00 1D 0A 05 00 09` -> `FF 04 00 4A 00 1D 0B 05 00 09 00 25 00 28 08 00 00 FE B6 00 9F 08 00 00 FE 20 02 78 08 00 00 FD 30 09 D6 08 00 00 FE 02 27 28 0B 33 00 FF 10 08 5F 08 7B 00 FE D4 11 87 28 00 00 00 B4 1A 03 06 3D 00 00 B4 03 6A 04 CD 00 FF 34 1D 34 09 48 00 00 B4`
+- **No reply:** `ANC_V1`, `ANC_AC`, `ANC_CYCLE`
 
 ---
 
