@@ -64,7 +64,8 @@
 
 - ANC V2 `40 03` → `41 03 00`; gain, LED and multipoint reads also match Pudding.
 - Both battery queries return `1B 01 01 00 02 50 03 FF`. Preserve L unknown and R 80%; treat `FF` in the case slot as unknown, not a percentage or a docking indication.
-- PEQ reads: 39 bytes each for `00 04` and `05 09`, 74 bytes for `00 09` (`0B 05 00 09 00 25 <10 × 7B>`). `[VERIFIED]` read-back / `[VERIFY]` writes on MIRAGE.
+- PEQ reads: 39 bytes each for `00 04` and `05 09`, 74 bytes for `00 09` (`0B 05 00 09 00 25 <10 × 7B>`). `[VERIFIED]` read-back.
+- [Hardware test on MIRAGE](https://github.com/ARelaxedScholar/jericho-falls/pull/17): `@windigerbus` confirmed connection, earbud battery percentages, Off/ANC/Ambient switching and native 10-band PEQ with Phone DSP off. The EQ persisted after closing the app and reconnecting. This is a functional test of the Pudding write path, not a capture of MIRAGE write packets.
 
 ### 1.6 Moondrop Edge (Over-Ear ANC Headphones, `fw 1.4.0`) — Classic SPP/RFCOMM
 | Field | Value | Status |

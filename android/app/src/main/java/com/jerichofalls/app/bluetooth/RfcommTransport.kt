@@ -13,11 +13,29 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
 import java.util.UUID
+
+// BluetoothSocket.connect() blocks even after coroutine cancellation. Android's
+// documented way to interrupt it is to close the same socket from another thread.
+internal suspend fun connectBeforeDeadline(
+    timeoutMs: Long,
+    close: () -> Unit,
+    connect: () -> Unit,
+): Boolean = withContext(Dispatchers.IO) {
+    withTimeoutOrNull(timeoutMs) {
+        suspendCancellableCoroutine<Unit> { continuation ->
+            continuation.invokeOnCancellation { runCatching { close() } }
+            if (continuation.isActive) continuation.resumeWith(runCatching { connect() })
+        }
+        true
+    } ?: false
+}
 
 /**
  * Classic Bluetooth RFCOMM / SPP transport for Space Travel (Gen 1, channel 16)
@@ -37,6 +55,7 @@ class RfcommTransport(
         val SPP_UUID: UUID = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB")
         const val GAIA_RFCOMM_CHANNEL_16 = 16
         const val ST2_RFCOMM_CHANNEL_1 = 1
+        private const val CONNECT_TIMEOUT_MS = 6_000L
         private const val READ_BUFFER_BYTES = 1024
         private const val MAX_FRAME_BUFFER_BYTES = 4096
     }
@@ -58,6 +77,15 @@ class RfcommTransport(
 
     override val diagnosticsSummary: String
         get() = "CLASSIC_RFCOMM (open=$isLinkOpen, mode=$lastConnectDetail, requestedChannel=${explicitChannel ?: "sdp"})"
+
+    val disconnectMessage: String
+        get() = when (lastConnectDetail) {
+            "connect-timeout" -> "Control connection timed out. Close other earbud apps and retry."
+            "permission-denied" -> "Allow Nearby devices and retry."
+            "bluetooth-disabled" -> "Turn on Bluetooth and retry."
+            "secure-spp", "insecure-spp-fallback" -> "Control connection closed."
+            else -> "Could not open Bluetooth controls ($lastConnectDetail)."
+        }
 
     @SuppressLint("MissingPermission")
     override suspend fun connect(address: String) = withContext(Dispatchers.IO) {
@@ -96,32 +124,29 @@ class RfcommTransport(
             "secure-spp"
         }
 
-        val connectedSocket = try {
-            sock.connect()
-            lastConnectDetail = primaryMode
-            sock
-        } catch (_: SecurityException) {
-            runCatching { sock.close() }
-            socket = null
-            lastConnectDetail = "permission-denied"
+        var connectedSocket = sock
+        val connected = try {
+            try {
+                connectBeforeDeadline(CONNECT_TIMEOUT_MS, sock::close, sock::connect)
+            } catch (_: IOException) {
+                runCatching { sock.close() }
+                // Keep the existing SPP fallback on I/O failure, not on timeout or cancellation.
+                connectedSocket = device.createInsecureRfcommSocketToServiceRecord(SPP_UUID)
+                connectBeforeDeadline(CONNECT_TIMEOUT_MS, connectedSocket::close, connectedSocket::connect)
+            }
+        } catch (e: Exception) {
+            runCatching { connectedSocket.close() }
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            lastConnectDetail = if (e is SecurityException) "permission-denied" else "connect-failed:${e.javaClass.simpleName}"
             _events.emit(TransportEvent.Disconnected(kind, status = -1))
             return@withContext
-        } catch (primaryErr: IOException) {
-            runCatching { sock.close() }
-            // Fallback to insecure SPP RFCOMM socket if secure SDP connect fails.
-            val fallback = runCatching {
-                device.createInsecureRfcommSocketToServiceRecord(SPP_UUID).also { it.connect() }
-            }.getOrNull()
-            if (fallback == null) {
-                socket = null
-                lastConnectDetail = "connect-failed:${primaryErr.javaClass.simpleName}"
-                _events.emit(TransportEvent.Disconnected(kind, status = -1))
-                return@withContext
-            }
-            lastConnectDetail = "insecure-spp-fallback"
-            fallback
         }
-
+        if (!connected) {
+            lastConnectDetail = "connect-timeout"
+            _events.emit(TransportEvent.Disconnected(kind, status = -1))
+            return@withContext
+        }
+        lastConnectDetail = if (connectedSocket === sock) primaryMode else "insecure-spp-fallback"
         socket = connectedSocket
         // Start the reader loop BEFORE emitting Connected so early replies to
         // handshake probes are never missed.
@@ -144,10 +169,10 @@ class RfcommTransport(
     private fun startReaderLoop(sock: BluetoothSocket) {
         readJob?.cancel()
         readJob = scope.launch(Dispatchers.IO) {
-            val input = sock.inputStream
             val buffer = ByteArray(READ_BUFFER_BYTES)
             var pendingBytes = ByteArray(0)
             try {
+                val input = sock.inputStream
                 while (isActive) {
                     val read = input.read(buffer)
                     if (read <= 0) {
@@ -177,9 +202,9 @@ class RfcommTransport(
                         )
                     }
                 }
-                _events.emit(TransportEvent.Disconnected(kind, status = 0))
+                if (isActive && socket === sock) _events.emit(TransportEvent.Disconnected(kind, status = 0))
             } catch (_: IOException) {
-                _events.emit(TransportEvent.Disconnected(kind, status = -1))
+                if (isActive && socket === sock) _events.emit(TransportEvent.Disconnected(kind, status = -1))
             } finally {
                 runCatching { sock.close() }
                 if (socket === sock) {

@@ -1,7 +1,26 @@
 package com.jerichofalls.app.bluetooth
 
 import com.jerichofalls.core.FfiTransport
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.launch
+
+/** Install both non-replaying event subscriptions before allowing the first connection. */
+internal suspend fun collectTransportEvents(
+    transports: List<BluetoothTransport>,
+    ready: CompletableDeferred<Unit>,
+    onEvent: (TransportEvent) -> Unit,
+) = coroutineScope<Unit> {
+    for (transport in transports) {
+        // SharedFlow drops emissions without subscribers, even with extraBufferCapacity.
+        launch(start = CoroutineStart.UNDISPATCHED) {
+            transport.events.collect { onEvent(it) }
+        }
+    }
+    ready.complete(Unit)
+}
 
 /**
  * Raw asynchronous events produced by an Android Bluetooth transport and fed
