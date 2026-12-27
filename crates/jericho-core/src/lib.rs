@@ -55,6 +55,7 @@ pub mod peq;
 pub mod profiles;
 pub mod session;
 pub mod stats;
+pub mod target;
 pub mod vault;
 pub mod voice;
 

@@ -1110,6 +1110,42 @@ pub fn compute_peq_response_db(profile: FfiPeqProfile, frequencies_hz: Vec<f64>)
     jericho_core::compute_peq_response_db(&core_profile, &frequencies_hz)
 }
 
+/// Validate a two-column response and sample it on the AutoEq analysis grid.
+#[uniffi::export]
+pub fn parse_response_curve(text: String) -> Result<Vec<f64>, JerichoError> {
+    jericho_core::target::parse_response_curve(&text)
+        .map(Vec::from)
+        .map_err(|e| JerichoError::Parse {
+            detail: e.to_string(),
+        })
+}
+
+/// Preview of a measurement-to-target fit. No session or transport is involved.
+#[derive(Debug, uniffi::Record)]
+pub struct FfiTargetFit {
+    pub profile: FfiPeqProfile,
+    pub before_db: f64,
+    pub after_db: f64,
+}
+
+/// Both input grids must come from `parse_response_curve`.
+#[uniffi::export]
+pub fn fit_autoeq_target(
+    measurement: Vec<f64>,
+    target: Vec<f64>,
+    bands: u8,
+) -> Result<FfiTargetFit, JerichoError> {
+    let fit = jericho_core::target::fit_autoeq_target(&measurement, &target, bands)
+        .map_err(|e| JerichoError::Parse {
+            detail: e.to_string(),
+        })?;
+    Ok(FfiTargetFit {
+        profile: fit.profile.into(),
+        before_db: fit.before_db,
+        after_db: fit.after_db,
+    })
+}
+
 /// Parse an AutoEq `.txt` profile.
 #[uniffi::export]
 pub fn parse_autoeq_txt(raw_text: String) -> Result<FfiPeqProfile, JerichoError> {

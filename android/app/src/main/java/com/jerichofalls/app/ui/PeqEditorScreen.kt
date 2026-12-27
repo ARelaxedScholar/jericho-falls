@@ -43,6 +43,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -201,7 +202,7 @@ fun PeqEditorScreen(
     var liveAutoApply by remember { mutableStateOf(true) }
     var autoPreamp by remember { mutableStateOf(true) }
     var iso226Enabled by remember { mutableStateOf(false) }
-    var showAutoEq by remember { mutableStateOf(false) }
+    var showAutoEq by rememberSaveable { mutableStateOf(false) }
     var showSaveDialog by remember { mutableStateOf(false) }
     var newPresetName by remember { mutableStateOf("") }
     var autoeqInput by remember { mutableStateOf("") }
@@ -270,9 +271,9 @@ fun PeqEditorScreen(
         )
         computePeqResponseDb(solo, logGrid)
     }
-    val activeLayersSummary = remember(activeListener, iso226Enabled) {
+    val activeLayersSummary = remember(bands.size, activeListener, iso226Enabled) {
         buildList {
-            add("5-Band PEQ")
+            add("${bands.size}-Band PEQ")
             if (activeListener != null) add(activeListener.listenerName)
             if (iso226Enabled) add("ISO 226")
         }.joinToString(" + ")
@@ -849,7 +850,7 @@ fun PeqEditorScreen(
                 modifier = Modifier.fillMaxWidth(),
                 shape = style.buttonShape,
             ) {
-                Text("Apply 5-Band PEQ to Earbuds")
+                Text("Apply ${bands.size}-Band PEQ to Earbuds")
             }
         }
 
@@ -953,10 +954,22 @@ fun PeqEditorScreen(
             onClick = { showAutoEq = !showAutoEq },
             modifier = Modifier.fillMaxWidth(),
         ) {
-            Text(if (showAutoEq) "Hide AutoEq Import / Export" else "AutoEq .txt Import / Export")
+            Text(if (showAutoEq) "Hide AutoEq" else "AutoEq · Targets & .txt Import / Export")
         }
 
         if (showAutoEq) {
+            AutoEqTargetPanel(
+                bandCount = if (use10BandMode) 10 else 5,
+                onUseProfile = { profile ->
+                    selectedBandIndex = 0
+                    activePresetId = null
+                    bands = profileToEditableBands(profile, tenBand = use10BandMode)
+                    preampDb = profile.preampDb
+                    statusText = "Loaded ${profile.bands.size}-band target fit"
+                    commitProfile(profile)
+                },
+            )
+            Text("Parametric filters", style = MaterialTheme.typography.titleMedium)
             OutlinedTextField(
                 value = autoeqInput,
                 onValueChange = { autoeqInput = it },
@@ -1028,7 +1041,7 @@ fun PeqEditorScreen(
                             val preset = SavedPeqPreset(
                                 id = UUID.randomUUID().toString(),
                                 name = trimmed,
-                                subtitle = "Custom 5-band PEQ",
+                                subtitle = "Custom ${currentProfile.bands.size}-band PEQ",
                                 profile = currentProfile,
                                 isBuiltIn = false,
                             )

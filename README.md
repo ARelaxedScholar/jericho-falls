@@ -75,10 +75,22 @@ You can help unlock it in 5 minutes without writing code using the in-app **Ligh
 - **3-Layer Non-Destructive Parametric EQ:**
   - **Layer 0 (Ear Calibration):** Optional ~60-second A2DP listening quiz synthesizing a personal correction profile and software L/R balance trim without mutating your taste EQ.
   - **Layer 1 (Taste / AutoEq):** Full AutoEq and Equalizer APO `.txt` import/export (including Peaking `PK` and Low/High Shelf `LSC`/`LSQ`/`HSC`/`HSQ` filters), iterative deltas, and a bounded 32-step Undo stack.
+  - **AutoEq target matching (Android):** [Use a measurement to fit HiFiEndgame MKV, PEQdB Diamond, PEQdB Ultra, or a custom target](#matching-an-autoeq-target) without uploading your files.
   - **Layer 2 (Dynamic Loudness):** Deterministic ISO 226:2023 equal-loudness compensation for quiet listening levels.
   - **Hardware Biquad Refitter:** Exact pass-through when your peaking bands fit the hardware (5 bands on Space Travel 2, Golden Ages 2, & Edge; 10 bands on Pudding & EVO 2), and sub-millisecond deterministic curve-refitting hard-clamped to `[-12.0 dB, +12.0 dB]` when compressing larger stacks.
 - **Accurate Telemetry & Controls:** Single-bud battery reporting (`"In Case"` / `"Offline"`, never fake `0%`), per-model ANC mode switching, hardware gain control, spatial audio (`30°` head-tracking default), Android Quick Settings Tile, Home Screen Widget, 14 themes, and a built-in **Protocol Lab** hex decoder + sanitized trace exporter.
 - **Native Desktop CLI (`jericho-cli`):** Direct Linux Classic Bluetooth RFCOMM transport with `status`, `anc`, `gain`, `eq`, and `sniff` commands.
+
+### Matching an AutoEq target
+
+1. In the Android EQ editor, choose **5-Band HW** or **10-Band** and expand **AutoEq · Targets & .txt Import / Export**. Save your existing EQ first if you want to keep it.
+2. **Choose measurement**: select a raw frequency response for your earbuds, not a compensation curve or filter list. Use measurements and targets from compatible measurement rigs. Bluetooth EQ read-back does not measure acoustic response.
+3. Select **HiFiEndgame MKV**, **PEQdB Diamond** (not Diamond β), **PEQdB Ultra**, or **Import custom target**. The app fits the difference locally and previews the filters and level-matched RMS error. Neither picking a file nor changing the target applies EQ.
+4. **Load** replaces Layer 1. Live mode sends it to connected earbuds; Manual mode lets you apply it later. Phone DSP applies immediately when enabled. Use **+ Save** to keep a preset. Existing AutoEq `Preamp:` / `Filter` text still goes in the separate paste box.
+
+Use UTF-8 TXT or CSV up to 256 KiB with two columns (Hz and dB, decimal point), separated by whitespace, comma or semicolon. Frequencies must increase and span at least 20–10,000 Hz. Blank lines, `#` comments and `*` metadata lines are OK. Only the name and resampled levels of each custom target are saved privately on the device (up to 16). **Remove custom target** leaves the original file alone. The measurement is only kept while the panel is open.
+
+The three built-ins are unofficial 64-point approximations of the HiFiEndgame and PEQdB curves in [PEQdB Studio](https://peqdb.com/studio) (2026-12-27). Each is a log-frequency least-squares fit over 20 Hz–10 kHz, referenced to 1 kHz, not a universal earbud preset. AutoEq compares 128 log-spaced points over that range, ignoring absolute SPL and the upper-treble roll-off above it. It generates shared cuts-only peaking filters (−12 to 0 dB per band, Q 0.4–4, 0 dB preamp). The error estimate is for those filters alone, not a physical measurement; extra layers, Phone DSP, or refitting to fewer hardware bands can change playback.
 
 ### Extended Suite (`v0.2`)
 - **Voice Engine & Multi-Agent Bridge:** `.jfvoice` audio pack manifest validator, deterministic voice intent router (hardware commands + Multi-Agent Call and Message modes), and a 3-tier hierarchical `Track -> Artist -> Genre` EQ preference learner.
