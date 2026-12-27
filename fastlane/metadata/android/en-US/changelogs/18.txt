@@ -1,0 +1,2 @@
+- Official F-Droid (fdroiddata) build readiness: strip AGP DependencyInfoBlock, add -PfdroidBuild=true update-check flag, and track plain-text gradle-wrapper.properties (Gradle 8.11.1)
+- Add reference packaging/fdroid/com.jerichofalls.app.yml build recipe and refresh Fastlane full description for all 6 verified Moondrop models

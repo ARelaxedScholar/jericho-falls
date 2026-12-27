@@ -1,0 +1,40 @@
+Categories:
+  - Multimedia
+# Dual-licensed upstream under MIT OR Apache-2.0.
+License: Apache-2.0
+AuthorName: ARelaxedScholar
+SourceCode: https://github.com/ARelaxedScholar/jericho-falls
+IssueTracker: https://github.com/ARelaxedScholar/jericho-falls/issues
+Changelog: https://github.com/ARelaxedScholar/jericho-falls/releases
+
+RepoType: git
+Repo: https://github.com/ARelaxedScholar/jericho-falls.git
+
+Builds:
+  - versionName: 0.4.6
+    versionCode: 18
+    commit: v0.4.6
+    subdir: android/app
+    gradle:
+      - yes
+    srclibs:
+      - rustup@1.28.2
+    prebuild:
+      - echo 'fdroidBuild=true' >> ../gradle.properties
+    build:
+      - export ANDROID_NDK_HOME=$$NDK$$
+      - export ANDROID_NDK_ROOT=$$NDK$$
+      - $$rustup$$/rustup-init.sh -y --default-toolchain 1.100.1 --target aarch64-linux-android x86_64-linux-android
+      - source $HOME/.cargo/env
+      - cargo install cargo-ndk@4.1.2 --locked
+      - pushd ../..
+      - RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384" cargo ndk -t arm64-v8a -t x86_64 -o android/app/src/main/jniLibs build -p jericho-ffi --release --locked
+      - cargo build -p jericho-ffi --locked
+      - cargo run -p jericho-ffi --locked --features bindgen-cli --bin uniffi-bindgen -- generate --library target/debug/libjericho_ffi.so --language kotlin --no-format --out-dir android/app/src/main/java
+      - popd
+    ndk: 27.2.12479018
+
+AutoUpdateMode: Version v%v
+UpdateCheckMode: Tags ^v[0-9]+\.[0-9]+\.[0-9]+$
+CurrentVersion: 0.4.6
+CurrentVersionCode: 18

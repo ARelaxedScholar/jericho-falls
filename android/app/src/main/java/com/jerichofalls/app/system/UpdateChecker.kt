@@ -42,6 +42,7 @@ object UpdateChecker {
     }.getOrDefault("0.1.0")
 
     suspend fun checkForUpdate(context: Context): AvailableUpdate? = withContext(Dispatchers.IO) {
+        if (!com.jerichofalls.app.BuildConfig.ENABLE_UPDATE_CHECK) return@withContext null
         val installed = currentVersionName(context)
         runCatching {
             val conn = (URL(RELEASES_API_URL).openConnection() as HttpURLConnection).apply {

@@ -12,13 +12,16 @@ android {
         applicationId = "com.jerichofalls.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 17
-        versionName = "0.4.5"
+        versionCode = 18
+        versionName = "0.4.6"
 
         ndk {
             // Release Gate 1 targets modern 64-bit ARM + x86_64 emulator.
             abiFilters += listOf("arm64-v8a", "x86_64")
         }
+
+        val isFdroidBuild = providers.gradleProperty("fdroidBuild").orNull?.toBoolean() == true
+        buildConfigField("boolean", "ENABLE_UPDATE_CHECK", (!isFdroidBuild).toString())
     }
 
     val keystorePath = System.getenv("JERICHO_KEYSTORE_PATH")
@@ -79,6 +82,13 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
+    }
+
+    dependenciesInfo {
+        // Strip Google Play Signing dependency metadata block for F-Droid scanner & Reproducible Builds.
+        includeInApk = false
+        includeInBundle = false
     }
 
     testOptions {
