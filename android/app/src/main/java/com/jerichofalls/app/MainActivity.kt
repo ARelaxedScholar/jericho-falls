@@ -54,7 +54,6 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -71,6 +70,7 @@ import com.jerichofalls.app.bluetooth.DeviceMatcher
 import com.jerichofalls.app.bluetooth.LightspeedAutoMapper
 import com.jerichofalls.app.bluetooth.RfcommTransport
 import com.jerichofalls.app.bluetooth.TransportEvent
+import com.jerichofalls.app.bluetooth.collectTransportEvents
 import com.jerichofalls.app.data.ListeningInsightsStore
 import com.jerichofalls.app.data.LocalProfileStore
 import com.jerichofalls.app.data.SavedPeqPreset
@@ -97,6 +97,7 @@ import com.jerichofalls.core.FfiProtocolEvent
 import com.jerichofalls.core.FfiSessionInput
 import com.jerichofalls.core.FfiTransport
 import com.jerichofalls.core.fitCompositeToHardwareBands
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -158,7 +159,9 @@ private fun JerichoAppShell(
     val scope = rememberCoroutineScope()
 
     var activeProfile by remember { mutableStateOf(FfiDeviceProfile.SPACE_TRAVEL2_RFCOMM) }
-    val session = remember(activeProfile) { DeviceSession(activeProfile, 1u) }
+    // Change the session synchronously with the profile. A fast SPP reply can
+    // arrive before Compose runs the next recomposition.
+    var session by remember { mutableStateOf(DeviceSession(activeProfile, 1u)) }
     // Keep a single MutableState holder across profile switches so the long-lived
     // `LaunchedEffect(activeTransport)` collector never writes to an orphaned delegate.
     var sessionState by remember { mutableStateOf(session.currentState()) }
@@ -302,6 +305,10 @@ private fun JerichoAppShell(
         softwareDspEngine.apply(effectiveProfile, leftTrim, rightTrim)
     }
 
+    // ON_RESUME can run even earlier than the first LaunchedEffect. Gate all
+    // callers, including the permission callback, on actual subscription.
+    val transportReady = remember(rfcommTransport, bleTransport) { CompletableDeferred<Unit>() }
+
     fun connectTo(device: BondedDeviceItem, rememberSelection: Boolean = false) {
         val targetProfile = inferProfileFromDeviceName(device.name)
         val transport: BluetoothTransport = (
@@ -312,7 +319,10 @@ private fun JerichoAppShell(
         handshakeTimeoutJob = null
         if (activeProfile != targetProfile) {
             activeProfile = targetProfile
+            session = DeviceSession(targetProfile, 1u)
+            sessionState = session.currentState()
         }
+        isConnected = false
         activeDeviceName = device.name
         pendingConnectAddress = device.address
         discoveredUuids = runCatching {
@@ -344,7 +354,10 @@ private fun JerichoAppShell(
         isConnecting = true
         firmwareVersion = null
         connectionStatus = "Connecting to ${device.name}..."
-        scope.launch(Dispatchers.IO) { transport.connect(device.address) }
+        scope.launch(Dispatchers.IO) {
+            transportReady.await()
+            transport.connect(device.address)
+        }
     }
 
     fun sendPeqFrames(frames: List<ByteArray>) {
@@ -437,11 +450,10 @@ private fun JerichoAppShell(
     // Collect BOTH RFCOMM and BLE transports from first frame so switching
     // profiles (e.g. default ST2 RFCOMM -> Golden Ages 2 BLE) never drops
     // early Connecting/Disconnected/HandshakeReady events during recomposition.
-    val currentSession by rememberUpdatedState(session)
     LaunchedEffect(rfcommTransport, bleTransport) {
         val transports = listOfNotNull(rfcommTransport, bleTransport)
         if (transports.isEmpty()) return@LaunchedEffect
-        kotlinx.coroutines.flow.merge(*transports.map { it.events }.toTypedArray()).collect { event ->
+        collectTransportEvents(transports, transportReady) collect@{ event ->
             val expectedKind = if (activeProfile == FfiDeviceProfile.GOLDEN_AGES2) {
                 FfiTransport.BLE_GATT
             } else {
@@ -450,7 +462,7 @@ private fun JerichoAppShell(
             if (event.transport != expectedKind) return@collect
             val transport = (if (expectedKind == FfiTransport.BLE_GATT) bleTransport else rfcommTransport)
                 ?: return@collect
-            val liveSession = currentSession
+            val liveSession = session
             when (event) {
                 is TransportEvent.Connecting -> {
                     handshakeTimeoutJob?.cancel()
@@ -592,7 +604,7 @@ private fun JerichoAppShell(
                     isConnecting = false
                     pendingConnectAddress = null
                     if (!isAudioOnlyDevice) {
-                        connectionStatus = "Disconnected"
+                        connectionStatus = (transport as? RfcommTransport)?.disconnectMessage ?: "Disconnected"
                     }
                 }
             }
@@ -770,6 +782,7 @@ private fun JerichoAppShell(
                     deviceName = activeDeviceName,
                     firmwareVersion = firmwareVersion,
                     isConnected = isConnected,
+                    isConnecting = isConnecting,
                     isAudioOnly = isAudioOnlyDevice,
                     softwareDspEnabled = softwareDspEnabled,
                     onToggleSoftwareDsp = { enabled ->
@@ -976,10 +989,12 @@ private fun isKnownAudioOnlyModel(name: String): Boolean {
     return "moondrop block" in lower || "md-tws-030" in lower
 }
 
-private fun inferProfileFromDeviceName(name: String): FfiDeviceProfile {
+internal fun inferProfileFromDeviceName(name: String): FfiDeviceProfile {
     val lower = name.lowercase()
     return when {
         "pudding" in lower || "md-tws-056" in lower -> FfiDeviceProfile.PUDDING
+        // MIRAGE (#16) shares Pudding's ANC V2 and 10-band PEQ. Avoid matching cars named Mirage.
+        Regex("""\b(?:moondrop\s+mirage|md-tws-063)\b""").containsMatchIn(lower) -> FfiDeviceProfile.PUDDING
         Regex("""(?i)\bevo\s*2\b""").containsMatchIn(name) -> FfiDeviceProfile.EVO2
         Regex("""(?i)\bedge\b""").containsMatchIn(name) -> FfiDeviceProfile.EDGE
         "golden ages 2" in lower || "ga2" in lower || "梦回2" in lower -> FfiDeviceProfile.GOLDEN_AGES2

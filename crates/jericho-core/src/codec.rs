@@ -1935,7 +1935,12 @@ impl ProtocolCodec for SpaceTravel2RfcommCodec {
                         Ok(Some(ProtocolEvent::Battery(BatterySnapshot {
                             left: Self::battery_value(*left_value)?,
                             right: Self::battery_value(*right_value)?,
-                            case: Some(Self::battery_value(*case_value)?),
+                            // MIRAGE #16: preserve the two bud readings when the case
+                            // returns FF. Never interpret this byte as a percentage.
+                            case: Some(match *case_value {
+                                constants::MIRAGE_RF_CASE_UNKNOWN => BudBattery::Unknown,
+                                value => Self::battery_value(value)?,
+                            }),
                         })))
                     }
                     _ => Err(ProtocolError::InvalidPayloadLength {

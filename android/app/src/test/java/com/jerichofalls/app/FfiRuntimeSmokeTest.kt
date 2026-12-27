@@ -17,8 +17,10 @@ import com.jerichofalls.core.deriveRelayCredentials
 import com.jerichofalls.core.encryptVaultSnapshotJson
 import com.jerichofalls.core.jerichoCoreVersion
 import com.jerichofalls.core.mergeVaultSnapshotsJson
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -98,6 +100,27 @@ class FfiRuntimeSmokeTest {
             com.jerichofalls.core.FfiBudBattery.Percentage(50u),
             evo2.currentState().rightBattery,
         )
+    }
+
+    @Test
+    fun mirageUsesPuddingAncAndTenBandPeq() {
+        val profile = inferProfileFromDeviceName("MOONDROP MIRAGE")
+        assertEquals(FfiDeviceProfile.PUDDING, profile)
+        assertEquals(profile, inferProfileFromDeviceName("md-tws-063"))
+        assertNotEquals(profile, inferProfileFromDeviceName("Mitsubishi Mirage"))
+        assertNotEquals(profile, inferProfileFromDeviceName("MD-TWS-0630"))
+
+        val session = DeviceSession(profile, 1u)
+        assertEquals(10u.toUByte(), session.currentState().peqBandCap)
+        assertArrayEquals(
+            byteArrayOf(0xFF.toByte(), 0x04, 0x00, 0x00, 0x00, 0x1D, 0x40, 0x03),
+            session.encodeQueryAncMode(),
+        )
+        session.step(FfiSessionInput.HandshakeVerified(FfiTransport.CLASSIC_RFCOMM))
+        val frames = session.encodeApplyCompositeEq().frames
+        assertEquals(3, frames.size)
+        assertEquals(8 + 74, frames[1].size)
+        assertArrayEquals(byteArrayOf(0x0A, 0x05, 0x00, 0x09), frames[2].copyOfRange(6, 10))
     }
 
     @Test

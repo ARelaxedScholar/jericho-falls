@@ -103,6 +103,7 @@ fun DashboardScreen(
     deviceName: String,
     firmwareVersion: String?,
     isConnected: Boolean,
+    isConnecting: Boolean = false,
     isAudioOnly: Boolean = false,
     softwareDspEnabled: Boolean = false,
     onToggleSoftwareDsp: (Boolean) -> Unit = {},
@@ -323,13 +324,13 @@ fun DashboardScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Earbuds Disconnected",
+                            text = if (isConnecting) "Connecting to controls…" else "Controls disconnected",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onErrorContainer,
                         )
                         Text(
-                            text = "Hardware controls are paused until connected.",
+                            text = connectionStatus,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.85f),
                         )
@@ -344,9 +345,10 @@ fun DashboardScreen(
                             )
                             if (target != null) onConnectDevice(target) else showDeviceSheet = true
                         },
+                        enabled = !isConnecting,
                         shape = style.buttonShape,
                     ) {
-                        Text("Connect")
+                        Text(if (isConnecting) "Connecting…" else "Connect")
                     }
                 }
             }
@@ -696,7 +698,7 @@ fun DashboardScreen(
                         Card(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable {
+                                .clickable(enabled = !isConnecting) {
                                     showDeviceSheet = false
                                     onConnectDevice(device)
                                 },
@@ -722,7 +724,7 @@ fun DashboardScreen(
                                     )
                                 }
                                 Text(
-                                    text = "Connect",
+                                    text = if (isConnecting) "Connecting…" else "Connect",
                                     style = MaterialTheme.typography.labelLarge,
                                     color = MaterialTheme.colorScheme.primary,
                                 )

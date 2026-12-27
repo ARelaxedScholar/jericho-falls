@@ -1923,6 +1923,28 @@ fn vector_7_eca_9eca0000_framing_golden_vectors() {
 }
 
 #[test]
+fn mirage_rfcomm_preserves_bud_readings_with_unknown_case() {
+    let codec = st2_rf();
+    // FW 3.5.2, issue #16: both the LR and LRC queries returned this frame.
+    let rx = hex("FF 04 00 06 00 1D 1B 01 01 00 02 50 03 FF");
+    assert_eq!(
+        codec.decode_frame(&rx).unwrap(),
+        Some(ProtocolEvent::Battery(BatterySnapshot {
+            left: BudBattery::Unknown,
+            right: BudBattery::Percentage(80),
+            case: Some(BudBattery::Unknown),
+        }))
+    );
+    for invalid in [
+        "FF 04 00 06 00 1D 1B 01 01 FF 02 50 03 64",
+        "FF 04 00 06 00 1D 1B 01 01 00 02 50 03 65",
+        "FF 04 00 06 00 1D 1B 01 01 00 02 50 04 FF",
+    ] {
+        assert!(codec.decode_frame(&hex(invalid)).is_err());
+    }
+}
+
+#[test]
 fn pudding_rfcomm_10_band_peq_golden_vector() {
     assert_eq!(DeviceProfile::Pudding.peq_band_count(), Some(10));
     assert_eq!(DeviceProfile::SpaceTravel2Rfcomm.peq_band_count(), Some(5));
