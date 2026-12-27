@@ -70,7 +70,6 @@ import com.jerichofalls.app.bluetooth.DeviceMatcher
 import com.jerichofalls.app.bluetooth.LightspeedAutoMapper
 import com.jerichofalls.app.bluetooth.RfcommTransport
 import com.jerichofalls.app.bluetooth.TransportEvent
-import com.jerichofalls.app.bluetooth.collectTransportEvents
 import com.jerichofalls.app.data.ListeningInsightsStore
 import com.jerichofalls.app.data.LocalProfileStore
 import com.jerichofalls.app.data.SavedPeqPreset
@@ -101,7 +100,9 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.onSubscription
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Thin Compose host (`SPEC.md` §3.1, §5.1).
@@ -453,7 +454,16 @@ private fun JerichoAppShell(
     LaunchedEffect(rfcommTransport, bleTransport) {
         val transports = listOfNotNull(rfcommTransport, bleTransport)
         if (transports.isEmpty()) return@LaunchedEffect
-        collectTransportEvents(transports, transportReady) collect@{ event ->
+        val pendingSubscriptions = AtomicInteger(transports.size)
+        kotlinx.coroutines.flow.merge(
+            *transports.map { transport ->
+                transport.events.onSubscription {
+                    if (pendingSubscriptions.decrementAndGet() == 0) {
+                        transportReady.complete(Unit)
+                    }
+                }
+            }.toTypedArray(),
+        ).collect { event ->
             val expectedKind = if (activeProfile == FfiDeviceProfile.GOLDEN_AGES2) {
                 FfiTransport.BLE_GATT
             } else {

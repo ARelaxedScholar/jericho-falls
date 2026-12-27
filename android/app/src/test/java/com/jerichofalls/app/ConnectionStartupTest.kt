@@ -42,18 +42,28 @@ class ConnectionStartupTest {
             assertEquals(1, rf.events.subscriptionCount.value)
             assertEquals(1, ble.events.subscriptionCount.value)
             rf.connect("paired")
+            ble.connect("paired-le")
         }
         val collect = launch {
             collectTransportEvents(listOf(rf, ble), ready) {
                 received.add(it)
-                if (it is TransportEvent.Connected) connected.complete(Unit)
+                if (received.size == 4) connected.complete(Unit)
             }
         }
         withTimeout(2_000L) { connected.await() }
         start.join()
-        assertEquals(listOf(TransportEvent.Connecting(rf.kind), TransportEvent.Connected(rf.kind)), received)
+        assertEquals(
+            setOf(
+                TransportEvent.Connecting(rf.kind),
+                TransportEvent.Connected(rf.kind),
+                TransportEvent.Connecting(ble.kind),
+                TransportEvent.Connected(ble.kind),
+            ),
+            received.toSet(),
+        )
         collect.cancelAndJoin()
         assertEquals(0, rf.events.subscriptionCount.value)
+        assertEquals(0, ble.events.subscriptionCount.value)
     }
 
     @Test

@@ -1,25 +1,44 @@
 package com.jerichofalls.app.bluetooth
 
 import com.jerichofalls.core.FfiTransport
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharedFlow
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.flow.onSubscription
 
-/** Install both non-replaying event subscriptions before allowing the first connection. */
+/**
+ * Wrap each transport's non-replaying [SharedFlow] so [ready] completes only
+ * after every transport has an active subscriber slot registered.
+ */
+internal fun subscribedTransportFlows(
+    transports: List<BluetoothTransport>,
+    ready: CompletableDeferred<Unit>,
+): Array<Flow<TransportEvent>> {
+    if (transports.isEmpty()) {
+        ready.complete(Unit)
+        return emptyArray()
+    }
+    val remaining = AtomicInteger(transports.size)
+    return transports.map { transport ->
+        transport.events.onSubscription {
+            if (remaining.decrementAndGet() == 0) {
+                ready.complete(Unit)
+            }
+        }
+    }.toTypedArray()
+}
+
+/** Install all non-replaying event subscriptions and collect them serially via [merge]. */
 internal suspend fun collectTransportEvents(
     transports: List<BluetoothTransport>,
     ready: CompletableDeferred<Unit>,
     onEvent: (TransportEvent) -> Unit,
-) = coroutineScope<Unit> {
-    for (transport in transports) {
-        // SharedFlow drops emissions without subscribers, even with extraBufferCapacity.
-        launch(start = CoroutineStart.UNDISPATCHED) {
-            transport.events.collect { onEvent(it) }
-        }
-    }
-    ready.complete(Unit)
+) {
+    val flows = subscribedTransportFlows(transports, ready)
+    if (flows.isEmpty()) return
+    merge(*flows).collect { onEvent(it) }
 }
 
 /**
