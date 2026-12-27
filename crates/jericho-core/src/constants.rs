@@ -228,6 +228,9 @@ pub const ST2_RF_BATTERY_CHANNEL_RIGHT: u8 = 0x02;
 /// Battery byte meaning "reading unavailable" — §2A.3 `[VERIFIED]`.
 pub const ST2_RF_BATTERY_UNKNOWN: u8 = 0x00;
 
+/// MIRAGE fw 3.5.2 (#16): non-percentage in the tagged case slot only.
+pub const MIRAGE_RF_CASE_UNKNOWN: u8 = 0xFF;
+
 /// Highest battery byte that is a valid percentage — §2A.3 `[VERIFIED]`.
 pub const ST2_RF_BATTERY_MAX_PERCENT: u8 = 100;
 

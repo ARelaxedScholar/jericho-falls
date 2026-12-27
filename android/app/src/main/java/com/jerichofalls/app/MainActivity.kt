@@ -975,10 +975,12 @@ private fun isKnownAudioOnlyModel(name: String): Boolean {
     return "moondrop block" in lower || "md-tws-030" in lower
 }
 
-private fun inferProfileFromDeviceName(name: String): FfiDeviceProfile {
+internal fun inferProfileFromDeviceName(name: String): FfiDeviceProfile {
     val lower = name.lowercase()
     return when {
         "pudding" in lower || "md-tws-056" in lower -> FfiDeviceProfile.PUDDING
+        // MIRAGE (#16) shares Pudding's ANC V2 and 10-band PEQ. Avoid matching cars named Mirage.
+        Regex("""\b(?:moondrop\s+mirage|md-tws-063)\b""").containsMatchIn(lower) -> FfiDeviceProfile.PUDDING
         Regex("""(?i)\bevo\s*2\b""").containsMatchIn(name) -> FfiDeviceProfile.EVO2
         Regex("""(?i)\bedge\b""").containsMatchIn(name) -> FfiDeviceProfile.EDGE
         "golden ages 2" in lower || "ga2" in lower || "梦回2" in lower -> FfiDeviceProfile.GOLDEN_AGES2

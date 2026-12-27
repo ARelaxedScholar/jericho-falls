@@ -60,6 +60,12 @@
 | **Gain & Indicator LED** | Gain `00 1D 1E 01/02` (`2`=Low, `1`=Med, `0`=High); LED `00 1D 26 01/02` (`0`=Off, `1`=On) | `[VERIFIED]` |
 | **Codec Target** | `GaiaV3BleCodec` (shared 4-byte GAIA V3/V4 PDU `[00 1D cmd_hi cmd_lo payload]`) | `[VERIFIED]` |
 
+**MOONDROP MIRAGE** ([`MD-TWS-063`](https://moondroplab.com/en/products/mirage), `fw 3.5.2`) — Android uses the Pudding profile based on the [#16 read-only capture](https://github.com/ARelaxedScholar/jericho-falls/issues/16) by `@windigerbus` (secure SPP, requested channel `1`):
+
+- ANC V2 `40 03` → `41 03 00`; gain, LED and multipoint reads also match Pudding.
+- Both battery queries return `1B 01 01 00 02 50 03 FF`. Preserve L unknown and R 80%; treat `FF` in the case slot as unknown, not a percentage or a docking indication.
+- PEQ reads: 39 bytes each for `00 04` and `05 09`, 74 bytes for `00 09` (`0B 05 00 09 00 25 <10 × 7B>`). `[VERIFIED]` read-back / `[VERIFY]` writes on MIRAGE.
+
 ### 1.6 Moondrop Edge (Over-Ear ANC Headphones, `fw 1.4.0`) — Classic SPP/RFCOMM
 | Field | Value | Status |
 | :--- | :--- | :--- |
