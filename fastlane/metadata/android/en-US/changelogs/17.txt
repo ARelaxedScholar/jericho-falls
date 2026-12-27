@@ -1,0 +1,3 @@
+- Add hardware-verified MOONDROP MIRAGE (MD-TWS-063, fw 3.5.2) support with ANC V2 and native 10-band hardware PEQ (PR #17 by @windigerbus)
+- Preserve earbud battery readings when MIRAGE reports 0xFF in the case-battery slot
+- Fix Android cold-start Bluetooth SharedFlow race, update session synchronously on profile switch, and add a 6-second RFCOMM connect timeout so stalled sockets can retry cleanly
