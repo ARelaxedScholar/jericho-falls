@@ -908,7 +908,7 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_jericho_ffi_fn_func_encrypt_vault_snapshot_json(`masterKeyBytes`: RustBuffer.ByValue,`nonceBytes`: RustBuffer.ByValue,`snapshotJson`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
-    external fun uniffi_jericho_ffi_fn_func_fit_autoeq_target(`measurement`: RustBuffer.ByValue,`target`: RustBuffer.ByValue,`bands`: Byte,uniffi_out_err: Pointer, 
+    external fun uniffi_jericho_ffi_fn_func_fit_autoeq_target(`measurement`: RustBuffer.ByValue,`target`: RustBuffer.ByValue,`bands`: Byte,`limits`: RustBuffer.ByValue,uniffi_out_err: Pointer,
     ): RustBuffer.ByValue
     external fun uniffi_jericho_ffi_fn_func_fit_composite_to_hardware_bands(`virtualLayers`: RustBuffer.ByValue,`maxHardwareBands`: Byte,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
@@ -1060,7 +1060,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_jericho_ffi_checksum_func_encrypt_vault_snapshot_json() and 0xFFFF) != 19595) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_jericho_ffi_checksum_func_fit_autoeq_target() and 0xFFFF) != 62835) {
+    if ((lib.uniffi_jericho_ffi_checksum_func_fit_autoeq_target() and 0xFFFF) != 39820) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_jericho_ffi_checksum_func_fit_composite_to_hardware_bands() and 0xFFFF) != 10522) {
@@ -3011,17 +3011,17 @@ public object FfiConverterTypeFfiSessionState: FfiConverterRustBuffer<FfiSession
  */
 data class FfiTargetFit (
     var `profile`: FfiPeqProfile
-    , 
+    ,
     var `beforeDb`: kotlin.Double
-    , 
+    ,
     var `afterDb`: kotlin.Double
-    
+
 ){
-    
 
-    
 
-    
+
+
+
     companion object
 }
 
@@ -3093,6 +3093,64 @@ public object FfiConverterTypeFfiTransportFingerprint: FfiConverterRustBuffer<Ff
             FfiConverterSequenceString.write(value.`bleServiceUuids`, buf)
             FfiConverterBoolean.write(value.`hasGaiaRfcommChannel16`, buf)
             FfiConverterUByte.write(value.`bleCandidateCount`, buf)
+    }
+}
+
+
+
+data class TargetLimits (
+    var `minHz`: kotlin.UShort = 20u
+    ,
+    var `maxHz`: kotlin.UShort = 10000u
+    ,
+    var `minQ`: kotlin.Float = 0.4f
+    ,
+    var `maxQ`: kotlin.Float = 4.0f
+    ,
+    var `maxCutDb`: kotlin.UByte = 12u
+    ,
+    var `trebleLiftDb`: kotlin.UByte? = 3u
+
+){
+
+
+
+
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeTargetLimits: FfiConverterRustBuffer<TargetLimits> {
+    override fun read(buf: ByteBuffer): TargetLimits {
+        return TargetLimits(
+            FfiConverterUShort.read(buf),
+            FfiConverterUShort.read(buf),
+            FfiConverterFloat.read(buf),
+            FfiConverterFloat.read(buf),
+            FfiConverterUByte.read(buf),
+            FfiConverterOptionalUByte.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: TargetLimits) = (
+            FfiConverterUShort.allocationSize(value.`minHz`) +
+            FfiConverterUShort.allocationSize(value.`maxHz`) +
+            FfiConverterFloat.allocationSize(value.`minQ`) +
+            FfiConverterFloat.allocationSize(value.`maxQ`) +
+            FfiConverterUByte.allocationSize(value.`maxCutDb`) +
+            FfiConverterOptionalUByte.allocationSize(value.`trebleLiftDb`)
+    )
+
+    override fun write(value: TargetLimits, buf: ByteBuffer) {
+            FfiConverterUShort.write(value.`minHz`, buf)
+            FfiConverterUShort.write(value.`maxHz`, buf)
+            FfiConverterFloat.write(value.`minQ`, buf)
+            FfiConverterFloat.write(value.`maxQ`, buf)
+            FfiConverterUByte.write(value.`maxCutDb`, buf)
+            FfiConverterOptionalUByte.write(value.`trebleLiftDb`, buf)
     }
 }
 
@@ -5034,19 +5092,20 @@ public object FfiConverterSequenceTypeFfiSessionEffect: FfiConverterRustBuffer<L
         /**
          * Fit peaking cuts between two frequency responses given as Hz/dB text.
          */
-    @Throws(JerichoException::class) fun `fitAutoeqTarget`(`measurement`: kotlin.String, `target`: kotlin.String, `bands`: kotlin.UByte): FfiTargetFit {
+    @Throws(JerichoException::class) fun `fitAutoeqTarget`(`measurement`: kotlin.String, `target`: kotlin.String, `bands`: kotlin.UByte, `limits`: TargetLimits = TargetLimits()): FfiTargetFit {
             return FfiConverterTypeFfiTargetFit.lift(
     uniffiRustCallWithError(JerichoException) { _status ->
     UniffiLib.uniffi_jericho_ffi_fn_func_fit_autoeq_target(
-    
-        
+
+
         FfiConverterString.lower(`measurement`),
         FfiConverterString.lower(`target`),
-        FfiConverterUByte.lower(`bands`),_status)
+        FfiConverterUByte.lower(`bands`),
+        FfiConverterTypeTargetLimits.lower(`limits`),_status)
 }
     )
     }
-    
+
 
         /**
          * Fit N virtual PEQ layers onto at most `max_hardware_bands` peaking filters.

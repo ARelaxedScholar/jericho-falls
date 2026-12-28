@@ -2,6 +2,8 @@ package com.jerichofalls.app
 
 import com.jerichofalls.app.ui.readCurves
 import com.jerichofalls.core.JerichoException
+import com.jerichofalls.core.TargetLimits
+import com.jerichofalls.core.computePeqResponseDb
 import com.jerichofalls.core.fitAutoeqTarget
 import java.io.File
 import org.junit.Assert.assertEquals
@@ -26,6 +28,26 @@ class AutoEqTargetTest {
         }
         assertEquals(10, fitAutoeqTarget(measurements[0].text(), targets[0].text(), 10u).profile.bands.size)
         assertThrows(JerichoException.Parse::class.java) { fitAutoeqTarget("", targets[0].text(), 5u) }
+    }
+
+    @Test
+    fun softerTrebleByDefaultAndCustomLimitsOverJni() {
+        val from = curves.first { it.model == "MIRAGE" }.text()
+        val to = curves.first { it.name == "PEQdB Diamond β" }.text()
+        val defaults = TargetLimits()
+        assertEquals(10000, defaults.maxHz.toInt())
+        fun lift(limits: TargetLimits): Double {
+            val eq = fitAutoeqTarget(from, to, 10u, limits).profile
+            val (mid, treble) = computePeqResponseDb(eq, listOf(1000.0, 8000.0))
+            return treble - mid
+        }
+        assertTrue(lift(defaults) < lift(defaults.copy(trebleLiftDb = null)) - 2.0)
+        val custom = TargetLimits(minHz = 80u, maxHz = 6500u, minQ = 1.2f, maxQ = 1.8f, maxCutDb = 3u)
+        val eq = fitAutoeqTarget(from, to, 10u, custom).profile
+        assertTrue(eq.bands.all { it.freqHz.toInt() in 80..6500 && it.q in 1.2f..1.8f && it.gainDb in -3f..0f })
+        assertThrows(JerichoException.Parse::class.java) {
+            fitAutoeqTarget(from, to, 5u, custom.copy(maxQ = Float.NaN))
+        }
     }
 
     @Test

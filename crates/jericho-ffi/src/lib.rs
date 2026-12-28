@@ -16,6 +16,7 @@
 
 use std::sync::{Arc, RwLock};
 
+use jericho_core::target::TargetLimits;
 use jericho_core::{
     AgentEndpointConfig, AncMode, BatterySnapshot, BudBattery, CalibrationQuizResult,
     CompositeEqResult, CryptoError, DeviceProfile, DeviceSession as CoreDeviceSession, FilterType,
@@ -1118,20 +1119,32 @@ pub struct FfiTargetFit {
     pub after_db: f64,
 }
 
+#[uniffi::remote(Record)]
+struct TargetLimits {
+    #[uniffi(default = 20)]
+    min_hz: u16,
+    #[uniffi(default = 10000)]
+    max_hz: u16,
+    #[uniffi(default = 0.4)]
+    min_q: f32,
+    #[uniffi(default = 4.0)]
+    max_q: f32,
+    #[uniffi(default = 12)]
+    max_cut_db: u8,
+    #[uniffi(default = Some(3))]
+    treble_lift_db: Option<u8>,
+}
+
 /// Fit peaking cuts between two frequency responses given as Hz/dB text.
-#[uniffi::export]
+#[uniffi::export(default(limits))]
 pub fn fit_autoeq_target(
     measurement: String,
     target: String,
     bands: u8,
+    limits: TargetLimits,
 ) -> Result<FfiTargetFit, JerichoError> {
-    let parse = |name, text: &str| {
-        jericho_core::target::parse_curve(text).ok_or_else(|| JerichoError::Parse {
-            detail: format!("{name} needs two columns (Hz, dB) from 20 Hz to 10 kHz"),
-        })
-    };
-    let (measurement, target) = (parse("Measurement", &measurement)?, parse("Target", &target)?);
-    let fit = jericho_core::target::fit_target(&measurement, &target, bands);
+    let fit = jericho_core::target::fit_target(&measurement, &target, bands, limits)
+        .map_err(|detail| JerichoError::Parse { detail: detail.into() })?;
     Ok(FfiTargetFit {
         profile: fit.profile.into(),
         before_db: fit.before_db,
