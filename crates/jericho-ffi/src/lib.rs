@@ -1127,11 +1127,11 @@ struct TargetLimits {
     max_hz: u16,
     #[uniffi(default = 0.4)]
     min_q: f32,
-    #[uniffi(default = 4.0)]
+    #[uniffi(default = 2.0)]
     max_q: f32,
-    #[uniffi(default = 12)]
+    #[uniffi(default = 10)]
     max_cut_db: u8,
-    #[uniffi(default = Some(3))]
+    #[uniffi(default = Some(6))]
     treble_lift_db: Option<u8>,
 }
 

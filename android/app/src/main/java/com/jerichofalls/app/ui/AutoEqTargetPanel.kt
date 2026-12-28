@@ -40,6 +40,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.jerichofalls.app.R
+import com.jerichofalls.app.data.LocalProfileStore
 import com.jerichofalls.core.FfiPeqProfile
 import com.jerichofalls.core.FfiTargetFit
 import com.jerichofalls.core.JerichoException
@@ -80,7 +81,8 @@ internal fun readCurves(input: InputStream): List<Curve> =
 /** Fits an EQ from a measurement to a target. Nothing reaches the earbuds until [onLoad]. */
 @Composable
 internal fun AutoEqTargetPanel(bandCount: Int, deviceName: String?, onLoad: (FfiPeqProfile) -> Unit) {
-    val resources = LocalContext.current.resources
+    val context = LocalContext.current
+    val store = remember(context) { LocalProfileStore(context) }
     var curves by remember { mutableStateOf(emptyList<Curve>()) }
     var source by remember { mutableStateOf<Curve?>(null) }
     var target by remember { mutableStateOf<Curve?>(null) }
@@ -91,9 +93,11 @@ internal fun AutoEqTargetPanel(bandCount: Int, deviceName: String?, onLoad: (Ffi
 
     LaunchedEffect(deviceName) {
         if (curves.isEmpty()) {
-            curves = withContext(Dispatchers.IO) {
-                resources.openRawResource(R.raw.autoeq_curves).use(::readCurves)
+            val (bundled, saved) = withContext(Dispatchers.IO) {
+                context.resources.openRawResource(R.raw.autoeq_curves).use(::readCurves) to store.loadAutoEqLimits()
             }
+            limits = saved
+            curves = bundled
             target = curves.first { it.isTarget }
         }
         // Follow the connected headphones, unless the user picked other ones or a file.
@@ -113,6 +117,7 @@ internal fun AutoEqTargetPanel(bandCount: Int, deviceName: String?, onLoad: (Ffi
     }
     if (advanced) {
         TargetLimitsDialog(limits, onDismiss = { advanced = false }) {
+            store.saveAutoEqLimits(it)
             limits = it
             advanced = false
         }
@@ -134,7 +139,11 @@ internal fun AutoEqTargetPanel(bandCount: Int, deviceName: String?, onLoad: (Ffi
                 CurveMenu("Measurement", source, measurements.filter { it.model == model }, canImport = false) { source = it }
             }
             CurveMenu("Target", target, targets) { target = it }
-            TextButton(onClick = { advanced = true }, modifier = Modifier.fillMaxWidth()) {
+            TextButton(
+                onClick = { advanced = true },
+                enabled = curves.isNotEmpty(),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
                 val lift = limits.trebleLiftDb?.let { "$it dB" } ?: "Off"
                 Text("Advanced · ${limits.minHz}–${limits.maxHz} Hz · Treble limit: $lift")
             }

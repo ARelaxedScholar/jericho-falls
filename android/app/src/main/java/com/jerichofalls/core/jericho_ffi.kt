@@ -3105,11 +3105,11 @@ data class TargetLimits (
     ,
     var `minQ`: kotlin.Float = 0.4f
     ,
-    var `maxQ`: kotlin.Float = 4.0f
+    var `maxQ`: kotlin.Float = 2.0f
     ,
-    var `maxCutDb`: kotlin.UByte = 12u
+    var `maxCutDb`: kotlin.UByte = 10u
     ,
-    var `trebleLiftDb`: kotlin.UByte? = 3u
+    var `trebleLiftDb`: kotlin.UByte? = 6u
 
 ){
 

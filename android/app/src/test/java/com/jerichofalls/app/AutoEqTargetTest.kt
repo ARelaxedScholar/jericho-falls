@@ -24,6 +24,7 @@ class AutoEqTargetTest {
         measurements.forEachIndexed { i, from ->
             val fit = fitAutoeqTarget(from.text(), targets[i % 3].text(), 5u)
             assertEquals(5, fit.profile.bands.size)
+            assertTrue(fit.profile.bands.all { it.freqHz.toInt() in 20..10000 && it.q in 0.4f..2f && it.gainDb in -10f..0f })
             assertTrue("${from.model} ${from.name}", fit.afterDb < fit.beforeDb)
         }
         assertEquals(10, fitAutoeqTarget(measurements[0].text(), targets[0].text(), 10u).profile.bands.size)
@@ -35,13 +36,15 @@ class AutoEqTargetTest {
         val from = curves.first { it.model == "MIRAGE" }.text()
         val to = curves.first { it.name == "PEQdB Diamond β" }.text()
         val defaults = TargetLimits()
-        assertEquals(10000, defaults.maxHz.toInt())
+        assertEquals(TargetLimits(20u, 10000u, 0.4f, 2f, 10u, 6u), defaults)
         fun lift(limits: TargetLimits): Double {
             val eq = fitAutoeqTarget(from, to, 10u, limits).profile
             val (mid, treble) = computePeqResponseDb(eq, listOf(1000.0, 8000.0))
             return treble - mid
         }
-        assertTrue(lift(defaults) < lift(defaults.copy(trebleLiftDb = null)) - 2.0)
+        val defaultLift = lift(defaults)
+        assertTrue(defaultLift < lift(defaults.copy(trebleLiftDb = null)) - 1.0)
+        assertTrue(lift(defaults.copy(trebleLiftDb = 3u)) < defaultLift - 2.0)
         val custom = TargetLimits(minHz = 80u, maxHz = 6500u, minQ = 1.2f, maxQ = 1.8f, maxCutDb = 3u)
         val eq = fitAutoeqTarget(from, to, 10u, custom).profile
         assertTrue(eq.bands.all { it.freqHz.toInt() in 80..6500 && it.q in 1.2f..1.8f && it.gainDb in -3f..0f })

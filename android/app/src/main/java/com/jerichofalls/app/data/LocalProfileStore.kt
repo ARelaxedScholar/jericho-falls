@@ -8,6 +8,7 @@ import com.jerichofalls.core.FfiFilterType
 import com.jerichofalls.core.FfiListenerCalibrationProfile
 import com.jerichofalls.core.FfiPeqBand
 import com.jerichofalls.core.FfiPeqProfile
+import com.jerichofalls.core.TargetLimits
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -175,6 +176,7 @@ class LocalProfileStore(context: Context) {
         private const val KEY_ACTIVE_LISTENER_ID = "active_listener_id"
         private const val KEY_CUSTOM_PRESETS = "custom_presets_json"
         private const val KEY_LAST_PEQ = "last_peq_json"
+        private const val KEY_AUTOEQ_LIMITS = "autoeq_limits_json"
         private const val KEY_THEME_SPEC = "theme_spec_json"
         private const val KEY_LAST_DEVICE_ADDRESS = "last_device_address"
     }
@@ -275,6 +277,31 @@ class LocalProfileStore(context: Context) {
 
     fun saveLastPeq(profile: FfiPeqProfile) {
         prefs.edit().putString(KEY_LAST_PEQ, peqToJson(profile).toString()).apply()
+    }
+
+    fun loadAutoEqLimits(): TargetLimits = runCatching {
+        val raw = prefs.getString(KEY_AUTOEQ_LIMITS, null) ?: return@runCatching TargetLimits()
+        val obj = JSONObject(raw)
+        val low = obj.getInt("minHz")
+        val high = obj.getInt("maxHz")
+        val minQ = obj.getDouble("minQ").toFloat()
+        val maxQ = obj.getDouble("maxQ").toFloat()
+        val cut = obj.getInt("maxCutDb")
+        val lift = if (obj.get("trebleLiftDb") == JSONObject.NULL) null else obj.getInt("trebleLiftDb")
+        require(low in 20..9999 && high in (low + 1)..10000 && minQ in 0.4f..4f && maxQ in minQ..4f)
+        require(cut in 1..12 && (lift == null || lift in 0..6))
+        TargetLimits(low.toUShort(), high.toUShort(), minQ, maxQ, cut.toUByte(), lift?.toUByte())
+    }.getOrElse { TargetLimits() }
+
+    fun saveAutoEqLimits(limits: TargetLimits) {
+        val obj = JSONObject()
+            .put("minHz", limits.minHz.toInt())
+            .put("maxHz", limits.maxHz.toInt())
+            .put("minQ", limits.minQ.toDouble())
+            .put("maxQ", limits.maxQ.toDouble())
+            .put("maxCutDb", limits.maxCutDb.toInt())
+            .put("trebleLiftDb", limits.trebleLiftDb?.toInt() ?: JSONObject.NULL)
+        prefs.edit().putString(KEY_AUTOEQ_LIMITS, obj.toString()).apply()
     }
 
     fun loadLastDeviceAddress(): String? = prefs.getString(KEY_LAST_DEVICE_ADDRESS, null)

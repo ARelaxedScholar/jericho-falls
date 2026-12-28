@@ -229,9 +229,9 @@ mod tests {
         min_hz: 20,
         max_hz: 10_000,
         min_q: 0.4,
-        max_q: 4.0,
-        max_cut_db: 12,
-        treble_lift_db: Some(3),
+        max_q: 2.0,
+        max_cut_db: 10,
+        treble_lift_db: Some(6),
     };
 
     #[test]
