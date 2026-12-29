@@ -285,12 +285,12 @@ class LocalProfileStore(context: Context) {
         }
     }
 
-    fun loadTheme(): JerichoThemeSpec {
-        val raw = prefs.getString(KEY_THEME_SPEC, null) ?: return CuratedThemes.NOTHING_LIGHT
+    /** A missing or unreadable override means follow Android, not a fixed light preset. */
+    fun loadTheme(): JerichoThemeSpec? {
         return runCatching {
+            val raw = prefs.getString(KEY_THEME_SPEC, null) ?: return null
             val obj = JSONObject(raw)
-            val base = runCatching { ThemeBaseSurface.valueOf(obj.getString("base")) }
-                .getOrDefault(ThemeBaseSurface.ALABASTER_LIGHT)
+            val base = ThemeBaseSurface.valueOf(obj.getString("base"))
             JerichoThemeSpec(
                 id = obj.optString("id", CuratedThemes.NOTHING_LIGHT.id),
                 name = obj.optString("name", "Custom"),
@@ -303,10 +303,14 @@ class LocalProfileStore(context: Context) {
                 useMonospaceReadouts = obj.optBoolean("useMonospaceReadouts", true),
                 uppercaseHeaders = obj.optBoolean("uppercaseHeaders", true),
             )
-        }.getOrDefault(CuratedThemes.NOTHING_LIGHT)
+        }.getOrNull()
     }
 
-    fun saveTheme(spec: JerichoThemeSpec) {
+    fun saveTheme(spec: JerichoThemeSpec?) {
+        if (spec == null) {
+            prefs.edit().remove(KEY_THEME_SPEC).apply()
+            return
+        }
         val obj = JSONObject()
             .put("id", spec.id)
             .put("name", spec.name)

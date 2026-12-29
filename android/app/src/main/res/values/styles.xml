@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Match Nothing Light before Compose draws the first frame. -->
+    <style name="Theme.JerichoFalls" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">#F5F4F0</item>
+    </style>
+</resources>

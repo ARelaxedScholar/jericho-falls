@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -48,6 +49,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.jerichofalls.core.DeviceSession
@@ -64,8 +66,8 @@ fun SettingsBottomSheet(
     deviceName: String,
     isConnected: Boolean,
     discoveredUuids: List<String>,
-    activeTheme: JerichoThemeSpec,
-    onUpdateTheme: (JerichoThemeSpec) -> Unit,
+    followsSystemTheme: Boolean,
+    onUpdateTheme: (JerichoThemeSpec?) -> Unit,
     devLabEnabled: Boolean,
     onToggleDevLab: (Boolean) -> Unit,
     onOpenDevLab: () -> Unit,
@@ -74,8 +76,8 @@ fun SettingsBottomSheet(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val style = LocalJerichoStyle.current
-    val cardBorder = jerichoCardBorder(style)
+    val activeTheme = LocalJerichoStyle.current
+    val cardBorder = jerichoCardBorder(activeTheme)
 
     var showCustomThemeBuilder by remember { mutableStateOf(false) }
     var hexInput by remember(activeTheme.accentHex) { mutableStateOf(activeTheme.accentHex) }
@@ -111,7 +113,7 @@ fun SettingsBottomSheet(
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Text(
-                text = formatSectionLabel("Settings", style),
+                text = formatSectionLabel("Settings", activeTheme),
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.SemiBold,
             )
@@ -119,7 +121,7 @@ fun SettingsBottomSheet(
             // Themify Appearance Engine (10 Curated Styles + Custom Builder + Share Code).
             Card(
                 modifier = Modifier.fillMaxWidth(),
-                shape = style.cardShape,
+                shape = activeTheme.cardShape,
                 border = cardBorder,
                 colors = CardDefaults.cardColors(
                     containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -136,7 +138,7 @@ fun SettingsBottomSheet(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = formatSectionLabel("Themify · Appearance", style),
+                                text = formatSectionLabel("Themify · Appearance", activeTheme),
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.SemiBold,
                             )
@@ -151,7 +153,28 @@ fun SettingsBottomSheet(
                         }
                     }
 
-                    // 10 Curated Styles horizontal carousel.
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .toggleable(
+                                value = followsSystemTheme,
+                                role = Role.Switch,
+                                onValueChange = { follow ->
+                                    onUpdateTheme(if (follow) null else activeTheme)
+                                    themeFeedback = null
+                                },
+                            ),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "Follow system theme",
+                            modifier = Modifier.weight(1f),
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        Switch(checked = followsSystemTheme, onCheckedChange = null)
+                    }
+
+                    // Curated styles horizontal carousel.
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -159,7 +182,7 @@ fun SettingsBottomSheet(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         CuratedThemes.ALL.forEach { preset ->
-                            val isSelected = activeTheme.id == preset.id
+                            val isSelected = !followsSystemTheme && activeTheme.id == preset.id
                             val previewBg = when (preset.base) {
                                 ThemeBaseSurface.OBSIDIAN -> Color(0xFF121215)
                                 ThemeBaseSurface.OLED_BLACK -> Color(0xFF000000)
@@ -440,7 +463,7 @@ fun SettingsBottomSheet(
             // 1-Tap Auto-Probe & GitHub Issue Contribution Card.
             Card(
                 modifier = Modifier.fillMaxWidth(),
-                shape = style.cardShape,
+                shape = activeTheme.cardShape,
                 border = cardBorder,
                 colors = CardDefaults.cardColors(
                     containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
@@ -451,7 +474,7 @@ fun SettingsBottomSheet(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Text(
-                        text = formatSectionLabel("Help Map My Earbuds", style),
+                        text = formatSectionLabel("Help Map My Earbuds", activeTheme),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
                     )
@@ -506,7 +529,7 @@ fun SettingsBottomSheet(
                             }
                         },
                         modifier = Modifier.fillMaxWidth(),
-                        shape = style.buttonShape,
+                        shape = activeTheme.buttonShape,
                     ) {
                         Text(if (isProbing) "Probing Earbuds..." else "Probe, Copy Report & Open GitHub")
                     }
@@ -545,7 +568,7 @@ fun SettingsBottomSheet(
             // Opt-In Developer Protocol Lab Toggle.
             Card(
                 modifier = Modifier.fillMaxWidth(),
-                shape = style.cardShape,
+                shape = activeTheme.cardShape,
                 border = cardBorder,
                 colors = CardDefaults.cardColors(
                     containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -562,7 +585,7 @@ fun SettingsBottomSheet(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = formatSectionLabel("Developer Protocol Lab", style),
+                                text = formatSectionLabel("Developer Protocol Lab", activeTheme),
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Medium,
                             )

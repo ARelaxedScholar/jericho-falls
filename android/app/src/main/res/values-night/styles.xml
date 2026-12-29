@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Match Obsidian Dark before Compose draws the first frame. -->
+    <style name="Theme.JerichoFalls" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#0A0A0B</item>
+    </style>
+</resources>
