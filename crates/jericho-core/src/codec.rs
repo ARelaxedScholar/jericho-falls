@@ -156,6 +156,30 @@ pub struct BatterySnapshot {
     pub case: Option<BudBattery>,
 }
 
+/// ANC touch-hold button cycle mask (`10 29` / `10 2A` <-> `11 29` / `11 2A`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct AncCycleMask {
+    /// Master cycle enable flag (byte 0, `0x00` or `0x01`).
+    pub enabled: bool,
+    /// Include Active Noise Cancellation in the touch-hold cycle (byte 1).
+    pub anc_on: bool,
+    /// Include Normal / ANC Off in the touch-hold cycle (byte 2).
+    pub anc_off: bool,
+    /// Include Ambient / Transparency in the touch-hold cycle (byte 3).
+    pub transparency: bool,
+}
+
+/// Hardware prompt tones state (`1C 01` <-> `1D 01 <enabled> <level> <lang>`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct PromptToneState {
+    /// Whether hardware voice/tone prompts are enabled (byte 0, `0x00` or `0x01`).
+    pub enabled: bool,
+    /// Prompt volume / level byte (byte 1).
+    pub level: u8,
+    /// Prompt language / pack byte (byte 2).
+    pub language: u8,
+}
+
 /// A decoded protocol event.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProtocolEvent {
@@ -163,14 +187,18 @@ pub enum ProtocolEvent {
     Battery(BatterySnapshot),
     /// ANC state notification.
     AncMode(AncMode),
+    /// ANC touch-hold button cycle mask (`11 29` / `11 2A`).
+    AncCycleMask(AncCycleMask),
     /// Gain level read back from the device.
     GainLevel(GainLevel),
     /// Firmware version bytes read from the device.
     FirmwareVersion(Vec<u8>),
-    /// Verified 39-byte hardware PEQ read-back payload (`0B 05`).
+    /// Verified 39-byte or 74-byte hardware PEQ read-back payload (`0B 05`).
     PeqReadBack(Vec<u8>),
     /// Multipoint (dual-device) enabled state read back from the device (`29 01`).
     Multipoint(bool),
+    /// Hardware prompt tones state read back from the device (`1D 01`).
+    PromptTones(PromptToneState),
     /// Generic acknowledgement.
     Acknowledged,
     /// Payload that is structurally parseable but has no verified decoder yet.
@@ -880,6 +908,20 @@ impl GaiaV3BleCodec {
             constants::GAIA_PDU_TYPE_COMMAND,
             constants::GAIA_CMD_MULTIPOINT_SET,
             &[u8::from(enabled)],
+        )
+    }
+
+    /// Encode 5-band hardware PEQ readback query (`00 1D 0A 05 00 04`) — §2B.2 `[VERIFIED]`.
+    #[must_use]
+    pub fn encode_query_peq(&self) -> Vec<u8> {
+        Self::encode_pdu(
+            constants::GAIA_FEAT_PEQ,
+            constants::GAIA_PDU_TYPE_COMMAND,
+            constants::GAIA_CMD_PEQ_READ,
+            &[
+                constants::ST2_RF_PEQ_START_BAND,
+                constants::ST2_RF_PEQ_END_BAND,
+            ],
         )
     }
 
@@ -1604,6 +1646,146 @@ impl SpaceTravel2RfcommCodec {
         }
     }
 
+    /// Encode the verified ANC mode read (`10 03`).
+    ///
+    /// # Errors
+    ///
+    /// Only if the fixed frame length cannot be represented, which cannot
+    /// happen for the verified empty payload.
+    pub fn encode_query_anc(&self) -> Result<Vec<u8>, ProtocolError> {
+        Self::build_frame(
+            constants::ST2_RF_FEATURE_ANC,
+            constants::ST2_RF_CMD_ANC_READ,
+            &[],
+        )
+    }
+
+    /// Encode the verified ANC button cycle mask read (`10 29`).
+    ///
+    /// # Errors
+    ///
+    /// Only if the fixed frame length cannot be represented, which cannot
+    /// happen for the verified empty payload.
+    pub fn encode_query_anc_cycle(&self) -> Result<Vec<u8>, ProtocolError> {
+        Self::build_frame(
+            constants::ST2_RF_FEATURE_ANC,
+            constants::ST2_RF_CMD_ANC_CYCLE_READ,
+            &[],
+        )
+    }
+
+    /// Encode the verified ANC button cycle mask write
+    /// (`10 2A 01 <anc_on> <anc_off> <transparency> 00`).
+    ///
+    /// # Errors
+    ///
+    /// Only if the fixed frame length cannot be represented, which cannot
+    /// happen for the verified 5-byte payload.
+    pub fn encode_set_anc_cycle(
+        &self,
+        anc_on: bool,
+        anc_off: bool,
+        transparency: bool,
+    ) -> Result<Vec<u8>, ProtocolError> {
+        Self::build_frame(
+            constants::ST2_RF_FEATURE_ANC,
+            constants::ST2_RF_CMD_ANC_CYCLE_WRITE,
+            &[
+                constants::ST2_RF_ANC_CYCLE_ENABLED,
+                u8::from(anc_on),
+                u8::from(anc_off),
+                u8::from(transparency),
+                constants::ST2_RF_ANC_CYCLE_RESERVED,
+            ],
+        )
+    }
+
+    /// Encode the verified hardware prompt tones read (`1C 01`).
+    ///
+    /// # Errors
+    ///
+    /// Only if the fixed frame length cannot be represented, which cannot
+    /// happen for the verified empty payload.
+    pub fn encode_query_prompt_tones(&self) -> Result<Vec<u8>, ProtocolError> {
+        Self::build_frame(
+            constants::ST2_RF_FEATURE_PROMPT_TONES_REQUEST,
+            constants::ST2_RF_CMD_PROMPT_TONES_READ,
+            &[],
+        )
+    }
+
+    /// Encode the verified hardware prompt tones write
+    /// (`1C 02 <enabled> <level> 00`).
+    ///
+    /// # Errors
+    ///
+    /// Only if the fixed frame length cannot be represented, which cannot
+    /// happen for the verified 3-byte payload.
+    pub fn encode_set_prompt_tones(
+        &self,
+        enabled: bool,
+        level: u8,
+    ) -> Result<Vec<u8>, ProtocolError> {
+        Self::build_frame(
+            constants::ST2_RF_FEATURE_PROMPT_TONES_REQUEST,
+            constants::ST2_RF_CMD_PROMPT_TONES_WRITE,
+            &[
+                u8::from(enabled),
+                level,
+                constants::ST2_RF_PROMPT_TONES_DEFAULT_LANG,
+            ],
+        )
+    }
+
+    /// Encode the verified 5-band hardware PEQ read-back query (`0A 05 00 04`).
+    ///
+    /// # Errors
+    ///
+    /// Only if the fixed frame length cannot be represented, which cannot
+    /// happen for the verified 2-byte payload.
+    pub fn encode_query_peq(&self) -> Result<Vec<u8>, ProtocolError> {
+        Self::build_frame(
+            constants::GAIA_FEATURE_PEQ,
+            constants::GAIA_CMD_PEQ_READ,
+            &[
+                constants::ST2_RF_PEQ_START_BAND,
+                constants::ST2_RF_PEQ_END_BAND,
+            ],
+        )
+    }
+
+    /// Encode the verified 10-band hardware PEQ read-back query (`0A 05 00 09`).
+    ///
+    /// # Errors
+    ///
+    /// Only if the fixed frame length cannot be represented, which cannot
+    /// happen for the verified 2-byte payload.
+    pub fn encode_query_peq_10_band(&self) -> Result<Vec<u8>, ProtocolError> {
+        Self::build_frame(
+            constants::GAIA_FEATURE_PEQ,
+            constants::GAIA_CMD_PEQ_READ,
+            &[
+                constants::ST2_RF_PEQ_START_BAND,
+                constants::PUDDING_RF_PEQ_END_BAND,
+            ],
+        )
+    }
+
+    /// Encode a verified GAIA push-notification subscription
+    /// (`00 07 <feature_id>` -> `01 07` ACK).
+    ///
+    /// # Errors
+    ///
+    /// Only if the fixed frame length cannot be represented, which cannot
+    /// happen for the verified 1-byte payload.
+    pub fn encode_subscribe_notification(&self, feature_id: u8) -> Result<Vec<u8>, ProtocolError> {
+        Self::build_frame(
+            constants::ST2_RF_FEATURE_FIRMWARE_QUERY,
+            constants::ST2_RF_CMD_SUBSCRIBE_NOTIFICATION,
+            &[feature_id],
+        )
+    }
+
     /// Encode the verified gain-level read (`1E 01`).
     ///
     /// # Errors
@@ -1950,6 +2132,129 @@ impl ProtocolCodec for SpaceTravel2RfcommCodec {
                         actual: payload.len(),
                     }),
                 }
+            }
+            (constants::ST2_RF_FEATURE_ANC_REPLY, constants::ST2_RF_CMD_ANC_READ) => {
+                // Live Space Travel 2 fw 1.6.0 capture: `11 03 <mode> <type> 00 00`,
+                // where `<mode>` is 0-based (`00`=Off, `01`=AncOn, `02`=Transparency,
+                // `03`=WindReduction). Wrong-length payloads fail closed with
+                // `InvalidPayloadLength`; unknown mode bytes fail closed with
+                // `UnknownWireValue`.
+                let [mode_byte, _mode_type, _reserved0, _reserved1] = payload else {
+                    return Err(ProtocolError::InvalidPayloadLength {
+                        feature: *feature,
+                        command: *command,
+                        expected: constants::ST2_RF_ANC_READ_PAYLOAD_LEN,
+                        actual: payload.len(),
+                    });
+                };
+                let mode = match *mode_byte {
+                    constants::ST2_RF_ANC_GET_OFF => AncMode::Off,
+                    constants::ST2_RF_ANC_GET_ON => AncMode::AncOn,
+                    constants::ST2_RF_ANC_GET_TRANSPARENCY => AncMode::Transparency,
+                    constants::ST2_RF_ANC_GET_WIND => AncMode::WindReduction,
+                    other => {
+                        return Err(ProtocolError::UnknownWireValue {
+                            field: field::ST2_RF_ANC_GET_MODE,
+                            value: other,
+                        });
+                    }
+                };
+                Ok(Some(ProtocolEvent::AncMode(mode)))
+            }
+            (
+                constants::ST2_RF_FEATURE_ANC_REPLY,
+                constants::ST2_RF_CMD_ANC_CYCLE_READ | constants::ST2_RF_CMD_ANC_CYCLE_WRITE,
+            ) => {
+                // Live Space Travel 2 fw 1.6.0 capture:
+                // `11 29 01 <anc_on> <anc_off> <transparency> 00` /
+                // `11 2A 01 <anc_on> <anc_off> <transparency> 00`.
+                let [enabled_b, anc_on_b, anc_off_b, transparency_b, _reserved] = payload else {
+                    return Err(ProtocolError::InvalidPayloadLength {
+                        feature: *feature,
+                        command: *command,
+                        expected: constants::ST2_RF_ANC_CYCLE_PAYLOAD_LEN,
+                        actual: payload.len(),
+                    });
+                };
+                let decode_bool = |byte: u8| -> Result<bool, ProtocolError> {
+                    match byte {
+                        0x00 => Ok(false),
+                        0x01 => Ok(true),
+                        other => Err(ProtocolError::UnknownWireValue {
+                            field: field::ST2_RF_ANC_CYCLE_VALUE,
+                            value: other,
+                        }),
+                    }
+                };
+                Ok(Some(ProtocolEvent::AncCycleMask(AncCycleMask {
+                    enabled: decode_bool(*enabled_b)?,
+                    anc_on: decode_bool(*anc_on_b)?,
+                    anc_off: decode_bool(*anc_off_b)?,
+                    transparency: decode_bool(*transparency_b)?,
+                })))
+            }
+            (
+                constants::ST2_RF_FEATURE_PROMPT_TONES_REPLY,
+                constants::ST2_RF_CMD_PROMPT_TONES_READ,
+            ) => {
+                // Live Space Travel 2 fw 1.6.0 capture: `1D 01 <enabled> <level> <lang>`.
+                let [enabled_b, level, language] = payload else {
+                    return Err(ProtocolError::InvalidPayloadLength {
+                        feature: *feature,
+                        command: *command,
+                        expected: constants::ST2_RF_PROMPT_TONES_READ_PAYLOAD_LEN,
+                        actual: payload.len(),
+                    });
+                };
+                let enabled = match *enabled_b {
+                    0x00 => false,
+                    0x01 => true,
+                    other => {
+                        return Err(ProtocolError::UnknownWireValue {
+                            field: field::ST2_RF_PROMPT_TONES_ENABLED,
+                            value: other,
+                        });
+                    }
+                };
+                Ok(Some(ProtocolEvent::PromptTones(PromptToneState {
+                    enabled,
+                    level: *level,
+                    language: *language,
+                })))
+            }
+            (
+                constants::ST2_RF_FEATURE_PROMPT_TONES_REPLY,
+                constants::ST2_RF_CMD_PROMPT_TONES_WRITE,
+            ) => {
+                let [status] = payload else {
+                    return Err(ProtocolError::InvalidPayloadLength {
+                        feature: *feature,
+                        command: *command,
+                        expected: 1,
+                        actual: payload.len(),
+                    });
+                };
+                if *status != constants::ST2_RF_STATUS_OK {
+                    return Err(ProtocolError::UnknownWireValue {
+                        field: field::ST2_RF_PROMPT_TONES_STATUS,
+                        value: *status,
+                    });
+                }
+                Ok(Some(ProtocolEvent::Acknowledged))
+            }
+            (
+                constants::ST2_RF_FEATURE_FIRMWARE_REPLY,
+                constants::ST2_RF_CMD_SUBSCRIBE_NOTIFICATION,
+            ) => {
+                if !payload.is_empty() {
+                    return Err(ProtocolError::InvalidPayloadLength {
+                        feature: *feature,
+                        command: *command,
+                        expected: 0,
+                        actual: payload.len(),
+                    });
+                }
+                Ok(Some(ProtocolEvent::Acknowledged))
             }
             (constants::ST2_RF_FEATURE_GAIN_REPLY, constants::ST2_RF_CMD_GAIN_READ) => {
                 let [level] = payload else {

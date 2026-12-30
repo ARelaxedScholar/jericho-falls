@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -173,7 +174,7 @@ fun SettingsBottomSheet(
                             val previewInk = if (preset.base.isDark) Color(0xFFF5F5F7) else Color(0xFF111114)
                             Card(
                                 modifier = Modifier
-                                    .width(126.dp)
+                                    .widthIn(min = 148.dp)
                                     .clickable {
                                         onUpdateTheme(preset)
                                         themeFeedback = "Applied ${preset.name}"
@@ -186,7 +187,7 @@ fun SettingsBottomSheet(
                                 colors = CardDefaults.cardColors(containerColor = previewBg),
                             ) {
                                 Column(
-                                    modifier = Modifier.padding(10.dp),
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                                     verticalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
                                     Row(
@@ -205,6 +206,7 @@ fun SettingsBottomSheet(
                                             color = previewInk,
                                             fontWeight = FontWeight.SemiBold,
                                             maxLines = 1,
+                                            softWrap = false,
                                         )
                                     }
                                     Text(
@@ -212,6 +214,7 @@ fun SettingsBottomSheet(
                                         style = MaterialTheme.typography.labelSmall,
                                         color = previewInk.copy(alpha = 0.65f),
                                         maxLines = 1,
+                                        softWrap = false,
                                     )
                                 }
                             }

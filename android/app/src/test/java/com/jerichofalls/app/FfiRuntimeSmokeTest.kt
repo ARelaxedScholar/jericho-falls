@@ -17,6 +17,7 @@ import com.jerichofalls.core.deriveRelayCredentials
 import com.jerichofalls.core.encryptVaultSnapshotJson
 import com.jerichofalls.core.jerichoCoreVersion
 import com.jerichofalls.core.mergeVaultSnapshotsJson
+import com.jerichofalls.core.unpackPeqReadback
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -39,7 +40,164 @@ class FfiRuntimeSmokeTest {
 
         val st2 = DeviceSession(FfiDeviceProfile.SPACE_TRAVEL2_RFCOMM, 1u)
         assertTrue(st2.encodeQueryBattery().isNotEmpty())
+        assertArrayEquals(
+            byteArrayOf(0xFF.toByte(), 0x04, 0x00, 0x00, 0x00, 0x1D, 0x10, 0x03),
+            st2.encodeQueryAnc(),
+        )
+        assertArrayEquals(
+            byteArrayOf(0xFF.toByte(), 0x04, 0x00, 0x00, 0x00, 0x1D, 0x10, 0x03),
+            st2.encodeQueryAncMode(),
+        )
         assertTrue(st2.encodeSetAncMode(FfiAncMode.ANC_ON).isNotEmpty())
+        val st2AncTransparency = st2.decodeAndApplyFrame(
+            byteArrayOf(
+                0xFF.toByte(), 0x04, 0x00, 0x04, 0x00, 0x1D,
+                0x11, 0x03, 0x02, 0x01, 0x00, 0x00,
+            ),
+        )
+        assertEquals(
+            FfiProtocolEvent.AncMode(FfiAncMode.TRANSPARENCY),
+            st2AncTransparency.event,
+        )
+        assertTrue(
+            runCatching {
+                st2.decodeAndApplyFrame(
+                    byteArrayOf(
+                        0xFF.toByte(), 0x04, 0x00, 0x04, 0x00, 0x1D,
+                        0x11, 0x03, 0x04, 0x01, 0x00, 0x00,
+                    ),
+                )
+            }.isFailure,
+        )
+        assertTrue(
+            runCatching {
+                st2.decodeAndApplyFrame(
+                    byteArrayOf(
+                        0xFF.toByte(), 0x04, 0x00, 0x02, 0x00, 0x1D,
+                        0x11, 0x03, 0x02, 0x01,
+                    ),
+                )
+            }.isFailure,
+        )
+
+        // Space Travel 2 full-parity controls: ANC cycle mask, prompt tones, PEQ readback, subscriptions.
+        assertArrayEquals(
+            byteArrayOf(0xFF.toByte(), 0x04, 0x00, 0x00, 0x00, 0x1D, 0x10, 0x29),
+            st2.encodeQueryAncCycle(),
+        )
+        assertArrayEquals(
+            byteArrayOf(
+                0xFF.toByte(), 0x04, 0x00, 0x05, 0x00, 0x1D,
+                0x10, 0x2A, 0x01, 0x01, 0x00, 0x01, 0x00,
+            ),
+            st2.encodeSetAncCycle(ancOn = true, ancOff = false, transparency = true),
+        )
+        assertEquals(
+            FfiProtocolEvent.AncCycleMask(
+                enabled = true,
+                ancOn = true,
+                ancOff = false,
+                transparency = true,
+            ),
+            st2.decodeAndApplyFrame(
+                byteArrayOf(
+                    0xFF.toByte(), 0x04, 0x00, 0x05, 0x00, 0x1D,
+                    0x11, 0x29, 0x01, 0x01, 0x00, 0x01, 0x00,
+                ),
+            ).event,
+        )
+        assertEquals(
+            FfiProtocolEvent.AncCycleMask(
+                enabled = true,
+                ancOn = true,
+                ancOff = true,
+                transparency = true,
+            ),
+            st2.decodeAndApplyFrame(
+                byteArrayOf(
+                    0xFF.toByte(), 0x04, 0x00, 0x05, 0x00, 0x1D,
+                    0x11, 0x2A, 0x01, 0x01, 0x01, 0x01, 0x00,
+                ),
+            ).event,
+        )
+        assertTrue(
+            runCatching {
+                st2.decodeAndApplyFrame(
+                    byteArrayOf(
+                        0xFF.toByte(), 0x04, 0x00, 0x05, 0x00, 0x1D,
+                        0x11, 0x29, 0x01, 0x02, 0x00, 0x01, 0x00,
+                    ),
+                )
+            }.isFailure,
+        )
+        assertArrayEquals(
+            byteArrayOf(0xFF.toByte(), 0x04, 0x00, 0x00, 0x00, 0x1D, 0x1C, 0x01),
+            st2.encodeQueryPromptTones(),
+        )
+        assertArrayEquals(
+            byteArrayOf(
+                0xFF.toByte(), 0x04, 0x00, 0x03, 0x00, 0x1D,
+                0x1C, 0x02, 0x00, 0x00, 0x00,
+            ),
+            st2.encodeSetPromptTones(enabled = false, level = 0u),
+        )
+        assertEquals(
+            FfiProtocolEvent.PromptTones(enabled = true, level = 0u, language = 0u),
+            st2.decodeAndApplyFrame(
+                byteArrayOf(
+                    0xFF.toByte(), 0x04, 0x00, 0x03, 0x00, 0x1D,
+                    0x1D, 0x01, 0x01, 0x00, 0x00,
+                ),
+            ).event,
+        )
+        assertEquals(
+            FfiProtocolEvent.Acknowledged,
+            st2.decodeAndApplyFrame(
+                byteArrayOf(0xFF.toByte(), 0x04, 0x00, 0x01, 0x00, 0x1D, 0x1D, 0x02, 0x00),
+            ).event,
+        )
+        assertTrue(
+            runCatching {
+                st2.decodeAndApplyFrame(
+                    byteArrayOf(0xFF.toByte(), 0x04, 0x00, 0x01, 0x00, 0x1D, 0x1D, 0x02, 0x01),
+                )
+            }.isFailure,
+        )
+        assertArrayEquals(
+            byteArrayOf(0xFF.toByte(), 0x04, 0x00, 0x02, 0x00, 0x1D, 0x0A, 0x05, 0x00, 0x04),
+            st2.encodeQueryPeq(),
+        )
+        val raw39 = byteArrayOf(
+            0x00, 0x04, 0xFF.toByte(), 0x46,
+            0x00, 0x3C, 0x04, 0xCC.toByte(), 0x00, 0x00, 0xB4.toByte(),
+            0x05, 0xDC.toByte(), 0x09, 0x99.toByte(), 0x00, 0xFF.toByte(), 0xA6.toByte(),
+            0x1B, 0x58, 0x0E, 0x66, 0x00, 0x00, 0x5A,
+            0x0D, 0xE8.toByte(), 0x0B, 0x4F, 0x00, 0x00, 0x00,
+            0x4E, 0x20, 0x0B, 0x4F, 0x00, 0x00, 0x00,
+        )
+        val unpackedPeq = unpackPeqReadback(raw39)
+        assertEquals(5, unpackedPeq.bands.size)
+        assertEquals(60u.toUShort(), unpackedPeq.bands[0].freqHz)
+        assertTrue(runCatching { unpackPeqReadback(ByteArray(12)) }.isFailure)
+        for (feat in listOf<UByte>(0x08u, 0x0Du, 0x0Eu, 0x0Fu, 0x14u)) {
+            assertArrayEquals(
+                byteArrayOf(0xFF.toByte(), 0x04, 0x00, 0x01, 0x00, 0x1D, 0x00, 0x07, feat.toByte()),
+                st2.encodeSubscribeNotification(feat),
+            )
+        }
+        assertEquals(
+            FfiProtocolEvent.Acknowledged,
+            st2.decodeAndApplyFrame(
+                byteArrayOf(0xFF.toByte(), 0x04, 0x00, 0x00, 0x00, 0x1D, 0x01, 0x07),
+            ).event,
+        )
+        assertTrue(
+            runCatching {
+                st2.decodeAndApplyFrame(
+                    byteArrayOf(0xFF.toByte(), 0x04, 0x00, 0x01, 0x00, 0x1D, 0x01, 0x07, 0x00),
+                )
+            }.isFailure,
+        )
 
         val pudding = DeviceSession(FfiDeviceProfile.PUDDING, 1u)
         assertTrue(pudding.encodeQueryBattery().isNotEmpty())

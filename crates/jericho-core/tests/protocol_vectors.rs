@@ -25,9 +25,10 @@ use std::path::{Path, PathBuf};
 
 use jericho_core::ProtocolError;
 use jericho_core::codec::{
-    AncMode, AncV2Mode, BatterySnapshot, BudBattery, EcaOperation, GaiaAncPath, GaiaOperation,
-    GaiaV3BleCodec, GaiaV4RfcommCodec, GainLevel, Moondrop9EcaCodec, ProtocolCodec, ProtocolEvent,
-    SpaceTravel2RfcommCodec, TouchAction, TouchGesture, TouchSide,
+    AncCycleMask, AncMode, AncV2Mode, BatterySnapshot, BudBattery, EcaOperation, GaiaAncPath,
+    GaiaOperation, GaiaV3BleCodec, GaiaV4RfcommCodec, GainLevel, Moondrop9EcaCodec,
+    PromptToneState, ProtocolCodec, ProtocolEvent, SpaceTravel2RfcommCodec, TouchAction,
+    TouchGesture, TouchSide,
 };
 use jericho_core::constants::{self, field};
 use jericho_core::gain_readback::GainReadbackClass;
@@ -640,6 +641,18 @@ fn verified_cases() -> Vec<VerifiedCase> {
             "Battery maximum percent",
             "100",
             constants::ST2_RF_BATTERY_MAX_PERCENT.to_string(),
+        ),
+        VerifiedCase::new(
+            "§2A.3",
+            "ANC query/reply feature/command",
+            "10 03 / 11 03",
+            format!(
+                "{:02X} {:02X} / {:02X} {:02X}",
+                constants::ST2_RF_FEATURE_ANC,
+                constants::ST2_RF_CMD_ANC_READ,
+                constants::ST2_RF_FEATURE_ANC_REPLY,
+                constants::ST2_RF_CMD_ANC_READ
+            ),
         ),
         VerifiedCase::new(
             "§2A.3",
@@ -1265,6 +1278,10 @@ fn space_travel2_rfcomm_golden_frames_encode_and_decode() {
         "FF 04 00 02 00 1D 1A 01 01 02"
     );
     assert_eq!(
+        spaced_hex(&codec.encode_query_anc().expect("anc read")),
+        "FF 04 00 00 00 1D 10 03"
+    );
+    assert_eq!(
         spaced_hex(&codec.encode_set_anc_mode(AncMode::Off).expect("anc off")),
         "FF 04 00 01 00 1D 10 04 01"
     );
@@ -1354,6 +1371,95 @@ fn space_travel2_rfcomm_golden_frames_encode_and_decode() {
             .expect("decode firmware"),
         Some(ProtocolEvent::FirmwareVersion(b"1.6.0".to_vec()))
     );
+
+    // Live ST2 fw 1.6.0 ANC mode read-back (`11 03 <mode> <type> 00 00`, 0-based).
+    assert_eq!(
+        codec
+            .decode_frame(&hex("FF 04 00 04 00 1D 11 03 00 01 00 00"))
+            .expect("decode anc off"),
+        Some(ProtocolEvent::AncMode(AncMode::Off))
+    );
+    assert_eq!(
+        codec
+            .decode_frame(&hex("FF 04 00 04 00 1D 11 03 01 01 00 00"))
+            .expect("decode anc on"),
+        Some(ProtocolEvent::AncMode(AncMode::AncOn))
+    );
+    assert_eq!(
+        codec
+            .decode_frame(&hex("FF 04 00 04 00 1D 11 03 02 01 00 00"))
+            .expect("decode anc transparency"),
+        Some(ProtocolEvent::AncMode(AncMode::Transparency))
+    );
+    assert_eq!(
+        codec
+            .decode_frame(&hex("FF 04 00 04 00 1D 11 03 03 01 00 00"))
+            .expect("decode anc wind"),
+        Some(ProtocolEvent::AncMode(AncMode::WindReduction))
+    );
+}
+
+#[test]
+fn space_travel2_rfcomm_anc_readback_validates_all_mode_bytes_and_lengths() {
+    let codec = st2_rf();
+
+    // Exhaustively check all 256 possible `<mode>` bytes for `11 03`.
+    for mode_byte in 0u8..=255 {
+        let frame = [
+            0xFF, 0x04, 0x00, 0x04, 0x00, 0x1D, 0x11, 0x03, mode_byte, 0x01, 0x00, 0x00,
+        ];
+        match mode_byte {
+            0x00 => assert_eq!(
+                codec.decode_frame(&frame),
+                Ok(Some(ProtocolEvent::AncMode(AncMode::Off)))
+            ),
+            0x01 => assert_eq!(
+                codec.decode_frame(&frame),
+                Ok(Some(ProtocolEvent::AncMode(AncMode::AncOn)))
+            ),
+            0x02 => assert_eq!(
+                codec.decode_frame(&frame),
+                Ok(Some(ProtocolEvent::AncMode(AncMode::Transparency)))
+            ),
+            0x03 => assert_eq!(
+                codec.decode_frame(&frame),
+                Ok(Some(ProtocolEvent::AncMode(AncMode::WindReduction)))
+            ),
+            other => assert_eq!(
+                codec.decode_frame(&frame),
+                Err(ProtocolError::UnknownWireValue {
+                    field: field::ST2_RF_ANC_GET_MODE,
+                    value: other,
+                }),
+                "mode byte {other:#04x} must fail closed with UnknownWireValue"
+            ),
+        }
+    }
+
+    // Truncated and overlong payloads must fail closed with InvalidPayloadLength.
+    for payload_len in [0usize, 1, 2, 3, 5, 6] {
+        let mut frame = vec![
+            0xFF,
+            0x04,
+            0x00,
+            u8::try_from(payload_len).expect("len"),
+            0x00,
+            0x1D,
+            0x11,
+            0x03,
+        ];
+        frame.resize(8 + payload_len, 0x00);
+        assert_eq!(
+            codec.decode_frame(&frame),
+            Err(ProtocolError::InvalidPayloadLength {
+                feature: 0x11,
+                command: 0x03,
+                expected: 4,
+                actual: payload_len,
+            }),
+            "11 03 payload length {payload_len} must fail closed with InvalidPayloadLength"
+        );
+    }
 }
 
 /// Only `1F 01 01` (`Medium`) was captured on the read-back path (packets 1571
@@ -1794,6 +1900,229 @@ fn space_travel2_rfcomm_multipoint_golden_vectors() {
     assert_eq!(
         codec.decode_frame(&hex("FF 04 00 01 00 1D 29 02 00")).expect("decode write ack"),
         Some(ProtocolEvent::Acknowledged)
+    );
+}
+
+#[test]
+fn space_travel2_rfcomm_anc_cycle_prompt_tones_peq_query_and_subscriptions_golden_vectors() {
+    let codec = st2_rf();
+
+    // 1. ANC Button Cycle Mask (`10 29` / `10 2A` <-> `11 29` / `11 2A`).
+    assert_eq!(
+        spaced_hex(&codec.encode_query_anc_cycle().expect("query anc cycle")),
+        "FF 04 00 00 00 1D 10 29"
+    );
+    assert_eq!(
+        spaced_hex(
+            &codec
+                .encode_set_anc_cycle(true, false, true)
+                .expect("set anc cycle")
+        ),
+        "FF 04 00 05 00 1D 10 2A 01 01 00 01 00"
+    );
+    assert_eq!(
+        spaced_hex(
+            &codec
+                .encode_set_anc_cycle(true, true, true)
+                .expect("set anc cycle all")
+        ),
+        "FF 04 00 05 00 1D 10 2A 01 01 01 01 00"
+    );
+    for reply_cmd in ["11 29", "11 2A"] {
+        assert_eq!(
+            codec
+                .decode_frame(&hex(&format!("FF 04 00 05 00 1D {reply_cmd} 01 01 00 01 00")))
+                .expect("decode anc cycle"),
+            Some(ProtocolEvent::AncCycleMask(AncCycleMask {
+                enabled: true,
+                anc_on: true,
+                anc_off: false,
+                transparency: true,
+            }))
+        );
+        // Wrong payload lengths fail closed with InvalidPayloadLength.
+        for bad_len in [0usize, 1, 2, 3, 4, 6] {
+            let mut frame = vec![
+                0xFF,
+                0x04,
+                0x00,
+                u8::try_from(bad_len).expect("len"),
+                0x00,
+                0x1D,
+                0x11,
+                if reply_cmd == "11 29" { 0x29 } else { 0x2A },
+            ];
+            frame.resize(8 + bad_len, 0x00);
+            assert_eq!(
+                codec.decode_frame(&frame),
+                Err(ProtocolError::InvalidPayloadLength {
+                    feature: 0x11,
+                    command: if reply_cmd == "11 29" { 0x29 } else { 0x2A },
+                    expected: 5,
+                    actual: bad_len,
+                })
+            );
+        }
+        // Any byte > 1 in positions 0..=3 fails closed with UnknownWireValue.
+        for pos in 0..4usize {
+            let mut frame = hex(&format!("FF 04 00 05 00 1D {reply_cmd} 01 01 01 01 00"));
+            frame[8 + pos] = 0x02;
+            assert_eq!(
+                codec.decode_frame(&frame),
+                Err(ProtocolError::UnknownWireValue {
+                    field: field::ST2_RF_ANC_CYCLE_VALUE,
+                    value: 0x02,
+                })
+            );
+        }
+    }
+
+    // 2. Hardware Prompt Tones (`1C 01` / `1C 02` <-> `1D 01` / `1D 02`).
+    assert_eq!(
+        spaced_hex(&codec.encode_query_prompt_tones().expect("query prompt tones")),
+        "FF 04 00 00 00 1D 1C 01"
+    );
+    assert_eq!(
+        spaced_hex(
+            &codec
+                .encode_set_prompt_tones(false, 0)
+                .expect("set prompt tones off")
+        ),
+        "FF 04 00 03 00 1D 1C 02 00 00 00"
+    );
+    assert_eq!(
+        spaced_hex(
+            &codec
+                .encode_set_prompt_tones(true, 0)
+                .expect("set prompt tones on")
+        ),
+        "FF 04 00 03 00 1D 1C 02 01 00 00"
+    );
+    assert_eq!(
+        codec
+            .decode_frame(&hex("FF 04 00 03 00 1D 1D 01 01 00 00"))
+            .expect("decode prompt tones enabled"),
+        Some(ProtocolEvent::PromptTones(PromptToneState {
+            enabled: true,
+            level: 0x00,
+            language: 0x00,
+        }))
+    );
+    assert_eq!(
+        codec
+            .decode_frame(&hex("FF 04 00 03 00 1D 1D 01 00 00 00"))
+            .expect("decode prompt tones disabled"),
+        Some(ProtocolEvent::PromptTones(PromptToneState {
+            enabled: false,
+            level: 0x00,
+            language: 0x00,
+        }))
+    );
+    assert_eq!(
+        codec
+            .decode_frame(&hex("FF 04 00 01 00 1D 1D 02 00"))
+            .expect("decode prompt tones write ack"),
+        Some(ProtocolEvent::Acknowledged)
+    );
+    // Fail closed on invalid enabled byte, wrong lengths, and non-zero status on 1D 02.
+    assert_eq!(
+        codec.decode_frame(&hex("FF 04 00 03 00 1D 1D 01 02 00 00")),
+        Err(ProtocolError::UnknownWireValue {
+            field: field::ST2_RF_PROMPT_TONES_ENABLED,
+            value: 0x02,
+        })
+    );
+    assert_eq!(
+        codec.decode_frame(&hex("FF 04 00 02 00 1D 1D 01 01 00")),
+        Err(ProtocolError::InvalidPayloadLength {
+            feature: 0x1D,
+            command: 0x01,
+            expected: 3,
+            actual: 2,
+        })
+    );
+    assert_eq!(
+        codec.decode_frame(&hex("FF 04 00 01 00 1D 1D 02 01")),
+        Err(ProtocolError::UnknownWireValue {
+            field: field::ST2_RF_PROMPT_TONES_STATUS,
+            value: 0x01,
+        })
+    );
+    assert_eq!(
+        codec.decode_frame(&hex("FF 04 00 00 00 1D 1D 02")),
+        Err(ProtocolError::InvalidPayloadLength {
+            feature: 0x1D,
+            command: 0x02,
+            expected: 1,
+            actual: 0,
+        })
+    );
+
+    // 3. Connect-time PEQ readback query (`0A 05 00 04` / `0A 05 00 09`).
+    assert_eq!(
+        spaced_hex(&codec.encode_query_peq().expect("query 5-band peq")),
+        "FF 04 00 02 00 1D 0A 05 00 04"
+    );
+    assert_eq!(
+        spaced_hex(&codec.encode_query_peq_10_band().expect("query 10-band peq")),
+        "FF 04 00 02 00 1D 0A 05 00 09"
+    );
+
+    // 4. Push notification subscription (`00 07 <feature_id>` -> `01 07` empty ACK).
+    assert_eq!(
+        spaced_hex(
+            &codec
+                .encode_subscribe_notification(constants::GAIA_FEAT_AUDIO_CURATION)
+                .expect("sub anc")
+        ),
+        "FF 04 00 01 00 1D 00 07 08"
+    );
+    assert_eq!(
+        spaced_hex(
+            &codec
+                .encode_subscribe_notification(constants::GAIA_FEAT_BATTERY)
+                .expect("sub battery")
+        ),
+        "FF 04 00 01 00 1D 00 07 0D"
+    );
+    assert_eq!(
+        spaced_hex(
+            &codec
+                .encode_subscribe_notification(constants::GAIA_FEAT_PROMPT_TONES)
+                .expect("sub prompt tones")
+        ),
+        "FF 04 00 01 00 1D 00 07 0E"
+    );
+    assert_eq!(
+        spaced_hex(
+            &codec
+                .encode_subscribe_notification(constants::GAIA_FEAT_GAIN)
+                .expect("sub gain")
+        ),
+        "FF 04 00 01 00 1D 00 07 0F"
+    );
+    assert_eq!(
+        spaced_hex(
+            &codec
+                .encode_subscribe_notification(constants::GAIA_FEAT_MULTIPOINT)
+                .expect("sub multipoint")
+        ),
+        "FF 04 00 01 00 1D 00 07 14"
+    );
+    assert_eq!(
+        codec
+            .decode_frame(&hex("FF 04 00 00 00 1D 01 07"))
+            .expect("decode 01 07 ack"),
+        Some(ProtocolEvent::Acknowledged)
+    );
+    assert_eq!(
+        codec.decode_frame(&hex("FF 04 00 01 00 1D 01 07 00")),
+        Err(ProtocolError::InvalidPayloadLength {
+            feature: 0x01,
+            command: 0x07,
+            expected: 0,
+            actual: 1,
+        })
     );
 }
 
@@ -2281,12 +2610,14 @@ fn moondrop_evo_2_rfcomm_issue_14_vectors() {
             command: 0x03,
         })
     );
+    // Prompt tones (`1D 01 01 32 00`) now decodes cleanly (enabled=true, level=50, lang=0).
     assert_eq!(
         codec.decode_frame(&hex("FF 04 00 03 00 1D 1D 01 01 32 00")),
-        Err(ProtocolError::UnknownCommand {
-            feature: 0x1D,
-            command: 0x01,
-        })
+        Ok(Some(ProtocolEvent::PromptTones(PromptToneState {
+            enabled: true,
+            level: 0x32,
+            language: 0x00,
+        })))
     );
 
     // PEQ_0_4, PEQ_5_9, and PEQ_0_9 all return the identical 74-byte 10-band block (`00 09`).
@@ -2377,6 +2708,129 @@ proptest! {
             _ => GainReadbackClass::Unknown,
         };
         prop_assert_eq!(GainReadbackClass::classify(byte), expected);
+    }
+
+    #[test]
+    fn st2_rfcomm_anc_readback_property(
+        mode_byte in any::<u8>(),
+        mode_type in any::<u8>(),
+        r0 in any::<u8>(),
+        r1 in any::<u8>(),
+    ) {
+        let frame = [
+            0xFF, 0x04, 0x00, 0x04, 0x00, 0x1D, 0x11, 0x03, mode_byte, mode_type, r0, r1,
+        ];
+        match st2_rf().decode_frame(&frame) {
+            Ok(Some(ProtocolEvent::AncMode(AncMode::Off))) => prop_assert_eq!(mode_byte, 0x00),
+            Ok(Some(ProtocolEvent::AncMode(AncMode::AncOn))) => prop_assert_eq!(mode_byte, 0x01),
+            Ok(Some(ProtocolEvent::AncMode(AncMode::Transparency))) => prop_assert_eq!(mode_byte, 0x02),
+            Ok(Some(ProtocolEvent::AncMode(AncMode::WindReduction))) => prop_assert_eq!(mode_byte, 0x03),
+            Err(ProtocolError::UnknownWireValue { value, .. }) => {
+                prop_assert!(mode_byte >= 0x04);
+                prop_assert_eq!(value, mode_byte);
+            }
+            other => prop_assert!(false, "unexpected 11 03 outcome: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn st2_rfcomm_anc_cycle_property(
+        cmd in prop_oneof![Just(0x29u8), Just(0x2Au8)],
+        b0 in any::<u8>(),
+        b1 in any::<u8>(),
+        b2 in any::<u8>(),
+        b3 in any::<u8>(),
+        b4 in any::<u8>(),
+    ) {
+        let frame = [
+            0xFF, 0x04, 0x00, 0x05, 0x00, 0x1D, 0x11, cmd, b0, b1, b2, b3, b4,
+        ];
+        let all_valid = b0 <= 1 && b1 <= 1 && b2 <= 1 && b3 <= 1;
+        match st2_rf().decode_frame(&frame) {
+            Ok(Some(ProtocolEvent::AncCycleMask(mask))) => {
+                prop_assert!(all_valid);
+                prop_assert_eq!(mask.enabled, b0 == 1);
+                prop_assert_eq!(mask.anc_on, b1 == 1);
+                prop_assert_eq!(mask.anc_off, b2 == 1);
+                prop_assert_eq!(mask.transparency, b3 == 1);
+            }
+            Err(ProtocolError::UnknownWireValue { field, value }) => {
+                prop_assert!(!all_valid);
+                prop_assert_eq!(field, field::ST2_RF_ANC_CYCLE_VALUE);
+                prop_assert!(value >= 2);
+            }
+            other => prop_assert!(false, "unexpected 11 {cmd:02X} outcome: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn st2_rfcomm_prompt_tones_property(
+        enabled_byte in any::<u8>(),
+        level in any::<u8>(),
+        language in any::<u8>(),
+        status in any::<u8>(),
+    ) {
+        let read_frame = [
+            0xFF, 0x04, 0x00, 0x03, 0x00, 0x1D, 0x1D, 0x01, enabled_byte, level, language,
+        ];
+        match st2_rf().decode_frame(&read_frame) {
+            Ok(Some(ProtocolEvent::PromptTones(state))) => {
+                prop_assert!(enabled_byte <= 1);
+                prop_assert_eq!(state.enabled, enabled_byte == 1);
+                prop_assert_eq!(state.level, level);
+                prop_assert_eq!(state.language, language);
+            }
+            Err(ProtocolError::UnknownWireValue { field, value }) => {
+                prop_assert!(enabled_byte >= 2);
+                prop_assert_eq!(field, field::ST2_RF_PROMPT_TONES_ENABLED);
+                prop_assert_eq!(value, enabled_byte);
+            }
+            other => prop_assert!(false, "unexpected 1D 01 outcome: {other:?}"),
+        }
+
+        let write_frame = [0xFF, 0x04, 0x00, 0x01, 0x00, 0x1D, 0x1D, 0x02, status];
+        match st2_rf().decode_frame(&write_frame) {
+            Ok(Some(ProtocolEvent::Acknowledged)) => prop_assert_eq!(status, 0x00),
+            Err(ProtocolError::UnknownWireValue { field, value }) => {
+                prop_assert_ne!(status, 0x00);
+                prop_assert_eq!(field, field::ST2_RF_PROMPT_TONES_STATUS);
+                prop_assert_eq!(value, status);
+            }
+            other => prop_assert!(false, "unexpected 1D 02 outcome: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn st2_rfcomm_subscribe_notification_property(
+        feature_id in any::<u8>(),
+        extra in proptest::collection::vec(any::<u8>(), 0..=8),
+    ) {
+        let tx = st2_rf()
+            .encode_subscribe_notification(feature_id)
+            .expect("encode subscribe notification");
+        prop_assert_eq!(tx, vec![0xFF, 0x04, 0x00, 0x01, 0x00, 0x1D, 0x00, 0x07, feature_id]);
+
+        let mut ack = vec![
+            0xFF,
+            0x04,
+            0x00,
+            u8::try_from(extra.len()).expect("len"),
+            0x00,
+            0x1D,
+            0x01,
+            0x07,
+        ];
+        ack.extend_from_slice(&extra);
+        match st2_rf().decode_frame(&ack) {
+            Ok(Some(ProtocolEvent::Acknowledged)) => prop_assert!(extra.is_empty()),
+            Err(ProtocolError::InvalidPayloadLength {
+                feature: 0x01,
+                command: 0x07,
+                expected: 0,
+                actual,
+            }) => prop_assert_eq!(actual, extra.len()),
+            other => prop_assert!(false, "unexpected 01 07 outcome: {other:?}"),
+        }
     }
 
     #[test]

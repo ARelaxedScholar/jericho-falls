@@ -17,13 +17,13 @@
 use std::sync::{Arc, RwLock};
 
 use jericho_core::{
-    AgentEndpointConfig, AncMode, BatterySnapshot, BudBattery, CalibrationQuizResult,
-    CompositeEqResult, CryptoError, DeviceProfile, DeviceSession as CoreDeviceSession, FilterType,
-    GaiaV3BleCodec, GaiaV4RfcommCodec, GainLevel, LinkState, ListenerCalibrationProfile,
-    Moondrop9EcaCodec,
-    PeqBand, PeqDelta, PeqParseError, PeqProfile, PeqStep, ProtocolCodec, ProtocolError,
-    ProtocolEvent, RelayCredentials, SessionEffect, SessionInput, SessionState,
-    SpaceTravel2RfcommCodec, Transport, TransportFingerprint, VoiceIntentDecision,
+    AgentEndpointConfig, AncCycleMask, AncMode, BatterySnapshot, BudBattery,
+    CalibrationQuizResult, CompositeEqResult, CryptoError, DeviceProfile,
+    DeviceSession as CoreDeviceSession, FilterType, GaiaV3BleCodec, GaiaV4RfcommCodec, GainLevel,
+    LinkState, ListenerCalibrationProfile, Moondrop9EcaCodec, PeqBand, PeqDelta, PeqParseError,
+    PeqProfile, PeqStep, PromptToneState, ProtocolCodec, ProtocolError, ProtocolEvent,
+    RelayCredentials, SessionEffect, SessionInput, SessionState, SpaceTravel2RfcommCodec,
+    Transport, TransportFingerprint, VoiceIntentDecision,
 };
 use thiserror::Error;
 
@@ -630,6 +630,12 @@ pub enum FfiProtocolEvent {
     AncMode {
         mode: FfiAncMode,
     },
+    AncCycleMask {
+        enabled: bool,
+        anc_on: bool,
+        anc_off: bool,
+        transparency: bool,
+    },
     GainLevel {
         level: FfiGainLevel,
     },
@@ -641,6 +647,11 @@ pub enum FfiProtocolEvent {
     },
     Multipoint {
         enabled: bool,
+    },
+    PromptTones {
+        enabled: bool,
+        level: u8,
+        language: u8,
     },
     Acknowledged,
     Notification {
@@ -657,6 +668,17 @@ impl From<ProtocolEvent> for FfiProtocolEvent {
                 case_battery: case.map(Into::into),
             },
             ProtocolEvent::AncMode(mode) => Self::AncMode { mode: mode.into() },
+            ProtocolEvent::AncCycleMask(AncCycleMask {
+                enabled,
+                anc_on,
+                anc_off,
+                transparency,
+            }) => Self::AncCycleMask {
+                enabled,
+                anc_on,
+                anc_off,
+                transparency,
+            },
             ProtocolEvent::GainLevel(level) => Self::GainLevel {
                 level: level.into(),
             },
@@ -665,6 +687,15 @@ impl From<ProtocolEvent> for FfiProtocolEvent {
             },
             ProtocolEvent::PeqReadBack(bytes) => Self::PeqReadBack { bytes },
             ProtocolEvent::Multipoint(enabled) => Self::Multipoint { enabled },
+            ProtocolEvent::PromptTones(PromptToneState {
+                enabled,
+                level,
+                language,
+            }) => Self::PromptTones {
+                enabled,
+                level,
+                language,
+            },
             ProtocolEvent::Acknowledged => Self::Acknowledged,
             ProtocolEvent::Notification(bytes) => Self::Notification { bytes },
         }
@@ -845,23 +876,29 @@ impl DeviceSession {
         Ok(frame)
     }
 
-    /// Encode an ANC mode read frame for profiles with verified ANC read-back (`GoldenAges2`, `Pudding`).
+    /// Encode an ANC mode read frame for profiles with verified ANC read-back
+    /// (`SpaceTravel2Rfcomm`, `Edge`, `GoldenAges2`, `Pudding`).
     pub fn encode_query_anc_mode(&self) -> Result<Vec<u8>, JerichoError> {
         let guard = self.inner.read().map_err(|_| JerichoError::LockPoisoned)?;
         let frame = match guard.profile() {
             DeviceProfile::GoldenAges2 => GaiaV3BleCodec::new().encode_query_anc_mode(),
             DeviceProfile::Pudding => SpaceTravel2RfcommCodec::new().encode_query_anc_v2_rfcomm()?,
-            DeviceProfile::SpaceTravel1
-            | DeviceProfile::SpaceTravel2
-            | DeviceProfile::SpaceTravel2Rfcomm
-            | DeviceProfile::Edge
-            | DeviceProfile::Evo2 => {
+            DeviceProfile::SpaceTravel2Rfcomm | DeviceProfile::Edge => {
+                SpaceTravel2RfcommCodec::new().encode_query_anc()?
+            }
+            DeviceProfile::SpaceTravel1 | DeviceProfile::SpaceTravel2 | DeviceProfile::Evo2 => {
                 return Err(
                     ProtocolError::unverified(jericho_core::constants::field::COMMAND_ID).into(),
                 );
             }
         };
         Ok(frame)
+    }
+
+    /// Encode an ANC mode read frame (`10 03` on ST2/Edge RFCOMM, `40 03` on Pudding,
+    /// `00 1D 10 03` on Golden Ages 2).
+    pub fn encode_query_anc(&self) -> Result<Vec<u8>, JerichoError> {
+        self.encode_query_anc_mode()
     }
 
     /// Encode an ANC mode write frame for this session's active device profile.
@@ -1057,6 +1094,147 @@ impl DeviceSession {
             }
         }
     }
+
+    /// Encode an ANC button cycle mask read (`FF 04 00 00 00 1D 10 29`) for
+    /// Space Travel 2 / Edge RFCOMM profiles.
+    pub fn encode_query_anc_cycle(&self) -> Result<Vec<u8>, JerichoError> {
+        let guard = self.inner.read().map_err(|_| JerichoError::LockPoisoned)?;
+        match guard.profile() {
+            DeviceProfile::SpaceTravel2Rfcomm | DeviceProfile::Edge => {
+                Ok(SpaceTravel2RfcommCodec::new().encode_query_anc_cycle()?)
+            }
+            DeviceProfile::SpaceTravel1
+            | DeviceProfile::SpaceTravel2
+            | DeviceProfile::GoldenAges2
+            | DeviceProfile::Pudding
+            | DeviceProfile::Evo2 => {
+                Err(ProtocolError::unverified(jericho_core::constants::field::COMMAND_ID).into())
+            }
+        }
+    }
+
+    /// Encode an ANC button cycle mask write
+    /// (`FF 04 00 05 00 1D 10 2A 01 <anc_on> <anc_off> <transparency> 00`)
+    /// for Space Travel 2 / Edge RFCOMM profiles.
+    pub fn encode_set_anc_cycle(
+        &self,
+        anc_on: bool,
+        anc_off: bool,
+        transparency: bool,
+    ) -> Result<Vec<u8>, JerichoError> {
+        let guard = self.inner.read().map_err(|_| JerichoError::LockPoisoned)?;
+        match guard.profile() {
+            DeviceProfile::SpaceTravel2Rfcomm | DeviceProfile::Edge => {
+                Ok(SpaceTravel2RfcommCodec::new()
+                    .encode_set_anc_cycle(anc_on, anc_off, transparency)?)
+            }
+            DeviceProfile::SpaceTravel1
+            | DeviceProfile::SpaceTravel2
+            | DeviceProfile::GoldenAges2
+            | DeviceProfile::Pudding
+            | DeviceProfile::Evo2 => {
+                Err(ProtocolError::unverified(jericho_core::constants::field::COMMAND_ID).into())
+            }
+        }
+    }
+
+    /// Encode a hardware prompt tones read (`FF 04 00 00 00 1D 1C 01`).
+    pub fn encode_query_prompt_tones(&self) -> Result<Vec<u8>, JerichoError> {
+        let guard = self.inner.read().map_err(|_| JerichoError::LockPoisoned)?;
+        match guard.profile() {
+            DeviceProfile::SpaceTravel2Rfcomm
+            | DeviceProfile::Edge
+            | DeviceProfile::Pudding
+            | DeviceProfile::Evo2 => {
+                Ok(SpaceTravel2RfcommCodec::new().encode_query_prompt_tones()?)
+            }
+            DeviceProfile::SpaceTravel1
+            | DeviceProfile::SpaceTravel2
+            | DeviceProfile::GoldenAges2 => {
+                Err(ProtocolError::unverified(jericho_core::constants::field::COMMAND_ID).into())
+            }
+        }
+    }
+
+    /// Encode a hardware prompt tones write (`FF 04 00 03 00 1D 1C 02 <enabled> <level> 00`).
+    pub fn encode_set_prompt_tones(
+        &self,
+        enabled: bool,
+        level: u8,
+    ) -> Result<Vec<u8>, JerichoError> {
+        let guard = self.inner.read().map_err(|_| JerichoError::LockPoisoned)?;
+        match guard.profile() {
+            DeviceProfile::SpaceTravel2Rfcomm
+            | DeviceProfile::Edge
+            | DeviceProfile::Pudding
+            | DeviceProfile::Evo2 => {
+                Ok(SpaceTravel2RfcommCodec::new().encode_set_prompt_tones(enabled, level)?)
+            }
+            DeviceProfile::SpaceTravel1
+            | DeviceProfile::SpaceTravel2
+            | DeviceProfile::GoldenAges2 => {
+                Err(ProtocolError::unverified(jericho_core::constants::field::COMMAND_ID).into())
+            }
+        }
+    }
+
+    /// Encode a connect-time hardware PEQ read-back query (`0A 05 00 04` for
+    /// 5-band devices, `0A 05 00 09` for 10-band Pudding / EVO 2).
+    pub fn encode_query_peq(&self) -> Result<Vec<u8>, JerichoError> {
+        let guard = self.inner.read().map_err(|_| JerichoError::LockPoisoned)?;
+        match guard.profile() {
+            DeviceProfile::SpaceTravel2Rfcomm | DeviceProfile::Edge => {
+                Ok(SpaceTravel2RfcommCodec::new().encode_query_peq()?)
+            }
+            DeviceProfile::Pudding | DeviceProfile::Evo2 => {
+                Ok(SpaceTravel2RfcommCodec::new().encode_query_peq_10_band()?)
+            }
+            DeviceProfile::GoldenAges2 => Ok(GaiaV3BleCodec::new().encode_query_peq()),
+            DeviceProfile::SpaceTravel1 | DeviceProfile::SpaceTravel2 => {
+                Err(ProtocolError::unverified(jericho_core::constants::field::PEQ_PACKING).into())
+            }
+        }
+    }
+
+    /// Encode a GAIA push-notification subscription (`FF 04 00 01 00 1D 00 07 <feature_id>`).
+    pub fn encode_subscribe_notification(&self, feature_id: u8) -> Result<Vec<u8>, JerichoError> {
+        let guard = self.inner.read().map_err(|_| JerichoError::LockPoisoned)?;
+        match guard.profile() {
+            DeviceProfile::SpaceTravel2Rfcomm
+            | DeviceProfile::Edge
+            | DeviceProfile::Pudding
+            | DeviceProfile::Evo2 => {
+                Ok(SpaceTravel2RfcommCodec::new().encode_subscribe_notification(feature_id)?)
+            }
+            DeviceProfile::SpaceTravel1
+            | DeviceProfile::SpaceTravel2
+            | DeviceProfile::GoldenAges2 => {
+                Err(ProtocolError::unverified(jericho_core::constants::field::COMMAND_ID).into())
+            }
+        }
+    }
+}
+
+/// Unpack a verified 39-byte (5-band) or 74-byte (10-band) hardware PEQ
+/// read-back payload (`0B 05`) into a structured [`FfiPeqProfile`].
+#[uniffi::export]
+pub fn unpack_peq_readback(raw_bytes: Vec<u8>) -> Result<FfiPeqProfile, JerichoError> {
+    let profile = match raw_bytes.len() {
+        jericho_core::constants::PEQ_PAYLOAD_LEN => jericho_core::unpack_peq_39_bytes(&raw_bytes)?,
+        jericho_core::constants::PEQ_10_PAYLOAD_LEN => {
+            jericho_core::unpack_peq_74_bytes(&raw_bytes)?
+        }
+        actual => {
+            return Err(ProtocolError::InvalidPayloadLength {
+                feature: jericho_core::constants::ST2_RF_FEATURE_PEQ_REPLY,
+                command: jericho_core::constants::GAIA_CMD_PEQ_READ,
+                expected: jericho_core::constants::PEQ_PAYLOAD_LEN,
+                actual,
+            }
+            .into());
+        }
+    };
+    Ok(profile.into())
 }
 
 /// Route a discovered service/SDP fingerprint to a [`FfiDeviceProfile`].
@@ -1385,6 +1563,7 @@ mod tests {
         assert_eq!(session.current_state().expect("state").peq_band_cap, 10);
         assert!(session.encode_set_anc_mode(FfiAncMode::AncOn).is_err());
         assert!(session.encode_query_anc_mode().is_err());
+        assert!(session.encode_query_anc().is_err());
         assert!(session.encode_query_led().is_err());
         assert_eq!(
             session.encode_query_firmware().expect("fw"),
@@ -1410,6 +1589,164 @@ mod tests {
         assert_eq!(
             packets.frames[2],
             vec![0xFF, 0x04, 0x00, 0x02, 0x00, 0x1D, 0x0A, 0x05, 0x00, 0x09]
+        );
+    }
+
+    #[test]
+    fn ffi_st2_rfcomm_and_edge_encode_query_anc_and_decode_11_03_readback() {
+        for profile in [FfiDeviceProfile::SpaceTravel2Rfcomm, FfiDeviceProfile::Edge] {
+            let session = DeviceSession::new(profile, 1);
+            let expected = vec![0xFF, 0x04, 0x00, 0x00, 0x00, 0x1D, 0x10, 0x03];
+            assert_eq!(session.encode_query_anc().expect("query anc"), expected);
+            assert_eq!(
+                session.encode_query_anc_mode().expect("query anc mode"),
+                expected
+            );
+
+            let tp_outcome = session
+                .decode_and_apply_frame(vec![
+                    0xFF, 0x04, 0x00, 0x04, 0x00, 0x1D, 0x11, 0x03, 0x02, 0x01, 0x00, 0x00,
+                ])
+                .expect("decode 11 03 transparency");
+            assert_eq!(
+                tp_outcome.event,
+                Some(FfiProtocolEvent::AncMode {
+                    mode: FfiAncMode::Transparency,
+                })
+            );
+
+            assert!(
+                session
+                    .decode_and_apply_frame(vec![
+                        0xFF, 0x04, 0x00, 0x04, 0x00, 0x1D, 0x11, 0x03, 0x04, 0x01, 0x00, 0x00,
+                    ])
+                    .is_err()
+            );
+            assert!(
+                session
+                    .decode_and_apply_frame(vec![
+                        0xFF, 0x04, 0x00, 0x02, 0x00, 0x1D, 0x11, 0x03, 0x02, 0x01,
+                    ])
+                    .is_err()
+            );
+        }
+    }
+
+    #[test]
+    fn ffi_st2_rfcomm_full_parity_anc_cycle_prompt_tones_peq_query_and_subscriptions() {
+        let session = DeviceSession::new(FfiDeviceProfile::SpaceTravel2Rfcomm, 1);
+
+        // 1. ANC Button Cycle Mask (`10 29` / `10 2A` <-> `11 29` / `11 2A`).
+        assert_eq!(
+            session.encode_query_anc_cycle().expect("query anc cycle"),
+            vec![0xFF, 0x04, 0x00, 0x00, 0x00, 0x1D, 0x10, 0x29]
+        );
+        assert_eq!(
+            session
+                .encode_set_anc_cycle(true, false, true)
+                .expect("set anc cycle"),
+            vec![
+                0xFF, 0x04, 0x00, 0x05, 0x00, 0x1D, 0x10, 0x2A, 0x01, 0x01, 0x00, 0x01, 0x00
+            ]
+        );
+        let cycle_rx = session
+            .decode_and_apply_frame(vec![
+                0xFF, 0x04, 0x00, 0x05, 0x00, 0x1D, 0x11, 0x29, 0x01, 0x01, 0x00, 0x01, 0x00,
+            ])
+            .expect("decode 11 29");
+        assert_eq!(
+            cycle_rx.event,
+            Some(FfiProtocolEvent::AncCycleMask {
+                enabled: true,
+                anc_on: true,
+                anc_off: false,
+                transparency: true,
+            })
+        );
+        let cycle_echo = session
+            .decode_and_apply_frame(vec![
+                0xFF, 0x04, 0x00, 0x05, 0x00, 0x1D, 0x11, 0x2A, 0x01, 0x01, 0x01, 0x01, 0x00,
+            ])
+            .expect("decode 11 2A");
+        assert_eq!(
+            cycle_echo.event,
+            Some(FfiProtocolEvent::AncCycleMask {
+                enabled: true,
+                anc_on: true,
+                anc_off: true,
+                transparency: true,
+            })
+        );
+
+        // 2. Hardware Prompt Tones (`1C 01` / `1C 02` <-> `1D 01` / `1D 02`).
+        assert_eq!(
+            session
+                .encode_query_prompt_tones()
+                .expect("query prompt tones"),
+            vec![0xFF, 0x04, 0x00, 0x00, 0x00, 0x1D, 0x1C, 0x01]
+        );
+        assert_eq!(
+            session
+                .encode_set_prompt_tones(false, 0)
+                .expect("set prompt tones off"),
+            vec![0xFF, 0x04, 0x00, 0x03, 0x00, 0x1D, 0x1C, 0x02, 0x00, 0x00, 0x00]
+        );
+        assert_eq!(
+            session
+                .encode_set_prompt_tones(true, 0)
+                .expect("set prompt tones on"),
+            vec![0xFF, 0x04, 0x00, 0x03, 0x00, 0x1D, 0x1C, 0x02, 0x01, 0x00, 0x00]
+        );
+        let tones_rx = session
+            .decode_and_apply_frame(vec![
+                0xFF, 0x04, 0x00, 0x03, 0x00, 0x1D, 0x1D, 0x01, 0x01, 0x00, 0x00,
+            ])
+            .expect("decode 1D 01");
+        assert_eq!(
+            tones_rx.event,
+            Some(FfiProtocolEvent::PromptTones {
+                enabled: true,
+                level: 0,
+                language: 0,
+            })
+        );
+        let tones_ack = session
+            .decode_and_apply_frame(vec![0xFF, 0x04, 0x00, 0x01, 0x00, 0x1D, 0x1D, 0x02, 0x00])
+            .expect("decode 1D 02");
+        assert_eq!(tones_ack.event, Some(FfiProtocolEvent::Acknowledged));
+
+        // 3. Connect-time PEQ readback (`0A 05 00 04`) + unpack helper.
+        assert_eq!(
+            session.encode_query_peq().expect("query peq"),
+            vec![0xFF, 0x04, 0x00, 0x02, 0x00, 0x1D, 0x0A, 0x05, 0x00, 0x04]
+        );
+        let raw_peq = vec![
+            0x00, 0x04, 0xFF, 0x46, 0x00, 0x3C, 0x04, 0xCC, 0x00, 0x00, 0xB4, 0x05, 0xDC, 0x09,
+            0x99, 0x00, 0xFF, 0xA6, 0x1B, 0x58, 0x0E, 0x66, 0x00, 0x00, 0x5A, 0x0D, 0xE8, 0x0B,
+            0x4F, 0x00, 0x00, 0x00, 0x4E, 0x20, 0x0B, 0x4F, 0x00, 0x00, 0x00,
+        ];
+        let unpacked = unpack_peq_readback(raw_peq).expect("unpack 39B PEQ");
+        assert_eq!(unpacked.bands.len(), 5);
+        assert_eq!(unpacked.bands[0].freq_hz, 60);
+        assert!(unpack_peq_readback(vec![0u8; 12]).is_err());
+
+        // 4. Push notification subscription (`00 07 <feat>` -> `01 07` ACK).
+        for feat in [0x08u8, 0x0D, 0x0E, 0x0F, 0x14] {
+            assert_eq!(
+                session
+                    .encode_subscribe_notification(feat)
+                    .expect("subscribe notification"),
+                vec![0xFF, 0x04, 0x00, 0x01, 0x00, 0x1D, 0x00, 0x07, feat]
+            );
+        }
+        let sub_ack = session
+            .decode_and_apply_frame(vec![0xFF, 0x04, 0x00, 0x00, 0x00, 0x1D, 0x01, 0x07])
+            .expect("decode 01 07");
+        assert_eq!(sub_ack.event, Some(FfiProtocolEvent::Acknowledged));
+        assert!(
+            session
+                .decode_and_apply_frame(vec![0xFF, 0x04, 0x00, 0x01, 0x00, 0x1D, 0x01, 0x07, 0x00])
+                .is_err()
         );
     }
 }

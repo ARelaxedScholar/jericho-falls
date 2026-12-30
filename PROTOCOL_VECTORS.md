@@ -243,6 +243,7 @@ little-endian `u16` at offsets `3..4`.
 | :--- | :--- | :--- | :--- | :--- |
 | **Query Battery (L / R)** | `1A 01` + `01 02` | `1B 01` + `01 LL 02 RR` | `1645→1648`, `1786→1797`, `16390→16398`, `16699→16711`, `16826→16831`, `16946→16955`, `17075→17085`, `17201→17210` | `[VERIFIED]` |
 | **Battery Unavailable** | — | `RR = 0x00` → `BudBattery::Unknown`; case byte absent → `case: None` | `1797`, `16711`, `16831`, `16955`, `17085`, `17210` | `[VERIFIED]` |
+| **Read ANC Mode** | `10 03` + empty | `11 03` + `<mode> <type> 00 00` (`00`=`Off`, `01`=`AncOn`, `02`=`Transparency`, `03`=`WindReduction`, 0-based) | Live ST2 fw `1.6.0` snoop | `[VERIFIED]` |
 | **Set ANC Mode** | `10 04` + `01` (`Off`) / `02` (`AncOn`) / `04` (`Transparency`) | No inbound ACK observed | `2014`, `2458`, `2506` | `[VERIFIED]`; `03` (`WindReduction`) `[VERIFY]` |
 | **Read Gain Level** | `1E 01` + empty | `1F 01` + `01` (`Medium`, both observed replies) | `1560→1571`, `1623→1632` | `[VERIFIED]` opcodes and `01` read-back; `00` (`High`) / `02` (`Low`) read-back `[VERIFY]` |
 | **Set Gain Level** | `1E 02` + `02` (`Low`) / `01` (`Medium`) / `00` (`High`) | `1F 02` + `00` (status ACK) | `2620→2629`, `2672→2679`, `2701→2711` | `[VERIFIED]` |
@@ -251,9 +252,10 @@ little-endian `u16` at offsets `3..4`.
 | **Set Multipoint (Dual-Device)** | `28 02` + `00` (`Off`) / `01` (`On`) | `29 02` + `00` (status ACK) | Live ST2 fw `1.6.0` snoop (`22:24:03` -> `29 02 00`, confirmed via `28 01` -> `29 01 01`) | `[VERIFIED]` |
 | **Stock EQ Preset Selection** | `0A 03` + `00` / `01` / `02` | `0B 03` + `01`, then same-feature echo `0A 81` + selected value (`00` / `01` / `02`) | `2850→2858` + `2860`, `2900→2910` + `2912`, `2949→2962` + `2963` | `[VERIFIED]` opcodes / `[VERIFY]` operation — see §2A.4 |
 | **Custom PEQ** | `0A 03 3F` -> `0A 06 <39B>` -> `0A 05 00 04` | `0B 05 <39B>` exact echo | Live ST2 fw `1.6.0` snoop | `[VERIFIED]` |
-| **ANC Cycle Mask (Observed)** | `10 29` (read) / `10 2A <5B>` (write) | `11 29 <5B>` / `11 2A <5B>` echo | Live ST2 fw `1.6.0` snoop | `[VERIFY]` — byte-to-mode UI mapping open |
+| **ANC Button Cycle Mask** | `10 29` (read) / `10 2A` + `[01, anc_on, anc_off, tp, 00]` (write) | `11 29 <5B>` / `11 2A <5B>` echo | Live ST2 fw `1.6.0` snoop | `[VERIFIED]` |
 | **Multipoint Policy (Observed)** | `28 03` (read) / `28 04 <00..04>` (write) | `29 03 <mode>` / `29 04 00` | Live ST2 fw `1.6.0` snoop | `[VERIFY]` — mode labels open |
-| **Auxiliary Toggle/Slider (Observed)** | `1C 01` (read) / `1C 02 <en> <lvl> 00` | `1D 01 <en> <lvl> 00` / `1D 02 00` | Live ST2 fw `1.6.0` snoop | `[VERIFY]` — feature label open |
+| **Hardware Prompt Tones** | `1C 01` (read) / `1C 02` + `[enabled, level, 00]` (write) | `1D 01 <enabled> <level> <lang>` / `1D 02 00` | Live ST2 fw `1.6.0` snoop | `[VERIFIED]` |
+| **Push Notification Subscribe** | `00 07` + `<feature_id>` (`08` ANC, `0D` Battery, `0E` Prompt Tones, `0F` Gain, `14` Multipoint) | `01 07` + empty ACK | Live ST2 fw `1.6.0` snoop | `[VERIFIED]` |
 | **Game Mode** | — | — | — | `[VERIFY]` — open |
 | **Touch Remapping** | — | — | — | `[VERIFY]` — open |
 | **BLE UUIDs** | Not applicable on this Classic path | — | §1.2 | `[VERIFY]` — unchanged |
@@ -452,6 +454,14 @@ Once captured from real hardware, paste raw space-separated uppercase hex frames
 - **Query Battery TX:** `FF 04 00 02 00 1D 1A 01 01 02`
 - **Battery RX (both `100%`):** `FF 04 00 04 00 1D 1B 01 01 64 02 64`
 - **Battery RX (right unavailable / "Offline"):** `FF 04 00 04 00 1D 1B 01 01 64 02 00`
+- **Query ANC Mode TX:** `FF 04 00 00 00 1D 10 03`
+- **ANC Mode Readback RX (0-based `<mode>`: `00`=Off, `01`=AncOn, `02`=Transparency, `03`=WindReduction):**
+  - Off: `FF 04 00 04 00 1D 11 03 00 01 00 00`
+  - AncOn: `FF 04 00 04 00 1D 11 03 01 01 00 00`
+  - Transparency: `FF 04 00 04 00 1D 11 03 02 01 00 00`
+  - WindReduction: `FF 04 00 04 00 1D 11 03 03 01 00 00`
+- **ANC Button Cycle Mask TX / RX (`[enabled, anc_on, anc_off, tp, 00]`):** `FF 04 00 00 00 1D 10 29` -> `FF 04 00 05 00 1D 11 29 <en> <anc_on> <anc_off> <tp> 00`; write `FF 04 00 05 00 1D 10 2A <en> <anc_on> <anc_off> <tp> 00` -> `FF 04 00 05 00 1D 11 2A <en> <anc_on> <anc_off> <tp> 00`
+- **Hardware Prompt Tones TX / RX (`[enabled, level, lang]`):** `FF 04 00 00 00 1D 1C 01` -> `FF 04 00 03 00 1D 1D 01 <en> <level> <lang>`; write `FF 04 00 03 00 1D 1C 02 <en> <level> <lang>` -> `FF 04 00 01 00 1D 1D 02 00`
 - **ANC Off TX:** `FF 04 00 01 00 1D 10 04 01`
 - **ANC On TX:** `FF 04 00 01 00 1D 10 04 02`
 - **ANC Transparency TX:** `FF 04 00 01 00 1D 10 04 04`
@@ -491,6 +501,7 @@ Once captured from real hardware, paste raw space-separated uppercase hex frames
   - Unrecognized `FEATURE COMMAND` pair → `UnknownCommand`.
   - Stock EQ frames (`0A 03`, `0B 03`, `0A 81`; see §2A.4) → `UnverifiedProtocolField("Stock EQ preset selection (ST2 RFCOMM)")`.
   - `1F 01` read-back `00` / `02` → `UnverifiedProtocolField("Gain read-back value (ST2 RFCOMM)")`; only the observed `01` (`Medium`) read-back decodes, and other bytes remain `UnknownWireValue` on `"GainLevel"`.
+  - `11 03` ANC read-back with `<mode>` in `0x04..=0xFF` → `UnknownWireValue` on `"ANC read-back mode (ST2 RFCOMM)"`; payload lengths other than `4` → `InvalidPayloadLength`.
   - `WindReduction` write, game-mode write, and custom-PEQ write → `UnverifiedProtocolField`.
 
 ### Vector 6: GAIA V3/V4 Core PDU (`GaiaV3BleCodec` — Golden Ages 2 & Pudding)

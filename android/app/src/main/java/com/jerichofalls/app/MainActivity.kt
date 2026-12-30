@@ -2,6 +2,7 @@ package com.jerichofalls.app
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
 import android.content.BroadcastReceiver
@@ -55,8 +56,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -78,6 +81,7 @@ import com.jerichofalls.app.system.SystemControlBridge
 import com.jerichofalls.app.system.SystemStatusSnapshot
 import com.jerichofalls.app.system.UpdateChecker
 import com.jerichofalls.app.system.toShortLabel
+import com.jerichofalls.app.ui.AncCycleUiState
 import com.jerichofalls.app.ui.BondedDeviceItem
 import com.jerichofalls.app.ui.CalibrationQuizScreen
 import com.jerichofalls.app.ui.DashboardScreen
@@ -96,9 +100,14 @@ import com.jerichofalls.core.FfiProtocolEvent
 import com.jerichofalls.core.FfiSessionInput
 import com.jerichofalls.core.FfiTransport
 import com.jerichofalls.core.fitCompositeToHardwareBands
+import com.jerichofalls.core.unpackPeqReadback
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.onSubscription
 import kotlinx.coroutines.launch
@@ -174,6 +183,7 @@ private fun JerichoAppShell(
     var isAudioOnlyDevice by remember { mutableStateOf(false) }
     var softwareDspEnabled by remember { mutableStateOf(false) }
     var handshakeTimeoutJob by remember { mutableStateOf<Job?>(null) }
+    var btRecoveryJob by remember { mutableStateOf<Job?>(null) }
     var connectionStatus by remember { mutableStateOf("Searching for Moondrop earbuds...") }
     var allBondedDevices by remember { mutableStateOf<List<BondedDeviceItem>>(emptyList()) }
     var hasBtPermission by remember { mutableStateOf(checkBluetoothPermissions(context)) }
@@ -194,7 +204,12 @@ private fun JerichoAppShell(
     var activePresetId by remember { mutableStateOf<String?>(null) }
     var currentGain by remember { mutableStateOf(FfiGainLevel.MEDIUM) }
     var currentAncMode by remember { mutableStateOf(FfiAncMode.OFF) }
+    var ancCycleMask by remember { mutableStateOf<AncCycleUiState?>(null) }
     var multipointEnabled by remember { mutableStateOf<Boolean?>(null) }
+    var promptTonesEnabled by remember { mutableStateOf<Boolean?>(null) }
+    var promptTonesLevel by remember { mutableStateOf<UByte>(0u) }
+    var pendingHardwarePeqSync by remember { mutableStateOf(false) }
+    var lastPeqWriteSentAtMs by remember { mutableStateOf(0L) }
     var ledEnabled by remember { mutableStateOf(true) }
     var firmwareVersion by remember { mutableStateOf<String?>(null) }
     var availableUpdate by remember { mutableStateOf<AvailableUpdate?>(null) }
@@ -225,10 +240,11 @@ private fun JerichoAppShell(
             )
         }
     }
-    val bleTransport = remember(btAdapter) {
+    val appContext = remember(context) { context.applicationContext }
+    val bleTransport = remember(btAdapter, appContext) {
         btAdapter?.let {
             BleGattTransport(
-                context = context,
+                context = appContext,
                 adapter = it,
                 scope = scope,
             )
@@ -324,6 +340,10 @@ private fun JerichoAppShell(
             sessionState = session.currentState()
         }
         isConnected = false
+        ancCycleMask = null
+        promptTonesEnabled = null
+        promptTonesLevel = 0u
+        pendingHardwarePeqSync = false
         activeDeviceName = device.name
         pendingConnectAddress = device.address
         discoveredUuids = runCatching {
@@ -363,6 +383,8 @@ private fun JerichoAppShell(
 
     fun sendPeqFrames(frames: List<ByteArray>) {
         val transport = activeTransport ?: return
+        pendingHardwarePeqSync = false
+        lastPeqWriteSentAtMs = System.currentTimeMillis()
         scope.launch(Dispatchers.IO) {
             for (frame in frames) {
                 transport.send(frame)
@@ -387,12 +409,12 @@ private fun JerichoAppShell(
             .onSuccess { res -> sendPeqFrames(res.frames) }
     }
 
-    fun refreshBondedDevices(allowAutoConnect: Boolean) {
+    fun refreshBondedDevices(allowAutoConnect: Boolean): List<BondedDeviceItem> {
         val adapter = btAdapter
         if (!hasBtPermission || adapter == null) {
             allBondedDevices = emptyList()
             connectionStatus = "Bluetooth permission required"
-            return
+            return emptyList()
         }
         val preferredAddress = lastConnectedAddress ?: store.loadLastDeviceAddress()
         val items = runCatching {
@@ -426,6 +448,7 @@ private fun JerichoAppShell(
         } else if (defaultTarget == null && !isConnected) {
             connectionStatus = "No paired Moondrop earbuds found"
         }
+        return items
     }
 
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -503,6 +526,7 @@ private fun JerichoAppShell(
                             val handshakeProbes = listOfNotNull(
                                 runCatching { liveSession.encodeQueryFirmware() }.getOrNull(),
                                 runCatching { liveSession.encodeQueryBattery() }.getOrNull(),
+                                runCatching { liveSession.encodeQueryAnc() }.getOrNull(),
                                 runCatching { liveSession.encodeQueryGain() }.getOrNull(),
                             )
                             for (frame in handshakeProbes) {
@@ -543,16 +567,20 @@ private fun JerichoAppShell(
                         store.saveLastDeviceAddress(verifiedAddress)
                     }
                     pendingConnectAddress = null
-                    // Sync real hardware state on connect (capabilities, firmware, battery, ANC, gain, multipoint, LED).
+                    // Sync real hardware state on connect (capabilities, firmware, battery, ANC, gain, multipoint, LED, PEQ).
+                    pendingHardwarePeqSync = true
                     scope.launch(Dispatchers.IO) {
                         val initFrames = listOfNotNull(
                             runCatching { liveSession.encodeQuerySupportedFeatures() }.getOrNull(),
                             runCatching { liveSession.encodeQueryFirmware() }.getOrNull(),
                             runCatching { liveSession.encodeQueryBattery() }.getOrNull(),
                             runCatching { liveSession.encodeQueryAncMode() }.getOrNull(),
+                            runCatching { liveSession.encodeQueryAncCycle() }.getOrNull(),
                             runCatching { liveSession.encodeQueryGain() }.getOrNull(),
                             runCatching { liveSession.encodeQueryMultipoint() }.getOrNull(),
+                            runCatching { liveSession.encodeQueryPromptTones() }.getOrNull(),
                             runCatching { liveSession.encodeQueryLed() }.getOrNull(),
+                            runCatching { liveSession.encodeQueryPeq() }.getOrNull(),
                         )
                         for (frame in initFrames) {
                             transport.send(frame)
@@ -577,17 +605,27 @@ private fun JerichoAppShell(
                                     store.saveLastDeviceAddress(verifiedAddress)
                                 }
                                 pendingConnectAddress = null
-                                // Fetch remaining state after the first verified reply (including battery
-                                // so L/R/Case telemetry is always populated even if an early reply coalesced).
+                                // Fetch remaining state after the first verified reply (including battery,
+                                // ANC cycle mask, prompt tones, hardware PEQ readback, and push subscriptions).
+                                pendingHardwarePeqSync = true
+                                val subscribeFeatures = subscriptionFeaturesForProfile(activeProfile)
                                 scope.launch(Dispatchers.IO) {
                                     delay(120L)
-                                    val followUp = listOfNotNull(
-                                        runCatching { liveSession.encodeQueryBattery() }.getOrNull(),
-                                        runCatching { liveSession.encodeQueryAncMode() }.getOrNull(),
-                                        runCatching { liveSession.encodeQuerySupportedFeatures() }.getOrNull(),
-                                        runCatching { liveSession.encodeQueryMultipoint() }.getOrNull(),
-                                        runCatching { liveSession.encodeQueryLed() }.getOrNull(),
-                                    )
+                                    val followUp = buildList {
+                                        runCatching { liveSession.encodeQueryBattery() }.getOrNull()?.let(::add)
+                                        runCatching { liveSession.encodeQueryAncMode() }.getOrNull()?.let(::add)
+                                        runCatching { liveSession.encodeQueryAncCycle() }.getOrNull()?.let(::add)
+                                        runCatching { liveSession.encodeQuerySupportedFeatures() }.getOrNull()?.let(::add)
+                                        runCatching { liveSession.encodeQueryMultipoint() }.getOrNull()?.let(::add)
+                                        runCatching { liveSession.encodeQueryPromptTones() }.getOrNull()?.let(::add)
+                                        runCatching { liveSession.encodeQueryLed() }.getOrNull()?.let(::add)
+                                        runCatching { liveSession.encodeQueryPeq() }.getOrNull()?.let(::add)
+                                        for (featureId in subscribeFeatures) {
+                                            runCatching {
+                                                liveSession.encodeSubscribeNotification(featureId)
+                                            }.getOrNull()?.let(::add)
+                                        }
+                                    }
                                     for (frame in followUp) {
                                         transport.send(frame)
                                         delay(110L)
@@ -596,8 +634,37 @@ private fun JerichoAppShell(
                             }
                             when (val ev = outcome.event) {
                                 is FfiProtocolEvent.AncMode -> currentAncMode = ev.mode
+                                is FfiProtocolEvent.AncCycleMask -> {
+                                    ancCycleMask = AncCycleUiState(
+                                        ancOn = ev.ancOn,
+                                        ancOff = ev.ancOff,
+                                        transparency = ev.transparency,
+                                    )
+                                }
                                 is FfiProtocolEvent.GainLevel -> currentGain = ev.level
                                 is FfiProtocolEvent.Multipoint -> multipointEnabled = ev.enabled
+                                is FfiProtocolEvent.PromptTones -> {
+                                    promptTonesEnabled = ev.enabled
+                                    promptTonesLevel = ev.level
+                                }
+                                is FfiProtocolEvent.PeqReadBack -> {
+                                    val elapsedMs = System.currentTimeMillis() - lastPeqWriteSentAtMs
+                                    if (shouldApplyHardwarePeqReadback(
+                                            pendingConnectSync = pendingHardwarePeqSync,
+                                            hasExistingProfile = lastPeqProfile != null,
+                                            msSinceLastLocalWrite = elapsedMs,
+                                            softwareDspEnabled = softwareDspEnabled,
+                                        )
+                                    ) {
+                                        pendingHardwarePeqSync = false
+                                        runCatching { unpackPeqReadback(ev.bytes) }
+                                            .onSuccess { hwProfile ->
+                                                lastPeqProfile = hwProfile
+                                                store.saveLastPeq(hwProfile)
+                                                liveSession.setLayer1Profile(hwProfile)
+                                            }
+                                    }
+                                }
                                 is FfiProtocolEvent.FirmwareVersion -> {
                                     if (ev.version.isNotBlank()) firmwareVersion = ev.version
                                 }
@@ -641,67 +708,134 @@ private fun JerichoAppShell(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    // Auto-reconnect the moment paired Moondrop earbuds come out of the case (ACL_CONNECTED).
-    DisposableEffect(context, hasBtPermission, rfcommTransport) {
+    // Auto-reconnect the moment paired Moondrop earbuds come out of the case (ACL_CONNECTED)
+    // or when Bluetooth is turned back ON while the app is open (ACTION_STATE_CHANGED).
+    DisposableEffect(context, hasBtPermission, rfcommTransport, bleTransport) {
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(ctx: Context?, intent: Intent?) {
-                if (intent?.action != BluetoothDevice.ACTION_ACL_CONNECTED) return
-                if (!hasBtPermission || isConnected || isConnecting) return
-                @Suppress("DEPRECATION")
-                val dev = intent.getParcelableExtra<BluetoothDevice>(BluetoothDevice.EXTRA_DEVICE)
-                    ?: return
-                val name = runCatching { dev.name }.getOrNull().orEmpty()
-                val btClass = runCatching { dev.bluetoothClass }.getOrNull()
-                val uuids = runCatching {
-                    dev.uuids?.map { it.uuid.toString().uppercase() }.orEmpty()
-                }.getOrDefault(emptyList())
-                val score = DeviceMatcher.scoreDevice(
-                    name = name,
-                    majorDeviceClass = btClass?.majorDeviceClass,
-                    deviceClass = btClass?.deviceClass,
-                    serviceUuids = uuids,
-                )
-                val preferredAddress = lastConnectedAddress ?: store.loadLastDeviceAddress()
-                val isPreferred = preferredAddress != null &&
-                    dev.address.equals(preferredAddress, ignoreCase = true)
-                if (score > DeviceMatcher.SCORE_NONE || (isPreferred && score >= DeviceMatcher.SCORE_NONE)) {
-                    scope.launch {
-                        delay(600L)
-                        if (!isConnected && !isConnecting) {
-                            connectTo(
-                                BondedDeviceItem(
-                                    name = name.ifBlank { activeDeviceName },
-                                    address = dev.address,
-                                    isMoondrop = score > DeviceMatcher.SCORE_NONE,
-                                    matchScore = score,
-                                ),
-                            )
+                when (intent?.action) {
+                    BluetoothAdapter.ACTION_STATE_CHANGED -> {
+                        val btState = intent.getIntExtra(
+                            BluetoothAdapter.EXTRA_STATE,
+                            BluetoothAdapter.ERROR,
+                        )
+                        if (btState == BluetoothAdapter.STATE_TURNING_OFF || btState == BluetoothAdapter.STATE_OFF) {
+                            btRecoveryJob?.cancel()
+                            btRecoveryJob = null
+                            handshakeTimeoutJob?.cancel()
+                            handshakeTimeoutJob = null
+                            isConnected = false
+                            isConnecting = false
+                            pendingConnectAddress = null
+                            if (!isAudioOnlyDevice) {
+                                connectionStatus = "Turn on Bluetooth and retry."
+                            }
+                            teardownTransportsAsync(rfcommTransport, bleTransport)
+                            return
+                        }
+                        if (btState == BluetoothAdapter.STATE_ON && hasBtPermission) {
+                            btRecoveryJob?.cancel()
+                            btRecoveryJob = scope.launch {
+                                refreshBondedDevices(allowAutoConnect = false)
+                                delay(1_200L)
+                                val refreshed = refreshBondedDevices(allowAutoConnect = false)
+                                val target = selectBluetoothRecoveryTarget(
+                                    bluetoothState = btState,
+                                    hasBtPermission = hasBtPermission,
+                                    isConnected = isConnected,
+                                    isConnecting = isConnecting,
+                                    bondedDevices = refreshed,
+                                    preferredAddress = lastConnectedAddress ?: store.loadLastDeviceAddress(),
+                                )
+                                if (target != null) {
+                                    connectTo(target)
+                                }
+                            }
+                        }
+                    }
+                    BluetoothDevice.ACTION_ACL_CONNECTED -> {
+                        if (!hasBtPermission || isConnected || isConnecting) return
+                        @Suppress("DEPRECATION")
+                        val dev = intent.getParcelableExtra<BluetoothDevice>(BluetoothDevice.EXTRA_DEVICE)
+                            ?: return
+                        val name = runCatching { dev.name }.getOrNull().orEmpty()
+                        val btClass = runCatching { dev.bluetoothClass }.getOrNull()
+                        val uuids = runCatching {
+                            dev.uuids?.map { it.uuid.toString().uppercase() }.orEmpty()
+                        }.getOrDefault(emptyList())
+                        val score = DeviceMatcher.scoreDevice(
+                            name = name,
+                            majorDeviceClass = btClass?.majorDeviceClass,
+                            deviceClass = btClass?.deviceClass,
+                            serviceUuids = uuids,
+                        )
+                        val preferredAddress = lastConnectedAddress ?: store.loadLastDeviceAddress()
+                        val isPreferred = preferredAddress != null &&
+                            dev.address.equals(preferredAddress, ignoreCase = true)
+                        if (score > DeviceMatcher.SCORE_NONE || (isPreferred && score >= DeviceMatcher.SCORE_NONE)) {
+                            scope.launch {
+                                delay(600L)
+                                if (!isConnected && !isConnecting) {
+                                    connectTo(
+                                        BondedDeviceItem(
+                                            name = name.ifBlank { activeDeviceName },
+                                            address = dev.address,
+                                            isMoondrop = score > DeviceMatcher.SCORE_NONE,
+                                            matchScore = score,
+                                        ),
+                                    )
+                                }
+                            }
                         }
                     }
                 }
             }
         }
-        val filter = IntentFilter(BluetoothDevice.ACTION_ACL_CONNECTED)
+        val filter = IntentFilter().apply {
+            addAction(BluetoothDevice.ACTION_ACL_CONNECTED)
+            addAction(BluetoothAdapter.ACTION_STATE_CHANGED)
+        }
         ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_EXPORTED)
         onDispose {
+            btRecoveryJob?.cancel()
+            btRecoveryJob = null
             runCatching { context.unregisterReceiver(receiver) }
         }
     }
 
     DisposableEffect(rfcommTransport, bleTransport, softwareDspEngine) {
         onDispose {
+            handshakeTimeoutJob?.cancel()
+            handshakeTimeoutJob = null
+            btRecoveryJob?.cancel()
+            btRecoveryJob = null
             softwareDspEngine.release()
-            scope.launch(Dispatchers.IO) {
-                rfcommTransport?.disconnect()
-                bleTransport?.disconnect()
-            }
+            teardownTransportsAsync(rfcommTransport, bleTransport)
         }
     }
 
     val tabs = AppTab.entries
     val pagerState = rememberPagerState(initialPage = selectedTabIndex, pageCount = { tabs.size })
+    val configuration = LocalConfiguration.current
     LaunchedEffect(pagerState.currentPage) {
         selectedTabIndex = pagerState.currentPage
+    }
+    LaunchedEffect(
+        pagerState,
+        configuration.orientation,
+        configuration.screenWidthDp,
+        configuration.screenHeightDp,
+    ) {
+        if (shouldSettlePager(pagerState.isScrollInProgress, pagerState.currentPageOffsetFraction)) {
+            pagerState.scrollToPage(pagerState.currentPage)
+        }
+        snapshotFlow {
+            pagerState.isScrollInProgress to pagerState.currentPageOffsetFraction
+        }.collect { (inProgress, offsetFraction) ->
+            if (shouldSettlePager(inProgress, offsetFraction)) {
+                pagerState.scrollToPage(pagerState.currentPage)
+            }
+        }
     }
     fun selectTab(index: Int) {
         selectedTabIndex = index
@@ -804,9 +938,43 @@ private fun JerichoAppShell(
                     bondedDevices = allBondedDevices,
                     preferredDeviceAddress = lastConnectedAddress,
                     currentAncMode = currentAncMode,
+                    showAncCycle = activeProfile == FfiDeviceProfile.SPACE_TRAVEL2_RFCOMM ||
+                        activeProfile == FfiDeviceProfile.EDGE,
+                    ancCycleMask = ancCycleMask,
+                    onSetAncCycle = { next ->
+                        ancCycleMask = next
+                        val transport = activeTransport ?: return@DashboardScreen
+                        runCatching {
+                            session.encodeSetAncCycle(
+                                ancOn = next.ancOn,
+                                ancOff = next.ancOff,
+                                transparency = next.transparency,
+                            )
+                        }.onSuccess { frame ->
+                            scope.launch(Dispatchers.IO) { transport.send(frame) }
+                        }
+                    },
                     currentGain = currentGain,
                     currentPeqProfile = lastPeqProfile,
                     multipointEnabled = multipointEnabled,
+                    showPromptTonesToggle = activeProfile == FfiDeviceProfile.SPACE_TRAVEL2_RFCOMM ||
+                        activeProfile == FfiDeviceProfile.EDGE ||
+                        activeProfile == FfiDeviceProfile.PUDDING ||
+                        activeProfile == FfiDeviceProfile.EVO2,
+                    promptTonesEnabled = promptTonesEnabled,
+                    onSetPromptTones = { enabled ->
+                        promptTonesEnabled = enabled
+                        val transport = activeTransport ?: return@DashboardScreen
+                        runCatching { session.encodeSetPromptTones(enabled, promptTonesLevel) }
+                            .onSuccess { frame ->
+                                scope.launch(Dispatchers.IO) {
+                                    transport.send(frame)
+                                    delay(120L)
+                                    runCatching { session.encodeQueryPromptTones() }
+                                        .onSuccess { query -> transport.send(query) }
+                                }
+                            }
+                    },
                     customPresets = customPresets,
                     activePresetId = activePresetId,
                     activeListener = activeListener,
@@ -824,12 +992,16 @@ private fun JerichoAppShell(
                     onConnectDevice = { device -> connectTo(device, rememberSelection = true) },
                     onQueryBattery = {
                         val transport = activeTransport ?: return@DashboardScreen
+                        pendingHardwarePeqSync = true
                         scope.launch(Dispatchers.IO) {
                             listOfNotNull(
                                 runCatching { session.encodeQueryBattery() }.getOrNull(),
                                 runCatching { session.encodeQueryAncMode() }.getOrNull(),
+                                runCatching { session.encodeQueryAncCycle() }.getOrNull(),
                                 runCatching { session.encodeQueryGain() }.getOrNull(),
                                 runCatching { session.encodeQueryMultipoint() }.getOrNull(),
+                                runCatching { session.encodeQueryPromptTones() }.getOrNull(),
+                                runCatching { session.encodeQueryPeq() }.getOrNull(),
                             ).forEach { frame ->
                                 transport.send(frame)
                                 delay(80L)
@@ -991,6 +1163,57 @@ private fun JerichoAppShell(
             onDismiss = { showSettingsSheet = false },
         )
     }
+}
+
+internal fun teardownTransportsAsync(
+    rfcommTransport: BluetoothTransport?,
+    bleTransport: BluetoothTransport?,
+    dispatcher: CoroutineDispatcher = Dispatchers.IO,
+): Job {
+    val cleanupScope = CoroutineScope(SupervisorJob() + dispatcher)
+    return cleanupScope.launch {
+        runCatching { rfcommTransport?.disconnect() }
+        runCatching { bleTransport?.disconnect() }
+    }.also { job ->
+        job.invokeOnCompletion { cleanupScope.cancel() }
+    }
+}
+
+internal fun selectBluetoothRecoveryTarget(
+    bluetoothState: Int,
+    hasBtPermission: Boolean,
+    isConnected: Boolean,
+    isConnecting: Boolean,
+    bondedDevices: List<BondedDeviceItem>,
+    preferredAddress: String?,
+): BondedDeviceItem? {
+    if (bluetoothState != BluetoothAdapter.STATE_ON) return null
+    if (!hasBtPermission || isConnected || isConnecting) return null
+    return DeviceMatcher.selectDefaultTarget(bondedDevices, preferredAddress)
+}
+
+internal fun shouldSettlePager(
+    isScrollInProgress: Boolean,
+    currentPageOffsetFraction: Float,
+): Boolean = !isScrollInProgress && currentPageOffsetFraction != 0f
+
+internal fun subscriptionFeaturesForProfile(profile: FfiDeviceProfile): List<UByte> = when (profile) {
+    FfiDeviceProfile.SPACE_TRAVEL2_RFCOMM,
+    FfiDeviceProfile.EDGE,
+    FfiDeviceProfile.PUDDING,
+    -> listOf(0x08u, 0x0Du, 0x0Eu, 0x0Fu, 0x14u)
+    FfiDeviceProfile.EVO2 -> listOf(0x0Du, 0x0Eu, 0x0Fu, 0x14u)
+    else -> emptyList()
+}
+
+internal fun shouldApplyHardwarePeqReadback(
+    pendingConnectSync: Boolean,
+    hasExistingProfile: Boolean,
+    msSinceLastLocalWrite: Long,
+    softwareDspEnabled: Boolean,
+): Boolean {
+    if (softwareDspEnabled) return false
+    return pendingConnectSync || !hasExistingProfile || msSinceLastLocalWrite >= 1_500L
 }
 
 private fun isKnownAudioOnlyModel(name: String): Boolean {

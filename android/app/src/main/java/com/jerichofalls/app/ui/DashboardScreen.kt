@@ -75,6 +75,32 @@ data class BondedDeviceItem(
     val matchScore: Int = if (isMoondrop) DeviceMatcher.SCORE_EXPLICIT_BRAND else DeviceMatcher.SCORE_NONE,
 )
 
+data class AncCycleUiState(
+    val ancOn: Boolean = true,
+    val ancOff: Boolean = true,
+    val transparency: Boolean = true,
+) {
+    val enabledCount: Int
+        get() = listOf(ancOn, ancOff, transparency).count { it }
+}
+
+internal fun toggleAncCycleMode(
+    current: AncCycleUiState,
+    mode: FfiAncMode,
+): AncCycleUiState? {
+    val next = when (mode) {
+        FfiAncMode.ANC_ON -> current.copy(ancOn = !current.ancOn)
+        FfiAncMode.OFF -> current.copy(ancOff = !current.ancOff)
+        FfiAncMode.TRANSPARENCY -> current.copy(transparency = !current.transparency)
+        FfiAncMode.WIND_REDUCTION -> return null
+    }
+    val turningOff = next.enabledCount < current.enabledCount
+    if (turningOff && next.enabledCount < 2) {
+        return null
+    }
+    return next
+}
+
 private val ST2_ANC_MODES = listOf(
     FfiAncMode.OFF,
     FfiAncMode.ANC_ON,
@@ -112,9 +138,15 @@ fun DashboardScreen(
     bondedDevices: List<BondedDeviceItem>,
     preferredDeviceAddress: String? = null,
     currentAncMode: FfiAncMode = FfiAncMode.OFF,
+    showAncCycle: Boolean = false,
+    ancCycleMask: AncCycleUiState? = null,
+    onSetAncCycle: (AncCycleUiState) -> Unit = {},
     currentGain: FfiGainLevel,
     currentPeqProfile: FfiPeqProfile? = null,
     multipointEnabled: Boolean?,
+    showPromptTonesToggle: Boolean = false,
+    promptTonesEnabled: Boolean? = null,
+    onSetPromptTones: (Boolean) -> Unit = {},
     customPresets: List<SavedPeqPreset>,
     activePresetId: String?,
     activeListener: FfiListenerCalibrationProfile?,
@@ -146,7 +178,7 @@ fun DashboardScreen(
         modifier = modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 16.dp),
+            .padding(start = 20.dp, top = 16.dp, end = 20.dp, bottom = 32.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         // Studio Header: Bold device name + monospace status + crisp Switch & Settings actions.
@@ -165,27 +197,24 @@ fun DashboardScreen(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Spacer(modifier = Modifier.height(3.dp))
-                val statusLine = when {
-                    isConnected -> {
-                        val fw = firmwareVersion?.let { "  ·  FIRMWARE $it" }.orEmpty()
-                        "CONNECTED$fw"
-                    }
-                    isAudioOnly -> {
-                        if (softwareDspEnabled) "AUDIO-ONLY  ·  PHONE DSP ON" else "AUDIO-ONLY  ·  PHONE DSP READY"
-                    }
-                    else -> connectionStatus.uppercase()
-                }
+                val statusLine = formatDashboardStatusLine(
+                    isConnected = isConnected,
+                    firmwareVersion = firmwareVersion,
+                    isAudioOnly = isAudioOnly,
+                    softwareDspEnabled = softwareDspEnabled,
+                    connectionStatus = connectionStatus,
+                )
                 Text(
                     text = statusLine,
                     style = MaterialTheme.typography.labelSmall,
                     fontFamily = style.readoutFontFamily,
-                    letterSpacing = 1.0.sp,
+                    letterSpacing = 0.4.sp,
                     color = when {
                         isConnected -> MaterialTheme.colorScheme.onSurfaceVariant
                         isAudioOnly -> MaterialTheme.colorScheme.primary
                         else -> MaterialTheme.colorScheme.error
                     },
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
@@ -491,6 +520,59 @@ fun DashboardScreen(
                         labelOf = { ancLabel(it) },
                         onSelect = onSetAnc,
                     )
+                    if (showAncCycle) {
+                        val effectiveCycle = ancCycleMask ?: AncCycleUiState()
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = formatSectionLabel("ANC Button Cycle", style),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontFamily = style.readoutFontFamily,
+                                letterSpacing = 1.2.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Text(
+                                text = if (isConnected && ancCycleMask == null) "SYNCING..." else "HOLD · MIN 2",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontFamily = style.readoutFontFamily,
+                                letterSpacing = 0.6.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            val cycleChips = listOf(
+                                Triple(FfiAncMode.ANC_ON, "ANC", effectiveCycle.ancOn),
+                                Triple(FfiAncMode.OFF, "Off", effectiveCycle.ancOff),
+                                Triple(FfiAncMode.TRANSPARENCY, "Ambient", effectiveCycle.transparency),
+                            )
+                            cycleChips.forEach { (mode, label, selected) ->
+                                FilterChip(
+                                    selected = selected,
+                                    enabled = isConnected,
+                                    onClick = {
+                                        toggleAncCycleMode(effectiveCycle, mode)?.let(onSetAncCycle)
+                                    },
+                                    label = {
+                                        Text(
+                                            text = label,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                        )
+                                    },
+                                )
+                            }
+                        }
+                    }
                 }
                 Text(
                     text = formatSectionLabel("Hardware Gain", style),
@@ -566,14 +648,20 @@ fun DashboardScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     quickPresets.forEach { preset ->
                         FilterChip(
                             selected = activePresetId == preset.id,
                             enabled = soundControlsEnabled,
                             onClick = { onQuickSelectPreset(preset) },
-                            label = { Text(preset.name) },
+                            label = {
+                                Text(
+                                    text = preset.name,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            },
                         )
                     }
                 }
@@ -614,6 +702,21 @@ fun DashboardScreen(
                     enabled = isConnected,
                     onCheckedChange = onSetMultipoint,
                 )
+                if (showPromptTonesToggle) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+                    StudioSwitchRow(
+                        title = "Prompt Tones",
+                        subtitle = when {
+                            !isConnected -> "Connect earbuds to manage voice & tone prompts"
+                            promptTonesEnabled == true -> "Earbud voice & status tones enabled"
+                            promptTonesEnabled == false -> "Earbud prompt tones muted"
+                            else -> "Reading hardware state..."
+                        },
+                        checked = promptTonesEnabled == true,
+                        enabled = isConnected,
+                        onCheckedChange = onSetPromptTones,
+                    )
+                }
                 if (showLedToggle) {
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
                     StudioSwitchRow(
@@ -664,6 +767,7 @@ fun DashboardScreen(
                 }
             }
         }
+        Spacer(modifier = Modifier.height(16.dp))
     }
 
     // Clean Bottom Sheet Device Picker (Moondrop-only by default).
@@ -695,6 +799,16 @@ fun DashboardScreen(
                     )
                 } else {
                     visibleDevices.forEach { device ->
+                        val isCurrentDevice = isConnected && (
+                            (!preferredDeviceAddress.isNullOrBlank() &&
+                                device.address.equals(preferredDeviceAddress, ignoreCase = true)) ||
+                                (preferredDeviceAddress.isNullOrBlank() &&
+                                    device.name.equals(deviceName, ignoreCase = true))
+                            )
+                        val actionLabel = devicePickerActionLabel(
+                            isConnecting = isConnecting,
+                            isCurrentConnected = isCurrentDevice,
+                        )
                         Card(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -723,10 +837,18 @@ fun DashboardScreen(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
+                                Spacer(modifier = Modifier.width(12.dp))
                                 Text(
-                                    text = if (isConnecting) "Connecting…" else "Connect",
+                                    text = actionLabel,
                                     style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = if (isCurrentDevice) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = if (isCurrentDevice) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    maxLines = 1,
+                                    softWrap = false,
                                 )
                             }
                         }
@@ -809,6 +931,32 @@ private fun BatteryRingCard(
             }
         }
     }
+}
+
+internal fun formatDashboardStatusLine(
+    isConnected: Boolean,
+    firmwareVersion: String?,
+    isAudioOnly: Boolean,
+    softwareDspEnabled: Boolean,
+    connectionStatus: String,
+): String = when {
+    isConnected -> {
+        val fw = firmwareVersion?.takeIf { it.isNotBlank() }?.let { " · FW $it" }.orEmpty()
+        "CONNECTED$fw"
+    }
+    isAudioOnly -> {
+        if (softwareDspEnabled) "AUDIO-ONLY · PHONE DSP ON" else "AUDIO-ONLY · PHONE DSP READY"
+    }
+    else -> connectionStatus.uppercase()
+}
+
+internal fun devicePickerActionLabel(
+    isConnecting: Boolean,
+    isCurrentConnected: Boolean,
+): String = when {
+    isConnecting -> "Connecting…"
+    isCurrentConnected -> "Connected"
+    else -> "Connect"
 }
 
 fun formatBattery(battery: FfiBudBattery): String = when (battery) {

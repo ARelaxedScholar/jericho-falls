@@ -759,6 +759,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_jericho_ffi_checksum_func_synthesize_listener_calibration(
     ): Int
+    external fun uniffi_jericho_ffi_checksum_func_unpack_peq_readback(
+    ): Int
     external fun uniffi_jericho_ffi_checksum_method_devicesession_apply_composite_eq(
     ): Int
     external fun uniffi_jericho_ffi_checksum_method_devicesession_apply_peq_delta(
@@ -768,6 +770,10 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_jericho_ffi_checksum_method_devicesession_decode_and_apply_frame(
     ): Int
     external fun uniffi_jericho_ffi_checksum_method_devicesession_encode_apply_composite_eq(
+    ): Int
+    external fun uniffi_jericho_ffi_checksum_method_devicesession_encode_query_anc(
+    ): Int
+    external fun uniffi_jericho_ffi_checksum_method_devicesession_encode_query_anc_cycle(
     ): Int
     external fun uniffi_jericho_ffi_checksum_method_devicesession_encode_query_anc_mode(
     ): Int
@@ -781,7 +787,13 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_jericho_ffi_checksum_method_devicesession_encode_query_multipoint(
     ): Int
+    external fun uniffi_jericho_ffi_checksum_method_devicesession_encode_query_peq(
+    ): Int
+    external fun uniffi_jericho_ffi_checksum_method_devicesession_encode_query_prompt_tones(
+    ): Int
     external fun uniffi_jericho_ffi_checksum_method_devicesession_encode_query_supported_features(
+    ): Int
+    external fun uniffi_jericho_ffi_checksum_method_devicesession_encode_set_anc_cycle(
     ): Int
     external fun uniffi_jericho_ffi_checksum_method_devicesession_encode_set_anc_mode(
     ): Int
@@ -790,6 +802,10 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_jericho_ffi_checksum_method_devicesession_encode_set_led(
     ): Int
     external fun uniffi_jericho_ffi_checksum_method_devicesession_encode_set_multipoint(
+    ): Int
+    external fun uniffi_jericho_ffi_checksum_method_devicesession_encode_set_prompt_tones(
+    ): Int
+    external fun uniffi_jericho_ffi_checksum_method_devicesession_encode_subscribe_notification(
     ): Int
     external fun uniffi_jericho_ffi_checksum_method_devicesession_export_sanitized_trace(
     ): Int
@@ -854,6 +870,10 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_jericho_ffi_fn_method_devicesession_encode_apply_composite_eq(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
+    external fun uniffi_jericho_ffi_fn_method_devicesession_encode_query_anc(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_jericho_ffi_fn_method_devicesession_encode_query_anc_cycle(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
     external fun uniffi_jericho_ffi_fn_method_devicesession_encode_query_anc_mode(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_jericho_ffi_fn_method_devicesession_encode_query_battery(`ptr`: Long,uniffi_out_err: Pointer, 
@@ -866,7 +886,13 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_jericho_ffi_fn_method_devicesession_encode_query_multipoint(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
+    external fun uniffi_jericho_ffi_fn_method_devicesession_encode_query_peq(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_jericho_ffi_fn_method_devicesession_encode_query_prompt_tones(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
     external fun uniffi_jericho_ffi_fn_method_devicesession_encode_query_supported_features(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_jericho_ffi_fn_method_devicesession_encode_set_anc_cycle(`ptr`: Long,`ancOn`: Byte,`ancOff`: Byte,`transparency`: Byte,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_jericho_ffi_fn_method_devicesession_encode_set_anc_mode(`ptr`: Long,`mode`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
@@ -875,6 +901,10 @@ internal object UniffiLib {
     external fun uniffi_jericho_ffi_fn_method_devicesession_encode_set_led(`ptr`: Long,`enabled`: Byte,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_jericho_ffi_fn_method_devicesession_encode_set_multipoint(`ptr`: Long,`enabled`: Byte,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_jericho_ffi_fn_method_devicesession_encode_set_prompt_tones(`ptr`: Long,`enabled`: Byte,`level`: Byte,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_jericho_ffi_fn_method_devicesession_encode_subscribe_notification(`ptr`: Long,`featureId`: Byte,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_jericho_ffi_fn_method_devicesession_export_sanitized_trace(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
@@ -921,6 +951,8 @@ internal object UniffiLib {
     external fun uniffi_jericho_ffi_fn_func_serialize_autoeq_txt(`profile`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_jericho_ffi_fn_func_synthesize_listener_calibration(`profileId`: RustBuffer.ByValue,`listenerName`: RustBuffer.ByValue,`quizResponses`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_jericho_ffi_fn_func_unpack_peq_readback(`rawBytes`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun ffi_jericho_ffi_rustbuffer_alloc(`size`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
@@ -1080,6 +1112,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_jericho_ffi_checksum_func_synthesize_listener_calibration() and 0xFFFF) != 16538) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_jericho_ffi_checksum_func_unpack_peq_readback() and 0xFFFF) != 64436) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_jericho_ffi_checksum_method_devicesession_apply_composite_eq() and 0xFFFF) != 16673) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1095,7 +1130,13 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_jericho_ffi_checksum_method_devicesession_encode_apply_composite_eq() and 0xFFFF) != 42473) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_jericho_ffi_checksum_method_devicesession_encode_query_anc_mode() and 0xFFFF) != 56155) {
+    if ((lib.uniffi_jericho_ffi_checksum_method_devicesession_encode_query_anc() and 0xFFFF) != 63510) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_jericho_ffi_checksum_method_devicesession_encode_query_anc_cycle() and 0xFFFF) != 65174) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_jericho_ffi_checksum_method_devicesession_encode_query_anc_mode() and 0xFFFF) != 63955) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_jericho_ffi_checksum_method_devicesession_encode_query_battery() and 0xFFFF) != 16268) {
@@ -1113,7 +1154,16 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_jericho_ffi_checksum_method_devicesession_encode_query_multipoint() and 0xFFFF) != 29656) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_jericho_ffi_checksum_method_devicesession_encode_query_peq() and 0xFFFF) != 31872) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_jericho_ffi_checksum_method_devicesession_encode_query_prompt_tones() and 0xFFFF) != 57053) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_jericho_ffi_checksum_method_devicesession_encode_query_supported_features() and 0xFFFF) != 12451) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_jericho_ffi_checksum_method_devicesession_encode_set_anc_cycle() and 0xFFFF) != 23659) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_jericho_ffi_checksum_method_devicesession_encode_set_anc_mode() and 0xFFFF) != 49992) {
@@ -1126,6 +1176,12 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_jericho_ffi_checksum_method_devicesession_encode_set_multipoint() and 0xFFFF) != 32360) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_jericho_ffi_checksum_method_devicesession_encode_set_prompt_tones() and 0xFFFF) != 33493) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_jericho_ffi_checksum_method_devicesession_encode_subscribe_notification() and 0xFFFF) != 59819) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_jericho_ffi_checksum_method_devicesession_export_sanitized_trace() and 0xFFFF) != 519) {
@@ -1651,7 +1707,20 @@ public interface DeviceSessionInterface {
     fun `encodeApplyCompositeEq`(): FfiApplyEqPackets
     
     /**
-     * Encode an ANC mode read frame for profiles with verified ANC read-back (`GoldenAges2`, `Pudding`).
+     * Encode an ANC mode read frame (`10 03` on ST2/Edge RFCOMM, `40 03` on Pudding,
+     * `00 1D 10 03` on Golden Ages 2).
+     */
+    fun `encodeQueryAnc`(): kotlin.ByteArray
+    
+    /**
+     * Encode an ANC button cycle mask read (`FF 04 00 00 00 1D 10 29`) for
+     * Space Travel 2 / Edge RFCOMM profiles.
+     */
+    fun `encodeQueryAncCycle`(): kotlin.ByteArray
+    
+    /**
+     * Encode an ANC mode read frame for profiles with verified ANC read-back
+     * (`SpaceTravel2Rfcomm`, `Edge`, `GoldenAges2`, `Pudding`).
      */
     fun `encodeQueryAncMode`(): kotlin.ByteArray
     
@@ -1681,9 +1750,27 @@ public interface DeviceSessionInterface {
     fun `encodeQueryMultipoint`(): kotlin.ByteArray
     
     /**
+     * Encode a connect-time hardware PEQ read-back query (`0A 05 00 04` for
+     * 5-band devices, `0A 05 00 09` for 10-band Pudding / EVO 2).
+     */
+    fun `encodeQueryPeq`(): kotlin.ByteArray
+    
+    /**
+     * Encode a hardware prompt tones read (`FF 04 00 00 00 1D 1C 01`).
+     */
+    fun `encodeQueryPromptTones`(): kotlin.ByteArray
+    
+    /**
      * Encode a GAIA `BASIC.GET_SUPPORTED_FEATURES` query (`00 1D 00 01`) for GAIA BLE profiles.
      */
     fun `encodeQuerySupportedFeatures`(): kotlin.ByteArray
+    
+    /**
+     * Encode an ANC button cycle mask write
+     * (`FF 04 00 05 00 1D 10 2A 01 <anc_on> <anc_off> <transparency> 00`)
+     * for Space Travel 2 / Edge RFCOMM profiles.
+     */
+    fun `encodeSetAncCycle`(`ancOn`: kotlin.Boolean, `ancOff`: kotlin.Boolean, `transparency`: kotlin.Boolean): kotlin.ByteArray
     
     /**
      * Encode an ANC mode write frame for this session's active device profile.
@@ -1704,6 +1791,16 @@ public interface DeviceSessionInterface {
      * Encode a multipoint (dual-device) toggle write frame (`28 02 <00|01>`).
      */
     fun `encodeSetMultipoint`(`enabled`: kotlin.Boolean): kotlin.ByteArray
+    
+    /**
+     * Encode a hardware prompt tones write (`FF 04 00 03 00 1D 1C 02 <enabled> <level> 00`).
+     */
+    fun `encodeSetPromptTones`(`enabled`: kotlin.Boolean, `level`: kotlin.UByte): kotlin.ByteArray
+    
+    /**
+     * Encode a GAIA push-notification subscription (`FF 04 00 01 00 1D 00 07 <feature_id>`).
+     */
+    fun `encodeSubscribeNotification`(`featureId`: kotlin.UByte): kotlin.ByteArray
     
     /**
      * Export a sanitized JSON trace for Protocol Lab diagnostics.
@@ -1973,7 +2070,44 @@ open class DeviceSession: Disposable, AutoCloseable, DeviceSessionInterface
 
     
     /**
-     * Encode an ANC mode read frame for profiles with verified ANC read-back (`GoldenAges2`, `Pudding`).
+     * Encode an ANC mode read frame (`10 03` on ST2/Edge RFCOMM, `40 03` on Pudding,
+     * `00 1D 10 03` on Golden Ages 2).
+     */
+    @Throws(JerichoException::class)override fun `encodeQueryAnc`(): kotlin.ByteArray {
+            return FfiConverterByteArray.lift(
+    callWithHandle {
+    uniffiRustCallWithError(JerichoException) { _status ->
+    UniffiLib.uniffi_jericho_ffi_fn_method_devicesession_encode_query_anc(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Encode an ANC button cycle mask read (`FF 04 00 00 00 1D 10 29`) for
+     * Space Travel 2 / Edge RFCOMM profiles.
+     */
+    @Throws(JerichoException::class)override fun `encodeQueryAncCycle`(): kotlin.ByteArray {
+            return FfiConverterByteArray.lift(
+    callWithHandle {
+    uniffiRustCallWithError(JerichoException) { _status ->
+    UniffiLib.uniffi_jericho_ffi_fn_method_devicesession_encode_query_anc_cycle(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Encode an ANC mode read frame for profiles with verified ANC read-back
+     * (`SpaceTravel2Rfcomm`, `Edge`, `GoldenAges2`, `Pudding`).
      */
     @Throws(JerichoException::class)override fun `encodeQueryAncMode`(): kotlin.ByteArray {
             return FfiConverterByteArray.lift(
@@ -2075,6 +2209,41 @@ open class DeviceSession: Disposable, AutoCloseable, DeviceSessionInterface
 
     
     /**
+     * Encode a connect-time hardware PEQ read-back query (`0A 05 00 04` for
+     * 5-band devices, `0A 05 00 09` for 10-band Pudding / EVO 2).
+     */
+    @Throws(JerichoException::class)override fun `encodeQueryPeq`(): kotlin.ByteArray {
+            return FfiConverterByteArray.lift(
+    callWithHandle {
+    uniffiRustCallWithError(JerichoException) { _status ->
+    UniffiLib.uniffi_jericho_ffi_fn_method_devicesession_encode_query_peq(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Encode a hardware prompt tones read (`FF 04 00 00 00 1D 1C 01`).
+     */
+    @Throws(JerichoException::class)override fun `encodeQueryPromptTones`(): kotlin.ByteArray {
+            return FfiConverterByteArray.lift(
+    callWithHandle {
+    uniffiRustCallWithError(JerichoException) { _status ->
+    UniffiLib.uniffi_jericho_ffi_fn_method_devicesession_encode_query_prompt_tones(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
      * Encode a GAIA `BASIC.GET_SUPPORTED_FEATURES` query (`00 1D 00 01`) for GAIA BLE profiles.
      */
     @Throws(JerichoException::class)override fun `encodeQuerySupportedFeatures`(): kotlin.ByteArray {
@@ -2084,6 +2253,28 @@ open class DeviceSession: Disposable, AutoCloseable, DeviceSessionInterface
     UniffiLib.uniffi_jericho_ffi_fn_method_devicesession_encode_query_supported_features(
         it,
         _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Encode an ANC button cycle mask write
+     * (`FF 04 00 05 00 1D 10 2A 01 <anc_on> <anc_off> <transparency> 00`)
+     * for Space Travel 2 / Edge RFCOMM profiles.
+     */
+    @Throws(JerichoException::class)override fun `encodeSetAncCycle`(`ancOn`: kotlin.Boolean, `ancOff`: kotlin.Boolean, `transparency`: kotlin.Boolean): kotlin.ByteArray {
+            return FfiConverterByteArray.lift(
+    callWithHandle {
+    uniffiRustCallWithError(JerichoException) { _status ->
+    UniffiLib.uniffi_jericho_ffi_fn_method_devicesession_encode_set_anc_cycle(
+        it,
+        
+        FfiConverterBoolean.lower(`ancOn`),
+        FfiConverterBoolean.lower(`ancOff`),
+        FfiConverterBoolean.lower(`transparency`),_status)
 }
     }
     )
@@ -2156,6 +2347,43 @@ open class DeviceSession: Disposable, AutoCloseable, DeviceSessionInterface
         it,
         
         FfiConverterBoolean.lower(`enabled`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Encode a hardware prompt tones write (`FF 04 00 03 00 1D 1C 02 <enabled> <level> 00`).
+     */
+    @Throws(JerichoException::class)override fun `encodeSetPromptTones`(`enabled`: kotlin.Boolean, `level`: kotlin.UByte): kotlin.ByteArray {
+            return FfiConverterByteArray.lift(
+    callWithHandle {
+    uniffiRustCallWithError(JerichoException) { _status ->
+    UniffiLib.uniffi_jericho_ffi_fn_method_devicesession_encode_set_prompt_tones(
+        it,
+        
+        FfiConverterBoolean.lower(`enabled`),
+        FfiConverterUByte.lower(`level`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Encode a GAIA push-notification subscription (`FF 04 00 01 00 1D 00 07 <feature_id>`).
+     */
+    @Throws(JerichoException::class)override fun `encodeSubscribeNotification`(`featureId`: kotlin.UByte): kotlin.ByteArray {
+            return FfiConverterByteArray.lift(
+    callWithHandle {
+    uniffiRustCallWithError(JerichoException) { _status ->
+    UniffiLib.uniffi_jericho_ffi_fn_method_devicesession_encode_subscribe_notification(
+        it,
+        
+        FfiConverterUByte.lower(`featureId`),_status)
 }
     }
     )
@@ -3394,6 +3622,18 @@ sealed class FfiProtocolEvent {
         companion object
     }
     
+    data class AncCycleMask(
+        val `enabled`: kotlin.Boolean, 
+        val `ancOn`: kotlin.Boolean, 
+        val `ancOff`: kotlin.Boolean, 
+        val `transparency`: kotlin.Boolean) : FfiProtocolEvent()
+        
+    {
+        
+
+        companion object
+    }
+    
     data class GainLevel(
         val `level`: com.jerichofalls.core.FfiGainLevel) : FfiProtocolEvent()
         
@@ -3423,6 +3663,17 @@ sealed class FfiProtocolEvent {
     
     data class Multipoint(
         val `enabled`: kotlin.Boolean) : FfiProtocolEvent()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class PromptTones(
+        val `enabled`: kotlin.Boolean, 
+        val `level`: kotlin.UByte, 
+        val `language`: kotlin.UByte) : FfiProtocolEvent()
         
     {
         
@@ -3466,20 +3717,31 @@ public object FfiConverterTypeFfiProtocolEvent : FfiConverterRustBuffer<FfiProto
             2 -> FfiProtocolEvent.AncMode(
                 FfiConverterTypeFfiAncMode.read(buf),
                 )
-            3 -> FfiProtocolEvent.GainLevel(
-                FfiConverterTypeFfiGainLevel.read(buf),
-                )
-            4 -> FfiProtocolEvent.FirmwareVersion(
-                FfiConverterString.read(buf),
-                )
-            5 -> FfiProtocolEvent.PeqReadBack(
-                FfiConverterByteArray.read(buf),
-                )
-            6 -> FfiProtocolEvent.Multipoint(
+            3 -> FfiProtocolEvent.AncCycleMask(
+                FfiConverterBoolean.read(buf),
+                FfiConverterBoolean.read(buf),
+                FfiConverterBoolean.read(buf),
                 FfiConverterBoolean.read(buf),
                 )
-            7 -> FfiProtocolEvent.Acknowledged
-            8 -> FfiProtocolEvent.Notification(
+            4 -> FfiProtocolEvent.GainLevel(
+                FfiConverterTypeFfiGainLevel.read(buf),
+                )
+            5 -> FfiProtocolEvent.FirmwareVersion(
+                FfiConverterString.read(buf),
+                )
+            6 -> FfiProtocolEvent.PeqReadBack(
+                FfiConverterByteArray.read(buf),
+                )
+            7 -> FfiProtocolEvent.Multipoint(
+                FfiConverterBoolean.read(buf),
+                )
+            8 -> FfiProtocolEvent.PromptTones(
+                FfiConverterBoolean.read(buf),
+                FfiConverterUByte.read(buf),
+                FfiConverterUByte.read(buf),
+                )
+            9 -> FfiProtocolEvent.Acknowledged
+            10 -> FfiProtocolEvent.Notification(
                 FfiConverterByteArray.read(buf),
                 )
             else -> throw RuntimeException("invalid enum value, something is very wrong!!")
@@ -3501,6 +3763,16 @@ public object FfiConverterTypeFfiProtocolEvent : FfiConverterRustBuffer<FfiProto
             (
                 4UL
                 + FfiConverterTypeFfiAncMode.allocationSize(value.`mode`)
+            )
+        }
+        is FfiProtocolEvent.AncCycleMask -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterBoolean.allocationSize(value.`enabled`)
+                + FfiConverterBoolean.allocationSize(value.`ancOn`)
+                + FfiConverterBoolean.allocationSize(value.`ancOff`)
+                + FfiConverterBoolean.allocationSize(value.`transparency`)
             )
         }
         is FfiProtocolEvent.GainLevel -> {
@@ -3529,6 +3801,15 @@ public object FfiConverterTypeFfiProtocolEvent : FfiConverterRustBuffer<FfiProto
             (
                 4UL
                 + FfiConverterBoolean.allocationSize(value.`enabled`)
+            )
+        }
+        is FfiProtocolEvent.PromptTones -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterBoolean.allocationSize(value.`enabled`)
+                + FfiConverterUByte.allocationSize(value.`level`)
+                + FfiConverterUByte.allocationSize(value.`language`)
             )
         }
         is FfiProtocolEvent.Acknowledged -> {
@@ -3560,32 +3841,47 @@ public object FfiConverterTypeFfiProtocolEvent : FfiConverterRustBuffer<FfiProto
                 FfiConverterTypeFfiAncMode.write(value.`mode`, buf)
                 Unit
             }
-            is FfiProtocolEvent.GainLevel -> {
+            is FfiProtocolEvent.AncCycleMask -> {
                 buf.putInt(3)
+                FfiConverterBoolean.write(value.`enabled`, buf)
+                FfiConverterBoolean.write(value.`ancOn`, buf)
+                FfiConverterBoolean.write(value.`ancOff`, buf)
+                FfiConverterBoolean.write(value.`transparency`, buf)
+                Unit
+            }
+            is FfiProtocolEvent.GainLevel -> {
+                buf.putInt(4)
                 FfiConverterTypeFfiGainLevel.write(value.`level`, buf)
                 Unit
             }
             is FfiProtocolEvent.FirmwareVersion -> {
-                buf.putInt(4)
+                buf.putInt(5)
                 FfiConverterString.write(value.`version`, buf)
                 Unit
             }
             is FfiProtocolEvent.PeqReadBack -> {
-                buf.putInt(5)
+                buf.putInt(6)
                 FfiConverterByteArray.write(value.`bytes`, buf)
                 Unit
             }
             is FfiProtocolEvent.Multipoint -> {
-                buf.putInt(6)
+                buf.putInt(7)
                 FfiConverterBoolean.write(value.`enabled`, buf)
                 Unit
             }
+            is FfiProtocolEvent.PromptTones -> {
+                buf.putInt(8)
+                FfiConverterBoolean.write(value.`enabled`, buf)
+                FfiConverterUByte.write(value.`level`, buf)
+                FfiConverterUByte.write(value.`language`, buf)
+                Unit
+            }
             is FfiProtocolEvent.Acknowledged -> {
-                buf.putInt(7)
+                buf.putInt(9)
                 Unit
             }
             is FfiProtocolEvent.Notification -> {
-                buf.putInt(8)
+                buf.putInt(10)
                 FfiConverterByteArray.write(value.`bytes`, buf)
                 Unit
             }
@@ -5093,6 +5389,22 @@ public object FfiConverterSequenceTypeFfiSessionEffect: FfiConverterRustBuffer<L
         FfiConverterString.lower(`profileId`),
         FfiConverterString.lower(`listenerName`),
         FfiConverterTypeFfiCalibrationQuizResult.lower(`quizResponses`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * Unpack a verified 39-byte (5-band) or 74-byte (10-band) hardware PEQ
+         * read-back payload (`0B 05`) into a structured [`FfiPeqProfile`].
+         */
+    @Throws(JerichoException::class) fun `unpackPeqReadback`(`rawBytes`: kotlin.ByteArray): FfiPeqProfile {
+            return FfiConverterTypeFfiPeqProfile.lift(
+    uniffiRustCallWithError(JerichoException) { _status ->
+    UniffiLib.uniffi_jericho_ffi_fn_func_unpack_peq_readback(
+    
+        
+        FfiConverterByteArray.lower(`rawBytes`),_status)
 }
     )
     }

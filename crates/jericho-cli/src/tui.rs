@@ -142,7 +142,10 @@ impl TuiState {
             ProtocolEvent::AncMode(m) => {
                 self.anc = m;
             }
-            ProtocolEvent::Acknowledged | ProtocolEvent::Notification(_) => {}
+            ProtocolEvent::AncCycleMask(_)
+            | ProtocolEvent::PromptTones(_)
+            | ProtocolEvent::Acknowledged
+            | ProtocolEvent::Notification(_) => {}
         }
     }
 }
@@ -167,13 +170,14 @@ async fn sync_hardware(stream: &RfcommStream, state: &mut TuiState) {
         }
     }
     // Also read back the 39-byte hardware PEQ block (`0A 05 00 04`).
-    let peq_read = vec![0xFF, 0x04, 0x00, 0x02, 0x00, 0x1D, 0x0A, 0x05, 0x00, 0x04];
-    if stream.send_frame(peq_read).await.is_ok() {
-        if let Ok(Ok(rx)) =
-            tokio::time::timeout(Duration::from_millis(600), stream.recv_frame(128)).await
-        {
-            if let Ok(Some(ev)) = codec.decode_frame(&rx) {
-                state.apply_event(ev);
+    if let Ok(peq_read) = codec.encode_query_peq() {
+        if stream.send_frame(peq_read).await.is_ok() {
+            if let Ok(Ok(rx)) =
+                tokio::time::timeout(Duration::from_millis(600), stream.recv_frame(128)).await
+            {
+                if let Ok(Some(ev)) = codec.decode_frame(&rx) {
+                    state.apply_event(ev);
+                }
             }
         }
     }

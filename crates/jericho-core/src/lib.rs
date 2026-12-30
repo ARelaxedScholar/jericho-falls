@@ -63,9 +63,9 @@ pub use calibration::{
     CalibrationQuizResult, ListenerCalibrationProfile, synthesize_listener_calibration,
 };
 pub use codec::{
-    AncMode, BatterySnapshot, BudBattery, EcaOperation, GaiaOperation, GaiaV3BleCodec,
-    GaiaV4RfcommCodec, GainLevel, Moondrop9EcaCodec, ProtocolCodec, ProtocolEvent,
-    SpaceTravel2RfcommCodec, TouchAction, TouchGesture, TouchSide,
+    AncCycleMask, AncMode, BatterySnapshot, BudBattery, EcaOperation, GaiaOperation,
+    GaiaV3BleCodec, GaiaV4RfcommCodec, GainLevel, Moondrop9EcaCodec, PromptToneState,
+    ProtocolCodec, ProtocolEvent, SpaceTravel2RfcommCodec, TouchAction, TouchGesture, TouchSide,
 };
 pub use constants::field;
 pub use dsp::{

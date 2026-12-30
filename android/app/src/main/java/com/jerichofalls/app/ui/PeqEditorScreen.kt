@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -56,6 +57,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.jerichofalls.app.data.CommunityPresets
@@ -270,12 +272,12 @@ fun PeqEditorScreen(
         )
         computePeqResponseDb(solo, logGrid)
     }
-    val activeLayersSummary = remember(activeListener, iso226Enabled) {
-        buildList {
-            add("5-Band PEQ")
-            if (activeListener != null) add(activeListener.listenerName)
-            if (iso226Enabled) add("ISO 226")
-        }.joinToString(" + ")
+    val activeLayersSummary = remember(use10BandMode, activeListener, iso226Enabled) {
+        formatActiveLayersSummary(
+            use10BandMode = use10BandMode,
+            listenerName = activeListener?.listenerName,
+            iso226Enabled = iso226Enabled,
+        )
     }
 
     fun updateBands(nextBands: List<EditableBand>, commitNow: Boolean = false) {
@@ -359,7 +361,7 @@ fun PeqEditorScreen(
                 )
                 OutlinedButton(
                     onClick = {
-                        val flatBands = defaultFlatBands()
+                        val flatBands = if (use10BandMode) default10Bands() else defaultFlatBands()
                         bands = flatBands
                         preampDb = 0f
                         activePresetId = "builtin_flat"
@@ -550,7 +552,7 @@ fun PeqEditorScreen(
             Column(modifier = Modifier.padding(14.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
@@ -562,16 +564,18 @@ fun PeqEditorScreen(
                         modifier = Modifier.weight(1f),
                     )
                     Text(
-                        text = "B${selectedBandIndex + 1} · ${formatHzCompact(activeBand.freqHz)}Hz · ${"%+.1f".format(activeBand.gainDb)}dB",
+                        text = "B${safeBandIndex + 1} · ${formatHzCompact(activeBand.freqHz)}Hz · ${"%+.1f".format(activeBand.gainDb)}dB",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        softWrap = false,
                     )
                 }
                 PeqCurveCanvas(
                     responseDb = compositeResponseDb,
                     selectedBellDb = selectedBandBellDb,
                     bands = bands,
-                    selectedBandIndex = selectedBandIndex,
+                    selectedBandIndex = safeBandIndex,
                     lineColor = MaterialTheme.colorScheme.primary,
                     gridColor = MaterialTheme.colorScheme.outlineVariant,
                     onSelectBand = { idx -> selectedBandIndex = idx },
@@ -604,11 +608,32 @@ fun PeqEditorScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(top = 4.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("20Hz", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text("Drag node · Double-tap to zero", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text("20kHz", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(
+                        text = "20Hz",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                    Text(
+                        text = "Drag node · Double-tap to zero",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        text = "20kHz",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
                 }
             }
         }
@@ -637,16 +662,24 @@ fun PeqEditorScreen(
                     containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                 ),
             ) {
-                Row(
-                    modifier = Modifier
+                val faderRowModifier = if (bands.size > 5) {
+                    Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 10.dp, vertical = 14.dp),
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 10.dp, vertical = 14.dp)
+                } else {
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 14.dp)
+                }
+                Row(
+                    modifier = faderRowModifier,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     bands.forEachIndexed { idx, band ->
                         VerticalBandFader(
                             band = band,
-                            isSelected = selectedBandIndex == idx,
+                            isSelected = safeBandIndex == idx,
                             accentColor = MaterialTheme.colorScheme.primary,
                             trackColor = MaterialTheme.colorScheme.surfaceVariant,
                             onSelect = { selectedBandIndex = idx },
@@ -670,32 +703,38 @@ fun PeqEditorScreen(
                             onDragFinished = {
                                 commitProfile(buildProfile(bands, preampDb))
                             },
-                            modifier = Modifier.weight(1f),
+                            modifier = if (bands.size > 5) Modifier.widthIn(min = 54.dp) else Modifier.weight(1f),
                         )
                     }
                 }
             }
         } else {
-            // 5-Band Selector Strip showing real Hz + Gain.
+            // Scrollable Band Selector Strip showing real Hz + Gain (handles 5-band, 10-band, and 1.3x font scale cleanly).
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 bands.forEachIndexed { idx, band ->
                     FilterChip(
-                        selected = selectedBandIndex == idx,
+                        selected = safeBandIndex == idx,
                         onClick = { selectedBandIndex = idx },
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.widthIn(min = 68.dp),
                         label = {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 Text(
                                     text = formatHzCompact(band.freqHz),
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false,
                                 )
                                 Text(
                                     text = "%+.1f".format(band.gainDb),
                                     style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1,
+                                    softWrap = false,
                                 )
                             }
                         },
@@ -720,13 +759,16 @@ fun PeqEditorScreen(
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            text = "Band ${selectedBandIndex + 1} · ${activeBand.label}",
+                            text = "Band ${safeBandIndex + 1} · ${activeBand.label}",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                             TextButton(
@@ -734,30 +776,30 @@ fun PeqEditorScreen(
                                     val next = (activeBand.gainDb - 0.5f).coerceIn(-12f, 12f)
                                     activePresetId = null
                                     val updated = bands.toMutableList().also {
-                                        it[selectedBandIndex] = it[selectedBandIndex].copy(gainDb = next)
+                                        it[safeBandIndex] = it[safeBandIndex].copy(gainDb = next)
                                     }
                                     updateBands(updated, commitNow = true)
                                 },
-                            ) { Text("-0.5") }
+                            ) { Text("-0.5", maxLines = 1, softWrap = false) }
                             TextButton(
                                 onClick = {
                                     activePresetId = null
                                     val updated = bands.toMutableList().also {
-                                        it[selectedBandIndex] = it[selectedBandIndex].copy(gainDb = 0f)
+                                        it[safeBandIndex] = it[safeBandIndex].copy(gainDb = 0f)
                                     }
                                     updateBands(updated, commitNow = true)
                                 },
-                            ) { Text("0 dB") }
+                            ) { Text("0 dB", maxLines = 1, softWrap = false) }
                             TextButton(
                                 onClick = {
                                     val next = (activeBand.gainDb + 0.5f).coerceIn(-12f, 12f)
                                     activePresetId = null
                                     val updated = bands.toMutableList().also {
-                                        it[selectedBandIndex] = it[selectedBandIndex].copy(gainDb = next)
+                                        it[safeBandIndex] = it[safeBandIndex].copy(gainDb = next)
                                     }
                                     updateBands(updated, commitNow = true)
                                 },
-                            ) { Text("+0.5") }
+                            ) { Text("+0.5", maxLines = 1, softWrap = false) }
                         }
                     }
 
@@ -779,7 +821,7 @@ fun PeqEditorScreen(
                             val snapped = (raw * 2f).roundToInt() / 2f
                             activePresetId = null
                             val updated = bands.toMutableList().also {
-                                it[selectedBandIndex] = it[selectedBandIndex].copy(gainDb = snapped)
+                                it[safeBandIndex] = it[safeBandIndex].copy(gainDb = snapped)
                             }
                             updateBands(updated, commitNow = false)
                         },
@@ -805,7 +847,7 @@ fun PeqEditorScreen(
                             val hz = sliderToFreq(pos)
                             activePresetId = null
                             val updated = bands.toMutableList().also {
-                                it[selectedBandIndex] = it[selectedBandIndex].copy(freqHz = hz)
+                                it[safeBandIndex] = it[safeBandIndex].copy(freqHz = hz)
                             }
                             updateBands(updated, commitNow = false)
                         },
@@ -831,7 +873,7 @@ fun PeqEditorScreen(
                             val snapped = (raw * 20f).roundToInt() / 20f
                             activePresetId = null
                             val updated = bands.toMutableList().also {
-                                it[selectedBandIndex] = it[selectedBandIndex].copy(q = snapped)
+                                it[safeBandIndex] = it[safeBandIndex].copy(q = snapped)
                             }
                             updateBands(updated, commitNow = false)
                         },
@@ -849,7 +891,7 @@ fun PeqEditorScreen(
                 modifier = Modifier.fillMaxWidth(),
                 shape = style.buttonShape,
             ) {
-                Text("Apply 5-Band PEQ to Earbuds")
+                Text("Apply ${if (use10BandMode) "10-Band" else "5-Band"} PEQ to Earbuds")
             }
         }
 
@@ -1028,7 +1070,7 @@ fun PeqEditorScreen(
                             val preset = SavedPeqPreset(
                                 id = UUID.randomUUID().toString(),
                                 name = trimmed,
-                                subtitle = "Custom 5-band PEQ",
+                                subtitle = "Custom ${bands.size}-band PEQ",
                                 profile = currentProfile,
                                 isBuiltIn = false,
                             )
@@ -1079,6 +1121,8 @@ private fun VerticalBandFader(
             style = MaterialTheme.typography.labelSmall,
             color = if (isSelected) accentColor else MaterialTheme.colorScheme.onSurface,
             fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            softWrap = false,
         )
         Box(
             modifier = Modifier
@@ -1143,9 +1187,21 @@ private fun VerticalBandFader(
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            softWrap = false,
         )
     }
 }
+
+internal fun formatActiveLayersSummary(
+    use10BandMode: Boolean,
+    listenerName: String?,
+    iso226Enabled: Boolean,
+): String = buildList {
+    add(if (use10BandMode) "10-Band PEQ" else "5-Band PEQ")
+    if (!listenerName.isNullOrBlank()) add(listenerName)
+    if (iso226Enabled) add("ISO 226")
+}.joinToString(" + ")
 
 @Composable
 private fun PeqCurveCanvas(
@@ -1224,7 +1280,7 @@ private fun PeqCurveCanvas(
                     },
                     onDrag = { change, _ ->
                         change.consume()
-                        val idx = if (draggingIndex in 0..4) draggingIndex else latestSelected
+                        val idx = if (draggingIndex in latestBands.indices) draggingIndex else latestSelected
                         val (freq, gain) = touchToBandParams(change.position, size.width.toFloat(), size.height.toFloat())
                         latestOnDrag(idx, freq, gain)
                     },

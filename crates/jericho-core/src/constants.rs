@@ -237,8 +237,38 @@ pub const ST2_RF_BATTERY_MAX_PERCENT: u8 = 100;
 /// ANC feature — §2A.3 `[VERIFIED]`.
 pub const ST2_RF_FEATURE_ANC: u8 = 0x10;
 
+/// ANC reply feature (`ST2_RF_FEATURE_ANC + 1`) — §2A.3 `[VERIFIED]`.
+pub const ST2_RF_FEATURE_ANC_REPLY: u8 = 0x11;
+
+/// ANC read command (`10 03` -> `11 03 <mode> <type> 00 00`) — §2A.3 `[VERIFIED]`.
+pub const ST2_RF_CMD_ANC_READ: u8 = 0x03;
+
 /// ANC set command — §2A.3 `[VERIFIED]`.
 pub const ST2_RF_CMD_ANC_SET: u8 = 0x04;
+
+/// ANC button cycle mask read command (`10 29` -> `11 29 <5B>`) — §2A.3 `[VERIFIED]`.
+pub const ST2_RF_CMD_ANC_CYCLE_READ: u8 = 0x29;
+
+/// ANC button cycle mask write command (`10 2A <5B>` -> `11 2A <5B>`) — §2A.3 `[VERIFIED]`.
+pub const ST2_RF_CMD_ANC_CYCLE_WRITE: u8 = 0x2A;
+
+/// ANC button cycle mask verified payload length (`[enabled, anc_on, anc_off, transparency, 00]`) — §2A.3 `[VERIFIED]`.
+pub const ST2_RF_ANC_CYCLE_PAYLOAD_LEN: usize = 5;
+
+/// ANC button cycle mask byte 0 (`0x01` = cycle enabled) — §2A.3 `[VERIFIED]`.
+pub const ST2_RF_ANC_CYCLE_ENABLED: u8 = 0x01;
+
+/// ANC button cycle mask trailing reserved byte (`0x00`) — §2A.3 `[VERIFIED]`.
+pub const ST2_RF_ANC_CYCLE_RESERVED: u8 = 0x00;
+
+/// ANC read-back (`11 03`) verified payload length — §2A.3 `[VERIFIED]`.
+pub const ST2_RF_ANC_READ_PAYLOAD_LEN: usize = 4;
+
+/// ANC read-back (`11 03`) 0-based mode wire bytes — §2A.3 `[VERIFIED]`.
+pub const ST2_RF_ANC_GET_OFF: u8 = 0x00;
+pub const ST2_RF_ANC_GET_ON: u8 = 0x01;
+pub const ST2_RF_ANC_GET_TRANSPARENCY: u8 = 0x02;
+pub const ST2_RF_ANC_GET_WIND: u8 = 0x03;
 
 /// ANC `Off` wire byte on the RFCOMM path — §2A.3 `[VERIFIED]`.
 pub const ST2_RF_ANC_OFF: u8 = 0x01;
@@ -275,6 +305,27 @@ pub const ST2_RF_FEATURE_FIRMWARE_REPLY: u8 = 0x01;
 
 /// Firmware reply command — §2A.3 `[VERIFIED]`.
 pub const ST2_RF_CMD_FIRMWARE_REPLY: u8 = 0x05;
+
+/// GAIA push-notification subscription command (`00 07 <feature_id>` -> `01 07`) — §2A.3 `[VERIFIED]`.
+pub const ST2_RF_CMD_SUBSCRIBE_NOTIFICATION: u8 = 0x07;
+
+/// Hardware prompt tones request feature (`1C 01` / `1C 02`) — §2A.3 `[VERIFIED]`.
+pub const ST2_RF_FEATURE_PROMPT_TONES_REQUEST: u8 = 0x1C;
+
+/// Hardware prompt tones reply feature (`request feature + 1`, `1D 01` / `1D 02`) — §2A.3 `[VERIFIED]`.
+pub const ST2_RF_FEATURE_PROMPT_TONES_REPLY: u8 = 0x1D;
+
+/// Hardware prompt tones read command (`1C 01` -> `1D 01 <enabled> <level> <lang>`) — §2A.3 `[VERIFIED]`.
+pub const ST2_RF_CMD_PROMPT_TONES_READ: u8 = 0x01;
+
+/// Hardware prompt tones write command (`1C 02 <enabled> <level> <lang>` -> `1D 02 00`) — §2A.3 `[VERIFIED]`.
+pub const ST2_RF_CMD_PROMPT_TONES_WRITE: u8 = 0x02;
+
+/// Hardware prompt tones read-back (`1D 01`) verified payload length — §2A.3 `[VERIFIED]`.
+pub const ST2_RF_PROMPT_TONES_READ_PAYLOAD_LEN: usize = 3;
+
+/// Default prompt tones language byte (`0x00`) — §2A.3 `[VERIFIED]`.
+pub const ST2_RF_PROMPT_TONES_DEFAULT_LANG: u8 = 0x00;
 
 /// Stock EQ feature id — §2A.3 `[VERIFIED]` (`0A 03` writes).
 pub const ST2_RF_FEATURE_EQ: u8 = 0x0A;
@@ -357,6 +408,7 @@ pub const GAIA_FEAT_ANC_V1: u8 = 0x02;
 pub const GAIA_FEAT_PEQ: u8 = 0x05;
 pub const GAIA_FEAT_AUDIO_CURATION: u8 = 0x08;
 pub const GAIA_FEAT_BATTERY: u8 = 0x0D;
+pub const GAIA_FEAT_PROMPT_TONES: u8 = 0x0E;
 pub const GAIA_FEAT_GAIN: u8 = 0x0F;
 pub const GAIA_FEAT_LED: u8 = 0x13;
 pub const GAIA_FEAT_MULTIPOINT: u8 = 0x14;
@@ -461,6 +513,8 @@ pub mod field {
     pub const ST2_RF_PAYLOAD_LEN: &str = "PAYLOAD_LEN (ST2 RFCOMM)";
     /// §2A.3 `WindReduction` wire byte — not observed on the RFCOMM path.
     pub const ST2_RF_ANC_WIND: &str = "ANC wire byte 0x03 (ST2 RFCOMM)";
+    /// §2A.3 ANC read-back (`11 03`) mode byte — field name for `UnknownWireValue`.
+    pub const ST2_RF_ANC_GET_MODE: &str = "ANC read-back mode (ST2 RFCOMM)";
     /// §2A.3 `Set Game Mode` — not observed on the RFCOMM path.
     pub const ST2_RF_GAME_MODE: &str = "Set Game Mode (ST2 RFCOMM)";
     /// §2A.1 `SOF` — field name for `UnknownWireValue`.
@@ -486,4 +540,10 @@ pub mod field {
     pub const ST2_RF_MULTIPOINT_VALUE: &str = "Multipoint state byte (ST2 RFCOMM)";
     /// §2A.3 multipoint operation — unverified on non-RFCOMM profiles.
     pub const ST2_RF_MULTIPOINT: &str = "Multipoint toggle";
+    /// §2A.3 ANC button cycle mask boolean byte (`0..=1`) — field name for `UnknownWireValue`.
+    pub const ST2_RF_ANC_CYCLE_VALUE: &str = "ANC button cycle byte (ST2 RFCOMM)";
+    /// §2A.3 hardware prompt tones enabled byte (`0..=1`) — field name for `UnknownWireValue`.
+    pub const ST2_RF_PROMPT_TONES_ENABLED: &str = "Prompt tones enabled byte (ST2 RFCOMM)";
+    /// §2A.3 hardware prompt tones write status byte — field name for `UnknownWireValue`.
+    pub const ST2_RF_PROMPT_TONES_STATUS: &str = "Prompt tones status byte (ST2 RFCOMM)";
 }
