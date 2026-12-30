@@ -40,6 +40,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.jerichofalls.app.R
+import com.jerichofalls.app.bluetooth.DeviceMatcher
 import com.jerichofalls.app.data.LocalProfileStore
 import com.jerichofalls.core.FfiPeqProfile
 import com.jerichofalls.core.FfiTargetFit
@@ -57,8 +58,7 @@ import kotlinx.coroutines.withContext
 internal data class Curve(val model: String?, val name: String, private val data: String) {
     val isTarget get() = model == "Target"
 
-    // Compare the end of the Bluetooth name, so "MOONDROP EDGE 2" is not taken for an Edge.
-    fun isFor(device: String?) = model != null && device?.trim()?.endsWith(model, ignoreCase = true) == true
+    fun isFor(device: String?) = model != null && model == DeviceMatcher.autoEqModel(device)
 
     /** Hz and dB on each line. Bundled curves are stored as 0.1 dB steps between log-spaced points. */
     fun text(): String {

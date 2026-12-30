@@ -7,7 +7,7 @@ use crate::peq::{FilterType, PeqBand, PeqProfile};
 type Curve = [f64; GRID_POINTS];
 
 /// Limits for target matching only, not for the live hardware refitter.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TargetLimits {
     pub min_hz: u16,
     pub max_hz: u16,
@@ -44,6 +44,7 @@ impl TargetLimits {
 /// covering the fit, allowing exports that start slightly above 20 Hz.
 fn parse_curve(text: &str, grid: &Curve) -> Option<Curve> {
     let mut points: Vec<(f64, f64)> = Vec::new();
+    let mut previous_hz = None;
     for line in text.lines() {
         let mut fields = line
             .split(|c: char| c.is_whitespace() || matches!(c, ',' | ';'))
@@ -52,11 +53,17 @@ fn parse_curve(text: &str, grid: &Curve) -> Option<Curve> {
         let (Some(Ok(hz)), Some(Ok(db))) = (fields.next(), fields.next()) else {
             continue;
         };
+        // Check the order even for discarded FFT bins. DC has no log frequency,
+        // and ultrasonic bins can contain -inf or the analyzer's noise floor.
+        if !hz.is_finite() || hz < 0.0 || previous_hz.is_some_and(|prev| hz <= prev) {
+            return None;
+        }
+        previous_hz = Some(hz);
+        if hz == 0.0 || hz > 20_000.0 {
+            continue;
+        }
         let x = hz.ln();
-        if !x.is_finite()
-            || !(-240.0..=240.0).contains(&db)
-            || points.last().is_some_and(|p| p.0 >= x)
-        {
+        if !(-240.0..=240.0).contains(&db) || points.last().is_some_and(|p| p.0 >= x) {
             return None;
         }
         points.push((x, db));
@@ -79,7 +86,7 @@ fn parse_curve(text: &str, grid: &Curve) -> Option<Curve> {
     Some(curve)
 }
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 pub struct TargetFit {
     pub profile: PeqProfile,
     /// RMS difference from the target in dB, ignoring overall level.
@@ -252,6 +259,31 @@ mod tests {
             assert_eq!(parse(bad), None, "{bad}");
         }
         assert_eq!(parse("Filter 1: ON PK Fc 20 Hz Gain 2 dB Q 1"), None);
+    }
+
+    #[test]
+    fn ignores_dc_and_ultrasonic_bins_without_relaxing_order_or_coverage() {
+        let grid = LIMITS.grid().unwrap();
+        let parse = |text| parse_curve(text, &grid);
+        let clean = "20 5\n10000 -1";
+        let fft = "0 -inf\n20 5\n10000 -1\n22050 -350\n24000 NaN";
+        assert_eq!(parse(fft), parse(clean));
+        assert_eq!(
+            fit_target(fft, clean, 5, LIMITS),
+            fit_target(clean, fft, 5, LIMITS)
+        );
+        for bad in [
+            "0 1\n100 1\n10000 1", // DC cannot supply low-end coverage.
+            "20 1\n9000 1\n22050 0",
+            "20 1\n0 0\n10000 1",
+            "20 1\n10000 1\n24000 -350\n22050 -350",
+            "20 1\n10000 1\n22050 1\n22050 1",
+            "-1 0\n20 1\n10000 1",
+            "20 1\n1000 -350\n10000 1",
+            "20 1\n10000 1\ninf 0",
+        ] {
+            assert_eq!(parse(bad), None, "{bad}");
+        }
     }
 
     #[test]

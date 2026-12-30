@@ -16,7 +16,6 @@
 
 use std::sync::{Arc, RwLock};
 
-use jericho_core::target::TargetLimits;
 use jericho_core::{
     AgentEndpointConfig, AncMode, BatterySnapshot, BudBattery, CalibrationQuizResult,
     CompositeEqResult, CryptoError, DeviceProfile, DeviceSession as CoreDeviceSession, FilterType,
@@ -24,7 +23,7 @@ use jericho_core::{
     Moondrop9EcaCodec,
     PeqBand, PeqDelta, PeqParseError, PeqProfile, PeqStep, ProtocolCodec, ProtocolError,
     ProtocolEvent, RelayCredentials, SessionEffect, SessionInput, SessionState,
-    SpaceTravel2RfcommCodec, Transport, TransportFingerprint, VoiceIntentDecision,
+    SpaceTravel2RfcommCodec, TargetLimits, Transport, TransportFingerprint, VoiceIntentDecision,
 };
 use thiserror::Error;
 
@@ -1143,7 +1142,7 @@ pub fn fit_autoeq_target(
     bands: u8,
     limits: TargetLimits,
 ) -> Result<FfiTargetFit, JerichoError> {
-    let fit = jericho_core::target::fit_target(&measurement, &target, bands, limits)
+    let fit = jericho_core::fit_target(&measurement, &target, bands, limits)
         .map_err(|detail| JerichoError::Parse { detail: detail.into() })?;
     Ok(FfiTargetFit {
         profile: fit.profile.into(),

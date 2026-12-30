@@ -962,8 +962,8 @@ fun PeqEditorScreen(
                 activePresetId = null
                 bands = profileToEditableBands(profile, tenBand = use10BandMode)
                 preampDb = profile.preampDb
-                statusText = "Loaded target EQ"
-                commitProfile(profile)
+                commitProfile(profile, forceSend = true)
+                if (!isConnected && !useAndroidSoftwareDsp) statusText = "Loaded target EQ · Offline"
             }
             OutlinedTextField(
                 value = autoeqInput,

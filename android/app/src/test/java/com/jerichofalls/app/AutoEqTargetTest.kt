@@ -59,6 +59,9 @@ class AutoEqTargetTest {
         assertEquals("MIRAGE: ANC on · Blank EQ", pick("MOONDROP MIRAGE"))
         assertEquals("Edge: ANC on · Blank EQ", pick("MOONDROP EDGE"))
         assertEquals("Edge 2: ANC on", pick("MOONDROP EDGE 2"))
+        assertEquals(pick("MOONDROP MIRAGE"), pick("MD-TWS-063 LE"))
+        assertEquals(pick("MOONDROP Golden Ages 2"), pick("梦回2"))
+        assertEquals(null, pick("Garmin Edge"))
         for (other in listOf(null, "", "MOONDROP EVO 2", "MOONDROP Space Travel")) assertEquals(null, pick(other))
     }
 }
