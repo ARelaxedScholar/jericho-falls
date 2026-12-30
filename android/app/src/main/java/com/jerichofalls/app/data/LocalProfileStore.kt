@@ -1,6 +1,7 @@
 package com.jerichofalls.app.data
 
 import android.content.Context
+import android.util.AtomicFile
 import com.jerichofalls.app.ui.CuratedThemes
 import com.jerichofalls.app.ui.JerichoThemeSpec
 import com.jerichofalls.app.ui.ThemeBaseSurface
@@ -9,6 +10,8 @@ import com.jerichofalls.core.FfiListenerCalibrationProfile
 import com.jerichofalls.core.FfiPeqBand
 import com.jerichofalls.core.FfiPeqProfile
 import com.jerichofalls.core.TargetLimits
+import java.io.File
+import java.io.FileNotFoundException
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -170,6 +173,7 @@ object CommunityPresets {
  */
 class LocalProfileStore(context: Context) {
     private val prefs = context.getSharedPreferences("jericho_falls_store_v1", Context.MODE_PRIVATE)
+    private val app = context.applicationContext
 
     companion object {
         private const val KEY_LISTENERS = "listeners_json"
@@ -277,6 +281,46 @@ class LocalProfileStore(context: Context) {
 
     fun saveLastPeq(profile: FfiPeqProfile) {
         prefs.edit().putString(KEY_LAST_PEQ, peqToJson(profile).toString()).apply()
+    }
+
+    // Keep the larger, infrequently used imports out of the preferences rewritten on every EQ edit.
+    // Only the AutoEq panel uses these files, on Dispatchers.IO. Never keep a provider URI or grant.
+    private fun curveFile(kind: CurveKind) = AtomicFile(File(app.filesDir, "autoeq_${kind.name}.json"))
+
+    internal fun loadAutoEqImports(kind: CurveKind): List<AutoEqCurve> = synchronized(kind) {
+        val raw = try {
+            curveFile(kind).openRead().bufferedReader().use { it.readText() }
+        } catch (_: FileNotFoundException) {
+            return emptyList()
+        }
+        val curves = JSONArray(raw)
+        require(curves.length() <= MAX_IMPORTS)
+        List(curves.length()) { i ->
+            val row = curves.getJSONObject(i)
+            AutoEqCurve(row.getString("name"), row.getString("text"), row.optString("model").ifBlank { null })
+        }
+    }
+
+    internal fun updateAutoEqImports(
+        kind: CurveKind,
+        change: (List<AutoEqCurve>) -> List<AutoEqCurve>,
+    ): List<AutoEqCurve> = synchronized(kind) {
+        val curves = change(loadAutoEqImports(kind))
+        require(curves.size <= MAX_IMPORTS)
+        val rows = JSONArray()
+        for (curve in curves) {
+            rows.put(JSONObject().put("name", curve.name).put("text", curve.text).put("model", curve.model))
+        }
+        val file = curveFile(kind)
+        val output = file.startWrite()
+        try {
+            output.write(rows.toString().toByteArray())
+            file.finishWrite(output)
+        } catch (e: Exception) {
+            file.failWrite(output)
+            throw e
+        }
+        curves
     }
 
     fun loadAutoEqLimits(): TargetLimits = runCatching {

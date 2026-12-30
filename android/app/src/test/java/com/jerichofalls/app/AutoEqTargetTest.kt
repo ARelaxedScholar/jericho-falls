@@ -1,5 +1,6 @@
 package com.jerichofalls.app
 
+import com.jerichofalls.app.bluetooth.DeviceMatcher
 import com.jerichofalls.app.ui.readCurves
 import com.jerichofalls.core.JerichoException
 import com.jerichofalls.core.TargetLimits
@@ -16,25 +17,25 @@ class AutoEqTargetTest {
 
     @Test
     fun everyBundledMeasurementCanBeFitted() {
-        val (targets, measurements) = curves.partition { it.isTarget }
+        val (targets, measurements) = curves.partition { it.model == null }
         assertEquals(listOf("HiFiEndgame MKV", "PEQdB Diamond β", "PEQdB Ultra"), targets.map { it.name })
         assertEquals(102, measurements.distinctBy { it.model to it.name }.size)
-        assertEquals(102, measurements.distinctBy { it.text() }.size)
+        assertEquals(102, measurements.distinctBy { it.text }.size)
         // Take the targets in turn: trying every combination is slow in a debug build.
         measurements.forEachIndexed { i, from ->
-            val fit = fitAutoeqTarget(from.text(), targets[i % 3].text(), 5u)
+            val fit = fitAutoeqTarget(from.text, targets[i % 3].text, 5u)
             assertEquals(5, fit.profile.bands.size)
             assertTrue(fit.profile.bands.all { it.freqHz.toInt() in 20..10000 && it.q in 0.4f..2f && it.gainDb in -10f..0f })
             assertTrue("${from.model} ${from.name}", fit.afterDb < fit.beforeDb)
         }
-        assertEquals(10, fitAutoeqTarget(measurements[0].text(), targets[0].text(), 10u).profile.bands.size)
-        assertThrows(JerichoException.Parse::class.java) { fitAutoeqTarget("", targets[0].text(), 5u) }
+        assertEquals(10, fitAutoeqTarget(measurements[0].text, targets[0].text, 10u).profile.bands.size)
+        assertThrows(JerichoException.Parse::class.java) { fitAutoeqTarget("", targets[0].text, 5u) }
     }
 
     @Test
     fun softerTrebleByDefaultAndCustomLimitsOverJni() {
-        val from = curves.first { it.model == "MIRAGE" }.text()
-        val to = curves.first { it.name == "PEQdB Diamond β" }.text()
+        val from = curves.first { it.model == "MIRAGE" }.text
+        val to = curves.first { it.name == "PEQdB Diamond β" }.text
         val defaults = TargetLimits()
         assertEquals(TargetLimits(20u, 10000u, 0.4f, 2f, 10u, 6u), defaults)
         fun lift(limits: TargetLimits): Double {
@@ -55,7 +56,8 @@ class AutoEqTargetTest {
 
     @Test
     fun picksTheConnectedModelOnly() {
-        fun pick(device: String?) = curves.firstOrNull { it.isFor(device) }?.let { "${it.model}: ${it.name}" }
+        fun pick(device: String?) = curves.firstOrNull { it.model != null && it.model == DeviceMatcher.autoEqModel(device) }
+            ?.let { "${it.model}: ${it.name}" }
         assertEquals("MIRAGE: ANC on · Blank EQ", pick("MOONDROP MIRAGE"))
         assertEquals("Edge: ANC on · Blank EQ", pick("MOONDROP EDGE"))
         assertEquals("Edge 2: ANC on", pick("MOONDROP EDGE 2"))

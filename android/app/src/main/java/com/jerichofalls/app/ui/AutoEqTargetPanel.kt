@@ -1,5 +1,6 @@
 package com.jerichofalls.app.ui
 
+import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -33,6 +34,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -41,7 +43,12 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.jerichofalls.app.R
 import com.jerichofalls.app.bluetooth.DeviceMatcher
+import com.jerichofalls.app.data.AutoEqCurve
+import com.jerichofalls.app.data.CurveKind
 import com.jerichofalls.app.data.LocalProfileStore
+import com.jerichofalls.app.data.forModel
+import com.jerichofalls.app.data.readAutoEqImport
+import com.jerichofalls.app.data.withImport
 import com.jerichofalls.core.FfiPeqProfile
 import com.jerichofalls.core.FfiTargetFit
 import com.jerichofalls.core.JerichoException
@@ -50,32 +57,21 @@ import com.jerichofalls.core.fitAutoeqTarget
 import java.io.InputStream
 import kotlin.math.pow
 import kotlin.math.roundToInt
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** A bundled measurement or target. Imported files have no [model], and their [data] is already text. */
-internal data class Curve(val model: String?, val name: String, private val data: String) {
-    val isTarget get() = model == "Target"
-
-    fun isFor(device: String?) = model != null && model == DeviceMatcher.autoEqModel(device)
-
-    /** Hz and dB on each line. Bundled curves are stored as 0.1 dB steps between log-spaced points. */
-    fun text(): String {
-        if (model == null) return data
+/** Read bundled curves off the UI thread, expanding delta-coded tenths of a dB. */
+internal fun readCurves(input: InputStream): List<AutoEqCurve> =
+    input.bufferedReader().readLines().filterNot { it.startsWith("#") }.map {
+        val (model, name, data) = it.split('\t')
         var level = 0
-        return data.split(' ').mapIndexed { i, step ->
+        val text = data.split(' ').mapIndexed { i, step ->
             level += step.toInt()
             "${20 * 500.0.pow(i / 127.0)} ${level / 10.0}"
         }.joinToString("\n")
-    }
-}
-
-/** Read the bundled table. Each model's first measurement is its default. */
-internal fun readCurves(input: InputStream): List<Curve> =
-    input.bufferedReader().readLines().filterNot { it.startsWith("#") }.map {
-        val (model, name, data) = it.split('\t')
-        Curve(model, name, data)
+        AutoEqCurve(name, text, model.takeUnless { it == "Target" })
     }
 
 /** Fits an EQ from a measurement to a target. Nothing reaches the earbuds until [onLoad]. */
@@ -83,37 +79,17 @@ internal fun readCurves(input: InputStream): List<Curve> =
 internal fun AutoEqTargetPanel(bandCount: Int, deviceName: String?, onLoad: (FfiPeqProfile) -> Unit) {
     val context = LocalContext.current
     val store = remember(context) { LocalProfileStore(context) }
-    var curves by remember { mutableStateOf(emptyList<Curve>()) }
-    var source by remember { mutableStateOf<Curve?>(null) }
-    var target by remember { mutableStateOf<Curve?>(null) }
-    var connectedModel by remember { mutableStateOf<String?>(null) }
+    var curves by remember { mutableStateOf(emptyList<AutoEqCurve>()) }
     var limits by remember { mutableStateOf(TargetLimits()) }
     var advanced by remember { mutableStateOf(false) }
-    var result by remember(source, target, bandCount, limits) { mutableStateOf<Result<FfiTargetFit>?>(null) }
+    val model = remember(deviceName) { DeviceMatcher.autoEqModel(deviceName) }
 
-    LaunchedEffect(deviceName) {
-        if (curves.isEmpty()) {
-            val (bundled, saved) = withContext(Dispatchers.IO) {
-                context.resources.openRawResource(R.raw.autoeq_curves).use(::readCurves) to store.loadAutoEqLimits()
-            }
-            limits = saved
-            curves = bundled
-            target = curves.first { it.isTarget }
+    LaunchedEffect(store) {
+        val (bundled, saved) = withContext(Dispatchers.IO) {
+            context.resources.openRawResource(R.raw.autoeq_curves).use(::readCurves) to store.loadAutoEqLimits()
         }
-        // Follow the connected headphones, unless the user picked other ones or a file.
-        val match = curves.firstOrNull { it.isFor(deviceName) }
-        if (match != null && match.model != connectedModel) {
-            if (source == null || (connectedModel != null && source?.model == connectedModel)) source = match
-            connectedModel = match.model
-        }
-    }
-    LaunchedEffect(source, target, bandCount, limits) {
-        val from = source ?: return@LaunchedEffect
-        val to = target ?: return@LaunchedEffect
-        val constraints = limits
-        result = withContext(Dispatchers.Default) {
-            runCatching { fitAutoeqTarget(from.text(), to.text(), bandCount.toUByte(), constraints) }
-        }
+        limits = saved
+        curves = bundled
     }
     if (advanced) {
         TargetLimitsDialog(limits, onDismiss = { advanced = false }) {
@@ -124,7 +100,6 @@ internal fun AutoEqTargetPanel(bandCount: Int, deviceName: String?, onLoad: (Ffi
     }
 
     val style = LocalJerichoStyle.current
-    val fit = result?.getOrNull()
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = style.cardShape,
@@ -133,12 +108,22 @@ internal fun AutoEqTargetPanel(bandCount: Int, deviceName: String?, onLoad: (Ffi
     ) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Match a target", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium)
-            val (targets, measurements) = curves.partition { it.isTarget }
-            CurveMenu("Headphones", source, measurements.distinctBy { it.model }, { it.model ?: it.name }) { source = it }
-            source?.model?.let { model ->
-                CurveMenu("Measurement", source, measurements.filter { it.model == model }, canImport = false) { source = it }
+            if (curves.isEmpty()) {
+                Text("Loading curves…")
+                return@Column
             }
-            CurveMenu("Target", target, targets) { target = it }
+            val (targets, measurements) = remember(curves) { curves.partition { it.model == null } }
+            val source = CurveMenu(CurveKind.Measurement, store, limits, measurements, model)
+            val target = CurveMenu(CurveKind.Target, store, limits, targets)
+            var result by remember(source, target, bandCount, limits) { mutableStateOf<Result<FfiTargetFit>?>(null) }
+            LaunchedEffect(source, target, bandCount, limits) {
+                if (source == null || target == null) return@LaunchedEffect
+                val constraints = limits
+                result = withContext(Dispatchers.Default) {
+                    runCatching { fitAutoeqTarget(source.text, target.text, bandCount.toUByte(), constraints) }
+                }
+            }
+            val fit = result?.getOrNull()
             TextButton(
                 onClick = { advanced = true },
                 enabled = curves.isNotEmpty(),
@@ -248,63 +233,129 @@ private fun LimitField(label: String, value: String, modifier: Modifier, decimal
 
 @Composable
 private fun CurveMenu(
-    label: String,
-    selected: Curve?,
-    curves: List<Curve>,
-    title: (Curve) -> String = { it.name },
-    canImport: Boolean = true,
-    onSelect: (Curve) -> Unit,
-) {
+    kind: CurveKind,
+    store: LocalProfileStore,
+    limits: TargetLimits,
+    bundled: List<AutoEqCurve>,
+    model: String? = null,
+): AutoEqCurve? {
     val resolver = LocalContext.current.contentResolver
     val scope = rememberCoroutineScope()
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) {
-            scope.launch {
-                val text = withContext(Dispatchers.IO) {
-                    runCatching {
-                        // Stop at 256 KiB in case this isn't a text file.
-                        resolver.openInputStream(uri)?.use {
-                            it.buffered().iterator().asSequence().take(1 shl 18).toList().toByteArray().decodeToString()
-                        }
-                    }.getOrNull()
-                }
-                onSelect(Curve(null, "Imported file", text.orEmpty()))
+    var saved by remember { mutableStateOf(emptyList<AutoEqCurve>()) }
+    var busy by remember { mutableStateOf(true) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var manual by remember(model) { mutableStateOf<AutoEqCurve?>(null) }
+    val selected = manual ?: saved.forModel(model) ?: bundled.forModel(model)
+    var open by remember { mutableStateOf(false) }
+    var removing by remember { mutableStateOf<AutoEqCurve?>(null) }
+    var linkTo by rememberSaveable { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(store, kind) {
+        try {
+            saved = withContext(Dispatchers.IO) { store.loadAutoEqImports(kind) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            error = "Could not read saved curves."
+        } finally {
+            busy = false
+        }
+    }
+
+    fun update(importing: Boolean, change: () -> List<AutoEqCurve>) {
+        busy = true
+        error = null
+        scope.launch {
+            try {
+                saved = withContext(Dispatchers.IO) { change() }
+                manual = if (importing) saved.first() else null
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: JerichoException.Parse) {
+                error = "Choose increasing Hz/dB data covering ${limits.minHz}–${limits.maxHz} Hz."
+            } catch (e: IllegalArgumentException) {
+                error = e.message ?: "Invalid file."
+            } catch (_: Exception) {
+                error = "Could not read or save the curve. Choose a UTF-8 text file."
+            } finally {
+                busy = false
             }
         }
     }
-    var open by remember { mutableStateOf(false) }
+
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            val linkedModel = linkTo
+            update(importing = true) {
+                val column = OpenableColumns.DISPLAY_NAME
+                val name = runCatching {
+                    resolver.query(uri, arrayOf(column), null, null, null)?.use {
+                        if (it.moveToFirst()) it.getString(it.getColumnIndexOrThrow(column)) else null
+                    }
+                }.getOrNull()
+                val curve = checkNotNull(resolver.openInputStream(uri)).use {
+                    readAutoEqImport(it, name, linkedModel, limits)
+                }
+                store.updateAutoEqImports(kind) { it.withImport(curve) }
+            }
+        }
+    }
     Box {
         OutlinedButton(
             onClick = { open = true },
+            enabled = !busy,
             modifier = Modifier.fillMaxWidth(),
             shape = LocalJerichoStyle.current.buttonShape,
             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
         ) {
             Column(Modifier.weight(1f)) {
-                Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(selected?.let(title) ?: "Choose…", color = MaterialTheme.colorScheme.onSurface)
+                Text(kind.name, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(if (busy) "Reading…" else selected?.label ?: "Choose…", color = MaterialTheme.colorScheme.onSurface)
             }
             Icon(Icons.Rounded.ArrowDropDown, contentDescription = null)
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            if (canImport) {
-                DropdownMenuItem(
-                    text = { Text("Import file…", color = MaterialTheme.colorScheme.primary) },
-                    onClick = {
-                        open = false
-                        picker.launch(arrayOf("*/*"))
-                    },
-                )
+            if (model != null) {
+                DropdownMenuItem(text = { Text("Import for $model…") }, onClick = {
+                    open = false
+                    linkTo = model
+                    picker.launch(arrayOf("*/*"))
+                })
             }
-            curves.forEach { curve ->
-                DropdownMenuItem(
-                    text = { Text(title(curve)) },
-                    onClick = {
-                        open = false
-                        onSelect(curve)
-                    },
-                )
+            DropdownMenuItem(text = { Text("Import file…", color = MaterialTheme.colorScheme.primary) }, onClick = {
+                open = false
+                linkTo = null
+                picker.launch(arrayOf("*/*"))
+            })
+            if (selected != null && selected in saved) {
+                DropdownMenuItem(text = { Text("Remove saved copy…") }, onClick = {
+                    open = false
+                    removing = selected
+                })
+            }
+            (saved + bundled).forEach { curve ->
+                DropdownMenuItem(text = { Text(curve.label) }, onClick = {
+                    open = false
+                    error = null
+                    manual = curve
+                })
             }
         }
     }
+    error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+    removing?.let { curve ->
+        AlertDialog(
+            onDismissRequest = { removing = null },
+            title = { Text("Remove ${curve.label}?") },
+            text = { Text("Only the saved copy is removed. Your file and active EQ won’t change.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    removing = null
+                    update(importing = false) { store.updateAutoEqImports(kind) { it - curve } }
+                }) { Text("Remove") }
+            },
+            dismissButton = { TextButton(onClick = { removing = null }) { Text("Cancel") } },
+        )
+    }
+    return selected.takeUnless { busy }
 }
