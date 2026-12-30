@@ -285,7 +285,7 @@ class LocalProfileStore(context: Context) {
 
     // Keep the larger, infrequently used imports out of the preferences rewritten on every EQ edit.
     // Only the AutoEq panel uses these files, on Dispatchers.IO. Never keep a provider URI or grant.
-    private fun curveFile(kind: CurveKind) = AtomicFile(File(app.filesDir, "autoeq_${kind.name}.json"))
+    private fun curveFile(kind: CurveKind) = AtomicFile(File(app.filesDir, "autoeq_${kind.label}.json"))
 
     internal fun loadAutoEqImports(kind: CurveKind): List<AutoEqCurve> = synchronized(kind) {
         val raw = try {

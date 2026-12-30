@@ -1,41 +1,48 @@
 package com.jerichofalls.app
 
-import com.jerichofalls.app.bluetooth.DeviceMatcher
 import com.jerichofalls.app.ui.readCurves
+import com.jerichofalls.core.FfiFilterType
 import com.jerichofalls.core.JerichoException
 import com.jerichofalls.core.TargetLimits
 import com.jerichofalls.core.computePeqResponseDb
 import com.jerichofalls.core.fitAutoeqTarget
 import java.io.File
+import kotlin.math.log2
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AutoEqTargetTest {
-    private val curves = File("src/main/res/raw/autoeq_curves.tsv").inputStream().use(::readCurves)
+    private val targets = File("src/main/res/raw/autoeq_curves.tsv").inputStream().use(::readCurves)
+    // Synthetic response with a midrange peak and a high-frequency roll-off.
+    private val from = "0 -inf\n20 0\n250 0\n1000 3\n2000 0\n3000 0\n6500 -10\n10000 -12\n24000 -350"
 
     @Test
-    fun everyBundledMeasurementCanBeFitted() {
-        val (targets, measurements) = curves.partition { it.model == null }
-        assertEquals(listOf("HiFiEndgame MKV", "PEQdB Diamond β", "PEQdB Ultra"), targets.map { it.name })
-        assertEquals(102, measurements.distinctBy { it.model to it.name }.size)
-        assertEquals(102, measurements.distinctBy { it.text }.size)
-        // Take the targets in turn: trying every combination is slow in a debug build.
-        measurements.forEachIndexed { i, from ->
-            val fit = fitAutoeqTarget(from.text, targets[i % 3].text, 5u)
-            assertEquals(5, fit.profile.bands.size)
-            assertTrue(fit.profile.bands.all { it.freqHz.toInt() in 20..10000 && it.q in 0.4f..2f && it.gainDb in -10f..0f })
-            assertTrue("${from.model} ${from.name}", fit.afterDb < fit.beforeDb)
+    fun referencesAreSimpleLogSlopesAndFitBothBandCounts() {
+        assertEquals(3, targets.size)
+        for ((target, slope) in targets.zip(listOf(0.0, -0.5, -1.0))) {
+            for (row in target.text.lines()) {
+                val (hz, db) = row.split(' ').map(String::toDouble)
+                assertEquals(slope * log2(hz / 1000.0), db, 0.0005)
+            }
+            for (bands in listOf(5, 10)) {
+                val fit = fitAutoeqTarget(from, target.text, bands.toUByte())
+                assertEquals(bands, fit.profile.bands.size)
+                assertEquals(0f, fit.profile.preampDb)
+                assertTrue(fit.profile.bands.all {
+                    it.filterType == FfiFilterType.PEAKING && it.freqHz.toInt() in 20..10000 &&
+                        it.q in 0.4f..2f && it.gainDb in -10f..0f
+                })
+                assertTrue(target.name, fit.afterDb < fit.beforeDb)
+            }
         }
-        assertEquals(10, fitAutoeqTarget(measurements[0].text, targets[0].text, 10u).profile.bands.size)
-        assertThrows(JerichoException.Parse::class.java) { fitAutoeqTarget("", targets[0].text, 5u) }
+        assertThrows(JerichoException.Parse::class.java) { fitAutoeqTarget("", targets.first().text, 5u) }
     }
 
     @Test
     fun softerTrebleByDefaultAndCustomLimitsOverJni() {
-        val from = curves.first { it.model == "MIRAGE" }.text
-        val to = curves.first { it.name == "PEQdB Diamond β" }.text
+        val to = targets.first { it.name == "Flat" }.text
         val defaults = TargetLimits()
         assertEquals(TargetLimits(20u, 10000u, 0.4f, 2f, 10u, 6u), defaults)
         fun lift(limits: TargetLimits): Double {
@@ -52,18 +59,5 @@ class AutoEqTargetTest {
         assertThrows(JerichoException.Parse::class.java) {
             fitAutoeqTarget(from, to, 5u, custom.copy(maxQ = Float.NaN))
         }
-    }
-
-    @Test
-    fun picksTheConnectedModelOnly() {
-        fun pick(device: String?) = curves.firstOrNull { it.model != null && it.model == DeviceMatcher.autoEqModel(device) }
-            ?.let { "${it.model}: ${it.name}" }
-        assertEquals("MIRAGE: ANC on · Blank EQ", pick("MOONDROP MIRAGE"))
-        assertEquals("Edge: ANC on · Blank EQ", pick("MOONDROP EDGE"))
-        assertEquals("Edge 2: ANC on", pick("MOONDROP EDGE 2"))
-        assertEquals(pick("MOONDROP MIRAGE"), pick("MD-TWS-063 LE"))
-        assertEquals(pick("MOONDROP Golden Ages 2"), pick("梦回2"))
-        assertEquals(null, pick("Garmin Edge"))
-        for (other in listOf(null, "", "MOONDROP EVO 2", "MOONDROP Space Travel")) assertEquals(null, pick(other))
     }
 }

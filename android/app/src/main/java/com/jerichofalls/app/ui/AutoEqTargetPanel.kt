@@ -55,23 +55,17 @@ import com.jerichofalls.core.JerichoException
 import com.jerichofalls.core.TargetLimits
 import com.jerichofalls.core.fitAutoeqTarget
 import java.io.InputStream
-import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** Read bundled curves off the UI thread, expanding delta-coded tenths of a dB. */
+/** Original reference targets. The fitter interpolates the anchors in log frequency. */
 internal fun readCurves(input: InputStream): List<AutoEqCurve> =
-    input.bufferedReader().readLines().filterNot { it.startsWith("#") }.map {
-        val (model, name, data) = it.split('\t')
-        var level = 0
-        val text = data.split(' ').mapIndexed { i, step ->
-            level += step.toInt()
-            "${20 * 500.0.pow(i / 127.0)} ${level / 10.0}"
-        }.joinToString("\n")
-        AutoEqCurve(name, text, model.takeUnless { it == "Target" })
+    input.bufferedReader().readLines().filterNot { it.startsWith("#") || it.isBlank() }.map {
+        val (name, data) = it.split('\t')
+        AutoEqCurve(name, data.replace(';', '\n'))
     }
 
 /** Fits an EQ from a measurement to a target. Nothing reaches the earbuds until [onLoad]. */
@@ -112,9 +106,8 @@ internal fun AutoEqTargetPanel(bandCount: Int, deviceName: String?, onLoad: (Ffi
                 Text("Loading curves…")
                 return@Column
             }
-            val (targets, measurements) = remember(curves) { curves.partition { it.model == null } }
-            val source = CurveMenu(CurveKind.Measurement, store, limits, measurements, model)
-            val target = CurveMenu(CurveKind.Target, store, limits, targets)
+            val source = CurveMenu(CurveKind.Measurement, store, limits, model = model)
+            val target = CurveMenu(CurveKind.Target, store, limits, bundled = curves)
             var result by remember(source, target, bandCount, limits) { mutableStateOf<Result<FfiTargetFit>?>(null) }
             LaunchedEffect(source, target, bandCount, limits) {
                 if (source == null || target == null) return@LaunchedEffect
@@ -126,7 +119,6 @@ internal fun AutoEqTargetPanel(bandCount: Int, deviceName: String?, onLoad: (Ffi
             val fit = result?.getOrNull()
             TextButton(
                 onClick = { advanced = true },
-                enabled = curves.isNotEmpty(),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 val lift = limits.trebleLiftDb?.let { "$it dB" } ?: "Off"
@@ -134,7 +126,8 @@ internal fun AutoEqTargetPanel(bandCount: Int, deviceName: String?, onLoad: (Ffi
             }
             Text(
                 text = when {
-                    source == null -> "Choose your headphones or import a measurement."
+                    source == null -> "Import a measurement with increasing Hz and dB columns, or choose a saved copy."
+                    target == null -> "Choose a target."
                     fit != null -> "Fit error %.1f → %.1f dB. Cuts only. Check volume before switching EQs."
                         .format(fit.beforeDb, fit.afterDb)
                     else -> result?.exceptionOrNull()?.let { (it as? JerichoException.Parse)?.detail ?: "$it" }
@@ -152,7 +145,7 @@ internal fun AutoEqTargetPanel(bandCount: Int, deviceName: String?, onLoad: (Ffi
                 Text("Load $bandCount-Band EQ")
             }
             Text(
-                text = "Measurements by Super* Review (squig.link)",
+                text = "Use Flat and tilt references with compensated data. For raw data, import a target for the same rig.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -236,7 +229,7 @@ private fun CurveMenu(
     kind: CurveKind,
     store: LocalProfileStore,
     limits: TargetLimits,
-    bundled: List<AutoEqCurve>,
+    bundled: List<AutoEqCurve> = emptyList(),
     model: String? = null,
 ): AutoEqCurve? {
     val resolver = LocalContext.current.contentResolver
@@ -309,7 +302,7 @@ private fun CurveMenu(
             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
         ) {
             Column(Modifier.weight(1f)) {
-                Text(kind.name, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(kind.label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(if (busy) "Reading…" else selected?.label ?: "Choose…", color = MaterialTheme.colorScheme.onSurface)
             }
             Icon(Icons.Rounded.ArrowDropDown, contentDescription = null)

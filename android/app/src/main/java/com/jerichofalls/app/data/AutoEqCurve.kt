@@ -4,7 +4,7 @@ import com.jerichofalls.core.TargetLimits
 import com.jerichofalls.core.fitAutoeqTarget
 import java.io.InputStream
 
-internal enum class CurveKind { Measurement, Target }
+internal enum class CurveKind(val label: String) { Measurement("Measurement"), Target("Target") }
 
 /** Plain Hz/dB data, not a provider URI. Imported measurements can optionally be linked by model. */
 internal data class AutoEqCurve(val name: String, val text: String, val model: String? = null) {
