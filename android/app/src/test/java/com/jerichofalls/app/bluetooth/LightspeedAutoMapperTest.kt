@@ -2,21 +2,59 @@ package com.jerichofalls.app.bluetooth
 
 import com.jerichofalls.core.FfiDeviceProfile
 import com.jerichofalls.core.FfiTransport
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.onSubscription
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.IOException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 
 class LightspeedAutoMapperTest {
+
+    private fun runSuspendTest(
+        timeoutSeconds: Long = 10L,
+        block: suspend CoroutineScope.() -> Unit,
+    ) {
+        val executor = Executors.newSingleThreadExecutor()
+        val dispatcher = executor.asCoroutineDispatcher()
+        val scope = CoroutineScope(SupervisorJob() + dispatcher)
+        val latch = CountDownLatch(1)
+        val failure = AtomicReference<Throwable?>(null)
+        val job = scope.launch {
+            try {
+                block()
+            } catch (t: Throwable) {
+                failure.set(t)
+            } finally {
+                latch.countDown()
+            }
+        }
+        try {
+            val completed = latch.await(timeoutSeconds, TimeUnit.SECONDS)
+            if (!completed) {
+                job.cancel()
+                throw AssertionError("Test timed out after ${timeoutSeconds}s")
+            }
+            failure.get()?.let { throw it }
+        } finally {
+            scope.cancel()
+            dispatcher.close()
+            executor.shutdownNow()
+        }
+    }
 
     private class FakeTransport(
         override val kind: FfiTransport = FfiTransport.CLASSIC_RFCOMM,
@@ -75,7 +113,7 @@ class LightspeedAutoMapperTest {
      * BATTERY_SINGLE, BATTERY_LR, BATTERY_LRC remain empty.
      */
     @Test
-    fun lateBasicFeaturesAndFirmwareRepliesRouteBackDuringBatteryLrWindow() = runBlocking {
+    fun lateBasicFeaturesAndFirmwareRepliesRouteBackDuringBatteryLrWindow() = runSuspendTest {
         val probes = listOf(
             LightspeedAutoMapper.ReadOnlyProbe("BASIC_FEATURES", LightspeedAutoMapper.rfcommFrame(0x00, 0x01)),
             LightspeedAutoMapper.ReadOnlyProbe("FIRMWARE", LightspeedAutoMapper.rfcommFrame(0x00, 0x05)),
@@ -118,7 +156,7 @@ class LightspeedAutoMapperTest {
      * during tail drain -> routed to PEQ_0_9 and surfaced in ProbeReport.toMarkdownSection().
      */
     @Test
-    fun tailDrainCapturesLatePeqReplyAndSurfacesBandMapInMarkdown() = runBlocking {
+    fun tailDrainCapturesLatePeqReplyAndSurfacesBandMapInMarkdown() = runSuspendTest {
         val probes = listOf(
             LightspeedAutoMapper.ReadOnlyProbe("PEQ_0_9", LightspeedAutoMapper.rfcommFrame(0x0A, 0x05, byteArrayOf(0x00, 0x09))),
         )
@@ -167,7 +205,7 @@ class LightspeedAutoMapperTest {
      * MutableSharedFlow for probe 0 -> probe 0 reply is never dropped across repeated runs.
      */
     @Test
-    fun onSubscriptionBarrierPreventsColdStartProbe0DropAcrossRepeatedRuns() = runBlocking {
+    fun onSubscriptionBarrierPreventsColdStartProbe0DropAcrossRepeatedRuns() = runSuspendTest {
         val probes = listOf(
             LightspeedAutoMapper.ReadOnlyProbe("BASIC_FEATURES", LightspeedAutoMapper.rfcommFrame(0x00, 0x01)),
         )
@@ -212,7 +250,7 @@ class LightspeedAutoMapperTest {
      * - Over-ear BATTERY_SINGLE reply (1B 01 00 5A) attaches to BATTERY_SINGLE.
      */
     @Test
-    fun duplicateOpcodeBatteryProbesPresenceAndRouting() = runBlocking {
+    fun duplicateOpcodeBatteryProbesPresenceAndRouting() = runSuspendTest {
         val rfcomm = LightspeedAutoMapper.rfcommProbes()
         val ble = LightspeedAutoMapper.probesFor(FfiDeviceProfile.GOLDEN_AGES2)
 
@@ -297,7 +335,7 @@ class LightspeedAutoMapperTest {
      * wait for its real reply.
      */
     @Test
-    fun unmatchedUnsolicitedAndMalformedFramesArePreservedWithoutShortCircuiting() = runBlocking {
+    fun unmatchedUnsolicitedAndMalformedFramesArePreservedWithoutShortCircuiting() = runSuspendTest {
         val probes = listOf(
             LightspeedAutoMapper.ReadOnlyProbe("BASIC_FEATURES", LightspeedAutoMapper.rfcommFrame(0x00, 0x01)),
         )
@@ -348,7 +386,7 @@ class LightspeedAutoMapperTest {
      * and BLE 4-byte frames.
      */
     @Test
-    fun bleGaiaV3AndErrorPduCorrelateAndAllEnvelopesParse() = runBlocking {
+    fun bleGaiaV3AndErrorPduCorrelateAndAllEnvelopesParse() = runSuspendTest {
         val bleFwReply = byteArrayOf(0x00, 0x1D, 0x01, 0x05, 0x31, 0x2E, 0x32)
         val bleBatteryError = byteArrayOf(0x00, 0x1D, 0x1B, 0x81.toByte(), 0x02)
         // RFCOMM 9-byte GAIA V4 (unchecksummed, type=00): FF 04 00 <seq=02> <lenH=00> <lenL=02> 1D 01 05 <2B>
@@ -357,31 +395,27 @@ class LightspeedAutoMapperTest {
         )
         val notif = LightspeedAutoMapper.rfcommFrame(0x0A, 0x81, byteArrayOf(0x3F))
 
-        val parsedBleFw = LightspeedAutoMapper.parseGaiaOpcode(bleFwReply)
-        assertNotNull(parsedBleFw)
-        assertEquals(0, parsedBleFw!!.featureId)
+        val parsedBleFw = requireNotNull(LightspeedAutoMapper.parseGaiaOpcode(bleFwReply))
+        assertEquals(0, parsedBleFw.featureId)
         assertEquals(2, parsedBleFw.pduType)
         assertEquals(5, parsedBleFw.commandId)
         assertTrue(parsedBleFw.isReplyOrError)
 
-        val parsedBleErr = LightspeedAutoMapper.parseGaiaOpcode(bleBatteryError)
-        assertNotNull(parsedBleErr)
-        assertEquals(0x0D, parsedBleErr!!.featureId)
+        val parsedBleErr = requireNotNull(LightspeedAutoMapper.parseGaiaOpcode(bleBatteryError))
+        assertEquals(0x0D, parsedBleErr.featureId)
         assertEquals(3, parsedBleErr.pduType)
         assertEquals(1, parsedBleErr.commandId)
         assertTrue(parsedBleErr.isReplyOrError)
 
-        val parsedV4 = LightspeedAutoMapper.parseGaiaFrame(rfcommV4FwReply)
-        assertNotNull(parsedV4)
-        assertEquals(0, parsedV4!!.opcode.featureId)
+        val parsedV4 = requireNotNull(LightspeedAutoMapper.parseGaiaFrame(rfcommV4FwReply))
+        assertEquals(0, parsedV4.opcode.featureId)
         assertEquals(2, parsedV4.opcode.pduType)
         assertEquals(5, parsedV4.opcode.commandId)
         assertEquals(9, parsedV4.payloadOffset)
         assertEquals(2, parsedV4.payloadLength)
 
-        val parsedNotif = LightspeedAutoMapper.parseGaiaOpcode(notif)
-        assertNotNull(parsedNotif)
-        assertEquals(1, parsedNotif!!.pduType)
+        val parsedNotif = requireNotNull(LightspeedAutoMapper.parseGaiaOpcode(notif))
+        assertEquals(1, parsedNotif.pduType)
         assertFalse(parsedNotif.isReplyOrError)
 
         assertNull(LightspeedAutoMapper.parseGaiaOpcode(byteArrayOf(0xDE.toByte(), 0xAD.toByte(), 0xBE.toByte(), 0xEF.toByte())))
@@ -420,7 +454,7 @@ class LightspeedAutoMapperTest {
      *   tail drain timeouts.
      */
     @Test
-    fun sendFailureDoesNotRouteToUnsentProbeAndAllFailedSweepFailsFast() = runBlocking {
+    fun sendFailureDoesNotRouteToUnsentProbeAndAllFailedSweepFailsFast() = runSuspendTest {
         val probes = listOf(
             LightspeedAutoMapper.ReadOnlyProbe("BATTERY_SINGLE", LightspeedAutoMapper.rfcommFrame(0x1A, 0x01, byteArrayOf(0x00))),
             LightspeedAutoMapper.ReadOnlyProbe("BATTERY_LR", LightspeedAutoMapper.rfcommFrame(0x1A, 0x01, byteArrayOf(0x01, 0x02))),
@@ -482,7 +516,7 @@ class LightspeedAutoMapperTest {
      * - Edge/EVO2 identical-header (00 04) in-window replies route cleanly to each of the 3 probes.
      */
     @Test
-    fun duplicateOpcodePeqShiftedLateRepliesAndIdenticalHeaderReplies() = runBlocking {
+    fun duplicateOpcodePeqShiftedLateRepliesAndIdenticalHeaderReplies() = runSuspendTest {
         val peqAndAncProbes = listOf(
             LightspeedAutoMapper.ReadOnlyProbe("PEQ_0_4", LightspeedAutoMapper.rfcommFrame(0x0A, 0x05, byteArrayOf(0x00, 0x04))),
             LightspeedAutoMapper.ReadOnlyProbe("PEQ_5_9", LightspeedAutoMapper.rfcommFrame(0x0A, 0x05, byteArrayOf(0x05, 0x09))),
@@ -551,7 +585,7 @@ class LightspeedAutoMapperTest {
      *   during ANC_V1 never swap, and BATTERY_SINGLE stays empty.
      */
     @Test
-    fun overEarLateBatterySingleAndSlowTwsBatteryRepliesDuringAnc() = runBlocking {
+    fun overEarLateBatterySingleAndSlowTwsBatteryRepliesDuringAnc() = runSuspendTest {
         val batteryProbes = listOf(
             LightspeedAutoMapper.ReadOnlyProbe("BATTERY_SINGLE", LightspeedAutoMapper.rfcommFrame(0x1A, 0x01, byteArrayOf(0x00))),
             LightspeedAutoMapper.ReadOnlyProbe("BATTERY_LR", LightspeedAutoMapper.rfcommFrame(0x1A, 0x01, byteArrayOf(0x01, 0x02))),
@@ -616,7 +650,7 @@ class LightspeedAutoMapperTest {
      *   (size 39) decodes to GaiaOpcode(0, 2, 1) with payloadOffset=9 and payloadLength=29.
      */
     @Test
-    fun malformedLengthMismatchedRfcommFrameReturnsNullAndChecksummedV4Parses() = runBlocking {
+    fun malformedLengthMismatchedRfcommFrameReturnsNullAndChecksummedV4Parses() = runSuspendTest {
         val malformedFrame = byteArrayOf(
             0xFF.toByte(), 0x04, 0x00, 0x50, 0x00, 0x1D, 0x01, 0x01,
         )
@@ -636,9 +670,8 @@ class LightspeedAutoMapperTest {
             for (i in 9 until 38) this[i] = (i - 9).toByte()
             this[38] = 0x5A // checksum byte
         }
-        val parsedV4 = LightspeedAutoMapper.parseGaiaFrame(checksummedV4)
-        assertNotNull(parsedV4)
-        assertEquals(LightspeedAutoMapper.GaiaOpcode(0, 2, 1), parsedV4!!.opcode)
+        val parsedV4 = requireNotNull(LightspeedAutoMapper.parseGaiaFrame(checksummedV4))
+        assertEquals(LightspeedAutoMapper.GaiaOpcode(0, 2, 1), parsedV4.opcode)
         assertEquals(9, parsedV4.payloadOffset)
         assertEquals(29, parsedV4.payloadLength)
         assertEquals(
@@ -681,7 +714,7 @@ class LightspeedAutoMapperTest {
      * in exchanges[0].rxHexFrames and does not falsely mark probe 0 matched.
      */
     @Test
-    fun preSweepUnsolicitedFramePreservedWithoutMarkingProbe0Matched() = runBlocking {
+    fun preSweepUnsolicitedFramePreservedWithoutMarkingProbe0Matched() = runSuspendTest {
         val probes = listOf(
             LightspeedAutoMapper.ReadOnlyProbe("BASIC_FEATURES", LightspeedAutoMapper.rfcommFrame(0x00, 0x01)),
         )
@@ -727,7 +760,7 @@ class LightspeedAutoMapperTest {
      * reply across repeated runs.
      */
     @Test
-    fun zeroTimeoutStillCapturesSynchronousProbe0ReplyAcrossRepeatedRuns() = runBlocking {
+    fun zeroTimeoutStillCapturesSynchronousProbe0ReplyAcrossRepeatedRuns() = runSuspendTest {
         val probes = listOf(
             LightspeedAutoMapper.ReadOnlyProbe("BASIC_FEATURES", LightspeedAutoMapper.rfcommFrame(0x00, 0x01)),
         )
@@ -756,5 +789,457 @@ class LightspeedAutoMapperTest {
                 exchanges[0].rxHexFrames,
             )
         }
+    }
+
+    /**
+     * Test 13 (RFCOMM & BLE probe parity + new live-verified probes):
+     * - Both RFCOMM and BLE probe sets expose identical labels in identical order (18 probes).
+     * - AUX_1C is renamed to PROMPT_TONES (`1C 01`) and ACTIVE_EQ_BANK (`0A 02`) is present
+     *   in both paths, along with ANC_CYCLE (`10 29`) and MP_POLICY (`28 03`) on BLE.
+     * - End-to-end sweeps correlate PROMPT_TONES, ACTIVE_EQ_BANK, ANC_CYCLE, MP_POLICY, and
+     *   PEQ_0_4 without opcode cross-talk on both RFCOMM and BLE.
+     */
+    @Test
+    fun rfcommAndBleProbesHaveParityAndCorrelateNewProbes() = runSuspendTest {
+        val rfcomm = LightspeedAutoMapper.rfcommProbes()
+        val ble = LightspeedAutoMapper.probesFor(FfiDeviceProfile.GOLDEN_AGES2)
+
+        assertEquals(rfcomm.map { it.label }, ble.map { it.label })
+        assertEquals(18, rfcomm.size)
+        assertFalse("AUX_1C must be renamed to PROMPT_TONES", rfcomm.any { it.label == "AUX_1C" })
+        assertFalse("AUX_1C must not exist in BLE probes", ble.any { it.label == "AUX_1C" })
+
+        val rfByLabel = rfcomm.associateBy { it.label }
+        val bleByLabel = ble.associateBy { it.label }
+
+        assertEquals("FF 04 00 00 00 1D 10 29", rfByLabel.getValue("ANC_CYCLE").payload.toHex())
+        assertEquals("FF 04 00 00 00 1D 28 03", rfByLabel.getValue("MP_POLICY").payload.toHex())
+        assertEquals("FF 04 00 00 00 1D 1C 01", rfByLabel.getValue("PROMPT_TONES").payload.toHex())
+        assertEquals("FF 04 00 00 00 1D 0A 02", rfByLabel.getValue("ACTIVE_EQ_BANK").payload.toHex())
+
+        assertEquals("00 1D 10 29", bleByLabel.getValue("ANC_CYCLE").payload.toHex())
+        assertEquals("00 1D 28 03", bleByLabel.getValue("MP_POLICY").payload.toHex())
+        assertEquals("00 1D 1C 01", bleByLabel.getValue("PROMPT_TONES").payload.toHex())
+        assertEquals("00 1D 0A 02", bleByLabel.getValue("ACTIVE_EQ_BANK").payload.toHex())
+
+        // RFCOMM sweep: ACTIVE_EQ_BANK (0B 02 3F) never collides with PEQ_0_4 (0B 05 ...).
+        val rfSubset = listOf("ANC_CYCLE", "MP_POLICY", "PROMPT_TONES", "ACTIVE_EQ_BANK", "PEQ_0_4")
+            .map { rfByLabel.getValue(it) }
+        val rfCycleReply = LightspeedAutoMapper.rfcommFrame(0x11, 0x29, byteArrayOf(0x01, 0x01, 0x01, 0x01, 0x00))
+        val rfPolicyReply = LightspeedAutoMapper.rfcommFrame(0x29, 0x03, byteArrayOf(0x04))
+        val rfPromptReply = LightspeedAutoMapper.rfcommFrame(0x1D, 0x01, byteArrayOf(0x01, 0x32, 0x00))
+        val rfEqBankReply = LightspeedAutoMapper.rfcommFrame(0x0B, 0x02, byteArrayOf(0x3F))
+        val rfPeqReply = peqReplyFrame(0x00, 0x04, bandCount = 5)
+
+        val rfTransport = fakeTransport { index, _, events ->
+            val reply = when (index) {
+                0 -> rfCycleReply
+                1 -> rfPolicyReply
+                2 -> rfPromptReply
+                3 -> rfEqBankReply
+                else -> rfPeqReply
+            }
+            assertTrue(events.tryEmit(frameEvent(reply)))
+        }
+        val rfResult = LightspeedAutoMapper.runProbeSweep(
+            transport = rfTransport,
+            probes = rfSubset,
+            firstProbeTimeoutMs = 30L,
+            probeTimeoutMs = 30L,
+            postMatchSettleMs = 0L,
+            tailDrainMs = 0L,
+        ).associateBy { it.label }
+
+        assertEquals(listOf(rfCycleReply.toHex()), rfResult.getValue("ANC_CYCLE").rxHexFrames)
+        assertEquals(listOf(rfPolicyReply.toHex()), rfResult.getValue("MP_POLICY").rxHexFrames)
+        assertEquals(listOf(rfPromptReply.toHex()), rfResult.getValue("PROMPT_TONES").rxHexFrames)
+        assertEquals(listOf(rfEqBankReply.toHex()), rfResult.getValue("ACTIVE_EQ_BANK").rxHexFrames)
+        assertEquals(listOf(rfPeqReply.toHex()), rfResult.getValue("PEQ_0_4").rxHexFrames)
+
+        // BLE GAIA sweep parity check.
+        val bleSubset = listOf("ANC_CYCLE", "MP_POLICY", "PROMPT_TONES", "ACTIVE_EQ_BANK")
+            .map { bleByLabel.getValue(it) }
+        val bleCycleReply = LightspeedAutoMapper.gaiaBleFrame(0x11, 0x29, byteArrayOf(0x01, 0x01, 0x00, 0x01, 0x00))
+        val blePolicyReply = LightspeedAutoMapper.gaiaBleFrame(0x29, 0x03, byteArrayOf(0x01))
+        val blePromptReply = LightspeedAutoMapper.gaiaBleFrame(0x1D, 0x01, byteArrayOf(0x00, 0x00, 0x00))
+        val bleEqBankReply = LightspeedAutoMapper.gaiaBleFrame(0x0B, 0x02, byteArrayOf(0x02))
+
+        val bleTransport = fakeTransport(kind = FfiTransport.BLE_GATT) { index, _, events ->
+            val reply = when (index) {
+                0 -> bleCycleReply
+                1 -> blePolicyReply
+                2 -> blePromptReply
+                else -> bleEqBankReply
+            }
+            assertTrue(events.tryEmit(frameEvent(reply, FfiTransport.BLE_GATT)))
+        }
+        val bleResult = LightspeedAutoMapper.runProbeSweep(
+            transport = bleTransport,
+            probes = bleSubset,
+            firstProbeTimeoutMs = 30L,
+            probeTimeoutMs = 30L,
+            postMatchSettleMs = 0L,
+            tailDrainMs = 0L,
+        ).associateBy { it.label }
+
+        assertEquals(listOf(bleCycleReply.toHex()), bleResult.getValue("ANC_CYCLE").rxHexFrames)
+        assertEquals(listOf(blePolicyReply.toHex()), bleResult.getValue("MP_POLICY").rxHexFrames)
+        assertEquals(listOf(blePromptReply.toHex()), bleResult.getValue("PROMPT_TONES").rxHexFrames)
+        assertEquals(listOf(bleEqBankReply.toHex()), bleResult.getValue("ACTIVE_EQ_BANK").rxHexFrames)
+    }
+
+    /**
+     * Test 14 (Fail-closed safety & privacy gate):
+     * Verifies ZERO write opcodes and ZERO `28 05` PII opcodes exist in either probe table,
+     * and every single probe is a read-only GAIA command (`pduType == 0`) on the strict allowlist.
+     */
+    @Test
+    fun probeTablesContainZeroWriteOpcodesAndZeroPiiOpcodes() {
+        val forbiddenWriteAndPiiPairs = setOf(
+            0x00 to 0x07, // push notification subscribe (mutates session state)
+            0x04 to 0x02, // ANC V1 write
+            0x0A to 0x03, // EQ bank select / custom slot activate write
+            0x0A to 0x04, // EQ write
+            0x0A to 0x06, // PEQ curve write
+            0x10 to 0x04, // ANC mode write
+            0x10 to 0x2A, // ANC cycle write
+            0x1C to 0x02, // Prompt tones write
+            0x1E to 0x02, // Gain write
+            0x26 to 0x02, // LED write
+            0x28 to 0x02, // Multipoint enable write
+            0x28 to 0x04, // Multipoint policy write
+            0x28 to 0x05, // Multipoint host list (PII: raw Bluetooth MAC & phone name!)
+            0x40 to 0x04, // ANC V2 write
+        )
+        val allowedReadOnlyPairs = setOf(
+            0x00 to 0x01,
+            0x00 to 0x05,
+            0x04 to 0x01,
+            0x0A to 0x02,
+            0x0A to 0x05,
+            0x10 to 0x03,
+            0x10 to 0x29,
+            0x1A to 0x01,
+            0x1C to 0x01,
+            0x1E to 0x01,
+            0x26 to 0x01,
+            0x28 to 0x01,
+            0x28 to 0x03,
+            0x40 to 0x03,
+        )
+
+        val tables = listOf(
+            "RFCOMM" to LightspeedAutoMapper.rfcommProbes(),
+            "BLE_GAIA" to LightspeedAutoMapper.probesFor(FfiDeviceProfile.GOLDEN_AGES2),
+            "SPACE_TRAVEL2" to LightspeedAutoMapper.probesFor(FfiDeviceProfile.SPACE_TRAVEL2),
+        )
+
+        for ((tableName, probes) in tables) {
+            for (probe in probes) {
+                val parsed = requireNotNull(LightspeedAutoMapper.parseGaiaFrame(probe.payload)) {
+                    "$tableName probe ${probe.label} must parse as a valid GAIA frame"
+                }
+                assertEquals(
+                    "$tableName probe ${probe.label} must be a GAIA Command (pduType=0)",
+                    0,
+                    parsed.opcode.pduType,
+                )
+                val cmdOffset = parsed.payloadOffset - 2
+                val pair = (probe.payload[cmdOffset].toInt() and 0xFF) to
+                    (probe.payload[cmdOffset + 1].toInt() and 0xFF)
+                assertFalse(
+                    "$tableName probe ${probe.label} uses forbidden write/PII opcode $pair",
+                    pair in forbiddenWriteAndPiiPairs,
+                )
+                assertTrue(
+                    "$tableName probe ${probe.label} opcode $pair is not in the read-only allowlist",
+                    pair in allowedReadOnlyPairs,
+                )
+            }
+        }
+    }
+
+    /**
+     * Test 15 (Multi-chipset BLE & SDP UUID classification + Classic SPP fallback):
+     * Covers all 8 official Moondrop vendor/transport UUID families, generic UUID rejection,
+     * BLE vendor matching, Classic SPP / Qualcomm GAIA RFCOMM fallback gating, and Markdown formatting.
+     */
+    @Test
+    fun multiChipsetUuidClassificationAndFallbackDetection() {
+        val expectedFamilies = listOf(
+            "00001101-0000-1000-8000-00805F9B34FB" to "Classic-SPP",
+            "00001107-d102-11e1-9b23-00025b00a5a5" to "Qualcomm-GAIA-RFCOMM",
+            "00001100-d102-11e1-9b23-00025b00a5a5" to "Qualcomm-GAIA-BLE",
+            "9eca0000-7f3a-4f32-9a38-a91b2c6e0100" to "Bluetrum-9ECA",
+            "8AF0B4D0-1234-5678-9ABC-DEF012345678" to "Bluetrum-8AF0",
+            "5052494D-2DAB-0141-6972-6F6861424C45" to "Airoha-BLE",
+            "0000AE00-0000-1000-8000-00805F9B34FB" to "JieLi-BLE",
+            "49535343-FE7D-4AE5-8FA9-9FAFD205E455" to "ISSC-BLE",
+        )
+        for ((uuid, expectedFamily) in expectedFamilies) {
+            assertEquals(
+                "Unexpected chipset family for $uuid",
+                expectedFamily,
+                LightspeedAutoMapper.classifyUuidChipsetFamily("  $uuid  "),
+            )
+            assertEquals(
+                "`$uuid` (`$expectedFamily`)",
+                LightspeedAutoMapper.formatUuidWithChipsetFamily(uuid),
+            )
+        }
+
+        // Standard non-vendor UUIDs and GAIA BLE characteristic UUIDs must not misclassify.
+        val genericUuids = listOf(
+            "",
+            "   ",
+            "0000110B-0000-1000-8000-00805F9B34FB", // A2DP Sink
+            "0000111E-0000-1000-8000-00805F9B34FB", // HFP
+            "0000180F-0000-1000-8000-00805F9B34FB", // Generic Battery Service
+            "00001101-D102-11E1-9B23-00025B00A5A5", // GAIA BLE Command char (must not match Classic SPP)
+        )
+        for (uuid in genericUuids) {
+            assertNull("Generic UUID $uuid must return null", LightspeedAutoMapper.classifyUuidChipsetFamily(uuid))
+            assertFalse(LightspeedAutoMapper.isVendorBleUuid(uuid))
+        }
+
+        // Classic-SPP is excluded from passive BLE vendor matching, while all 7 vendor families match.
+        assertFalse(LightspeedAutoMapper.isVendorBleUuid("00001101-0000-1000-8000-00805F9B34FB"))
+        for ((uuid, _) in expectedFamilies.drop(1)) {
+            assertTrue("Vendor BLE UUID $uuid must match passive scan", LightspeedAutoMapper.isVendorBleUuid(uuid))
+        }
+
+        // Classic SPP fallback triggers on Classic-SPP or Qualcomm-GAIA-RFCOMM SDP UUIDs.
+        assertTrue(LightspeedAutoMapper.supportsClassicSppFallback(listOf("00001101-0000-1000-8000-00805f9b34fb")))
+        assertTrue(LightspeedAutoMapper.supportsClassicSppFallback(listOf("00001107-d102-11e1-9b23-00025b00a5a5")))
+        assertFalse(LightspeedAutoMapper.supportsClassicSppFallback(listOf("0000110B-0000-1000-8000-00805F9B34FB")))
+        assertFalse(LightspeedAutoMapper.supportsClassicSppFallback(emptyList()))
+
+        // Deduplicated chipset family summary across BLE + SDP.
+        val families = LightspeedAutoMapper.detectChipsetFamilies(
+            bleUuids = listOf(
+                "8AF0B4D0-0001-1000-8000-00805F9B34FB",
+                "8AF0B4D0-0002-1000-8000-00805F9B34FB",
+                "5052494D-2DAB-0141-6972-6F6861424C45",
+            ),
+            sdpUuids = listOf(
+                "00001101-0000-1000-8000-00805F9B34FB",
+                "0000110B-0000-1000-8000-00805F9B34FB",
+            ),
+        )
+        assertEquals(listOf("Bluetrum-8AF0", "Airoha-BLE", "Classic-SPP"), families)
+    }
+
+    /**
+     * Test 16 (Human-readable Decoded Capabilities Markdown summary on real captured
+     * Space Travel 2 `fw 1.6.0` frames + BLE/bitmap variants):
+     */
+    @Test
+    fun decodedCapabilitiesMarkdownRendersLiveSpaceTravel2Fw160Frames() {
+        val exchanges = listOf(
+            LightspeedAutoMapper.ProbeExchange(
+                label = "BASIC_FEATURES",
+                txHex = "FF 04 00 00 00 1D 00 01",
+                rxHexFrames = listOf(
+                    "FF 04 00 15 00 1D 01 01 00 00 02 05 01 08 01 0D 01 0E 01 0F 01 13 01 14 01 20 01 16 01",
+                ),
+            ),
+            LightspeedAutoMapper.ProbeExchange(
+                label = "FIRMWARE",
+                txHex = "FF 04 00 00 00 1D 00 05",
+                rxHexFrames = listOf("FF 04 00 05 00 1D 01 05 31 2E 36 2E 30"),
+            ),
+            LightspeedAutoMapper.ProbeExchange(
+                label = "ANC_AC",
+                txHex = "FF 04 00 00 00 1D 10 03",
+                rxHexFrames = listOf("FF 04 00 04 00 1D 11 03 01 01 00 00"),
+            ),
+            LightspeedAutoMapper.ProbeExchange(
+                label = "ANC_CYCLE",
+                txHex = "FF 04 00 00 00 1D 10 29",
+                rxHexFrames = listOf("FF 04 00 05 00 1D 11 29 01 01 00 01 00"),
+            ),
+            LightspeedAutoMapper.ProbeExchange(
+                label = "GAIN",
+                txHex = "FF 04 00 00 00 1D 1E 01",
+                rxHexFrames = listOf("FF 04 00 01 00 1D 1F 01 01"),
+            ),
+            LightspeedAutoMapper.ProbeExchange(
+                label = "PROMPT_TONES",
+                txHex = "FF 04 00 00 00 1D 1C 01",
+                rxHexFrames = listOf("FF 04 00 03 00 1D 1D 01 01 32 00"),
+            ),
+            LightspeedAutoMapper.ProbeExchange(
+                label = "MULTIPOINT",
+                txHex = "FF 04 00 00 00 1D 28 01",
+                rxHexFrames = listOf("FF 04 00 01 00 1D 29 01 01"),
+            ),
+            LightspeedAutoMapper.ProbeExchange(
+                label = "ACTIVE_EQ_BANK",
+                txHex = "FF 04 00 00 00 1D 0A 02",
+                rxHexFrames = listOf("FF 04 00 01 00 1D 0B 02 3F"),
+            ),
+            LightspeedAutoMapper.ProbeExchange(
+                label = "PEQ_0_4",
+                txHex = "FF 04 00 02 00 1D 0A 05 00 04",
+                rxHexFrames = listOf(peqReplyFrame(0x00, 0x04, bandCount = 5).toHex()),
+            ),
+        )
+
+        val report = LightspeedAutoMapper.ProbeReport(
+            profile = FfiDeviceProfile.SPACE_TRAVEL2_RFCOMM,
+            transportName = FfiTransport.CLASSIC_RFCOMM.name,
+            transportDiagnostics = "CLASSIC_RFCOMM (open=true, mode=secure-spp, requestedChannel=1)",
+            bleAdvertisedUuids = listOf(
+                "8AF0B4D0-1234-5678-9ABC-DEF012345678",
+                "00001100-D102-11E1-9B23-00025B00A5A5",
+            ),
+            exchanges = exchanges,
+            discoveredSdpUuids = listOf(
+                "00001101-0000-1000-8000-00805F9B34FB",
+                "0000110B-0000-1000-8000-00805F9B34FB",
+            ),
+        )
+
+        val markdown = report.toMarkdownSection()
+        assertTrue(markdown.contains("### BLE Service UUIDs"))
+        assertTrue(markdown.contains("- `8AF0B4D0-1234-5678-9ABC-DEF012345678` (`Bluetrum-8AF0`)"))
+        assertTrue(markdown.contains("- `00001100-D102-11E1-9B23-00025B00A5A5` (`Qualcomm-GAIA-BLE`)"))
+        assertTrue(markdown.contains("### Decoded Capabilities (read-only)"))
+        assertTrue(markdown.contains("- Chipset Families: Bluetrum-8AF0, Qualcomm-GAIA-BLE, Classic-SPP"))
+        assertTrue(markdown.contains("- Firmware: 1.6.0"))
+        assertTrue(
+            markdown.contains(
+                "- Basic Features: 0x00=Basic, 0x05=PEQ, 0x08=ANC, 0x0D=Battery, " +
+                    "0x0E=PromptTones, 0x0F=Gain, 0x13=LED, 0x14=Multipoint, 0x20=ANC_V2, 0x16",
+            ),
+        )
+        assertTrue(markdown.contains("- ANC Mode: ANC On"))
+        assertTrue(markdown.contains("- ANC Cycle: [ANC ON=On, ANC OFF=Off, Transparency=On]"))
+        assertTrue(markdown.contains("- Gain: Medium"))
+        assertTrue(markdown.contains("- Prompt Tones: On (level 50)"))
+        assertTrue(markdown.contains("- Multipoint: On"))
+        assertTrue(markdown.contains("- Active EQ Bank: 0x3F (Custom PEQ)"))
+        assertTrue(markdown.contains("### PEQ Band Map (read-only)"))
+        assertTrue(markdown.contains("### Lightspeed Probe (TX -> RX)"))
+
+        // Verify remaining decoded enum branches (BLE 4-byte + RFCOMM 8-byte + 32-bit bitmap).
+        assertEquals("Off", LightspeedAutoMapper.decodeAncAcReply("00 1D 11 03 00 01 00 00"))
+        assertEquals("Transparency", LightspeedAutoMapper.decodeAncAcReply("00 1D 11 03 02"))
+        assertEquals("Wind Reduction", LightspeedAutoMapper.decodeAncAcReply("FF 04 00 04 00 1D 11 03 03 01 00 00"))
+        assertEquals(
+            "Disabled [ANC ON=Off, ANC OFF=On, Transparency=Off]",
+            LightspeedAutoMapper.decodeAncCycleReply("00 1D 11 29 00 00 01 00 00"),
+        )
+        assertEquals("High", LightspeedAutoMapper.decodeGainReply("00 1D 1F 01 00"))
+        assertEquals("Low", LightspeedAutoMapper.decodeGainReply("00 1D 1F 01 02"))
+        assertEquals("Off (level 0)", LightspeedAutoMapper.decodePromptTonesReply("00 1D 1D 01 00 00 00"))
+        assertEquals("Off", LightspeedAutoMapper.decodeMultipointReply("00 1D 29 01 00"))
+        assertEquals("Preset bank 0x02", LightspeedAutoMapper.decodeActiveEqBankReply("00 1D 0B 02 02"))
+
+        // 32-bit bitmap BASIC_FEATURES (bits 5=PEQ, 8=ANC, 13=Battery => 0x00002120).
+        assertEquals(
+            listOf("0x05=PEQ", "0x08=ANC", "0x0D=Battery"),
+            LightspeedAutoMapper.decodeBasicFeaturesReply("00 1D 01 01 00 00 21 20"),
+        )
+    }
+
+    /**
+     * Test 17 (Fail-closed capability decoding on error PDUs & malformed frames):
+     * Error PDUs (`pduType = 3`), unsolicited notifications (`pduType = 1`), wrong payload lengths,
+     * out-of-range wire enums, and invalid hex never throw and never emit bogus decoded lines.
+     */
+    @Test
+    fun capabilityDecodersIgnoreErrorPdusAndMalformedFramesWithoutThrowing() {
+        val errorAndMalformedExchanges = listOf(
+            LightspeedAutoMapper.ProbeExchange(
+                label = "FIRMWARE",
+                txHex = "00 1D 00 05",
+                rxHexFrames = listOf(
+                    "00 1D 01 85 02", // Error PDU
+                    "00 1D 01 05 00 00", // NUL-only firmware
+                    "00 1D 01 05 FF FE", // Non-ASCII bytes
+                ),
+            ),
+            LightspeedAutoMapper.ProbeExchange(
+                label = "BASIC_FEATURES",
+                txHex = "00 1D 00 01",
+                rxHexFrames = listOf(
+                    "00 1D 01 81 02", // Error PDU
+                    "00 1D 01 01 00 05", // Even length not a multiple of 4
+                ),
+            ),
+            LightspeedAutoMapper.ProbeExchange(
+                label = "ANC_AC",
+                txHex = "00 1D 10 03",
+                rxHexFrames = listOf(
+                    "00 1D 11 83 02", // Error PDU
+                    "00 1D 11 03 01 02", // Invalid 2-byte length
+                    "00 1D 11 03 09 01 00 00", // Unknown mode byte
+                ),
+            ),
+            LightspeedAutoMapper.ProbeExchange(
+                label = "ANC_CYCLE",
+                txHex = "00 1D 10 29",
+                rxHexFrames = listOf(
+                    "00 1D 11 A9 02", // Error PDU (cmd=0x29, pduType=3 => 0x80 | 0x29 = 0xA9)
+                    "00 1D 11 29 01 01", // Truncated
+                    "00 1D 11 29 01 02 01 01 00", // Non-boolean byte
+                ),
+            ),
+            LightspeedAutoMapper.ProbeExchange(
+                label = "GAIN",
+                txHex = "00 1D 1E 01",
+                rxHexFrames = listOf(
+                    "00 1D 1F 81 02", // Error PDU
+                    "00 1D 1F 01 03", // Out-of-range gain
+                    "00 1D 1F 01 00 01", // Oversized
+                ),
+            ),
+            LightspeedAutoMapper.ProbeExchange(
+                label = "PROMPT_TONES",
+                txHex = "00 1D 1C 01",
+                rxHexFrames = listOf(
+                    "00 1D 1D 81 02", // Error PDU
+                    "00 1D 1D 01 01 32", // Truncated (2 bytes instead of 3)
+                    "00 1D 1D 01 02 32 00", // Non-boolean enabled byte
+                ),
+            ),
+            LightspeedAutoMapper.ProbeExchange(
+                label = "MULTIPOINT",
+                txHex = "00 1D 28 01",
+                rxHexFrames = listOf(
+                    "00 1D 29 81 02", // Error PDU
+                    "00 1D 29 01 05", // Non-boolean
+                ),
+            ),
+            LightspeedAutoMapper.ProbeExchange(
+                label = "ACTIVE_EQ_BANK",
+                txHex = "00 1D 0A 02",
+                rxHexFrames = listOf(
+                    "00 1D 0B 82 02", // Error PDU
+                    "00 1D 0A 82 3F", // Unsolicited notification (pduType = 1), not a response
+                    "00 1D 0B 02 3F 00", // Wrong length
+                    "NOT VALID HEX",
+                    "",
+                ),
+            ),
+        )
+
+        val report = LightspeedAutoMapper.ProbeReport(
+            profile = FfiDeviceProfile.GOLDEN_AGES2,
+            transportName = FfiTransport.BLE_GATT.name,
+            transportDiagnostics = "BLE_GATT (open=true)",
+            bleAdvertisedUuids = emptyList(),
+            exchanges = errorAndMalformedExchanges,
+            discoveredSdpUuids = emptyList(),
+        )
+
+        val markdown = report.toMarkdownSection()
+        assertFalse(
+            "Malformed & error-only replies must not produce a Decoded Capabilities section",
+            markdown.contains("### Decoded Capabilities (read-only)"),
+        )
+        assertTrue(markdown.contains("### Lightspeed Probe (TX -> RX)"))
+        assertTrue(markdown.contains("ACTIVE_EQ_BANK RX: NOT VALID HEX"))
     }
 }

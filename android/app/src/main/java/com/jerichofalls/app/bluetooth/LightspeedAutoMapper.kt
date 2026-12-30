@@ -41,6 +41,7 @@ object LightspeedAutoMapper {
         val transportDiagnostics: String,
         val bleAdvertisedUuids: List<String>,
         val exchanges: List<ProbeExchange>,
+        val discoveredSdpUuids: List<String> = emptyList(),
     ) {
         fun toMarkdownSection(): String = buildString {
             appendLine("### Transport Diagnostics")
@@ -48,10 +49,20 @@ object LightspeedAutoMapper {
             appendLine()
             if (bleAdvertisedUuids.isNotEmpty()) {
                 appendLine("### BLE Service UUIDs")
-                bleAdvertisedUuids.forEach { appendLine("- `$it`") }
+                bleAdvertisedUuids.forEach { appendLine("- ${formatUuidWithChipsetFamily(it)}") }
                 appendLine()
             }
-            // Decoded PEQ shape first: a 39-byte block is 5 bands, a 74-byte block
+            val capabilityLines = decodeCapabilitySummaryLines(
+                exchanges = exchanges,
+                bleAdvertisedUuids = bleAdvertisedUuids,
+                discoveredSdpUuids = discoveredSdpUuids,
+            )
+            if (capabilityLines.isNotEmpty()) {
+                appendLine("### Decoded Capabilities (read-only)")
+                capabilityLines.forEach { appendLine("- $it") }
+                appendLine()
+            }
+            // Decoded PEQ shape: a 39-byte block is 5 bands, a 74-byte block
             // is 10. This is the only reliable way to learn the hardware band
             // count without trusting what we ourselves wrote.
             val peqLines = exchanges
@@ -208,46 +219,117 @@ object LightspeedAutoMapper {
         return out
     }
 
-    private const val CLASSIC_SPP_UUID = "00001101-0000-1000-8000-00805F9B34FB"
+    internal const val CLASSIC_SPP_UUID = "00001101-0000-1000-8000-00805F9B34FB"
+    internal const val QUALCOMM_GAIA_RFCOMM_UUID = "00001107-D102-11E1-9B23-00025B00A5A5"
+    internal const val QUALCOMM_GAIA_BLE_UUID = "00001100-D102-11E1-9B23-00025B00A5A5"
 
-    internal fun rfcommProbes(): List<ReadOnlyProbe> = listOf(
-        ReadOnlyProbe("BASIC_FEATURES", rfcommFrame(0x00, 0x01)),
-        ReadOnlyProbe("FIRMWARE", rfcommFrame(0x00, 0x05)),
-        ReadOnlyProbe("BATTERY_SINGLE", rfcommFrame(0x1A, 0x01, byteArrayOf(0x00))),
-        ReadOnlyProbe("BATTERY_LR", rfcommFrame(0x1A, 0x01, byteArrayOf(0x01, 0x02))),
-        ReadOnlyProbe("BATTERY_LRC", rfcommFrame(0x1A, 0x01, byteArrayOf(0x01, 0x02, 0x03))),
-        ReadOnlyProbe("ANC_V1", rfcommFrame(0x04, 0x01)),
-        ReadOnlyProbe("ANC_AC", rfcommFrame(0x10, 0x03)),
-        ReadOnlyProbe("ANC_CYCLE", rfcommFrame(0x10, 0x29)),
-        ReadOnlyProbe("ANC_V2", rfcommFrame(0x40, 0x03)),
-        ReadOnlyProbe("GAIN", rfcommFrame(0x1E, 0x01)),
-        ReadOnlyProbe("LED", rfcommFrame(0x26, 0x01)),
-        ReadOnlyProbe("MULTIPOINT", rfcommFrame(0x28, 0x01)),
-        ReadOnlyProbe("MP_POLICY", rfcommFrame(0x28, 0x03)),
-        ReadOnlyProbe("AUX_1C", rfcommFrame(0x1C, 0x01)),
-        ReadOnlyProbe("PEQ_0_4", rfcommFrame(0x0A, 0x05, byteArrayOf(0x00, 0x04))),
-        ReadOnlyProbe("PEQ_5_9", rfcommFrame(0x0A, 0x05, byteArrayOf(0x05, 0x09))),
-        ReadOnlyProbe("PEQ_0_9", rfcommFrame(0x0A, 0x05, byteArrayOf(0x00, 0x09))),
+    private const val CHIPSET_CLASSIC_SPP = "Classic-SPP"
+    private const val CHIPSET_QUALCOMM_GAIA_RFCOMM = "Qualcomm-GAIA-RFCOMM"
+    private const val CHIPSET_QUALCOMM_GAIA_BLE = "Qualcomm-GAIA-BLE"
+    private const val CHIPSET_BLUETRUM_9ECA = "Bluetrum-9ECA"
+    private const val CHIPSET_BLUETRUM_8AF0 = "Bluetrum-8AF0"
+    private const val CHIPSET_AIROHA_BLE = "Airoha-BLE"
+    private const val CHIPSET_JIELI_BLE = "JieLi-BLE"
+    private const val CHIPSET_ISSC_BLE = "ISSC-BLE"
+
+    /**
+     * Classify a BLE service or Classic SDP UUID into its official Moondrop vendor / transport
+     * chipset family, or return `null` when the UUID is generic or unrecognized.
+     */
+    fun classifyUuidChipsetFamily(uuid: String): String? {
+        val normalized = uuid.trim().uppercase()
+        if (normalized.isEmpty()) return null
+        return when {
+            normalized == CLASSIC_SPP_UUID -> CHIPSET_CLASSIC_SPP
+            normalized == QUALCOMM_GAIA_RFCOMM_UUID -> CHIPSET_QUALCOMM_GAIA_RFCOMM
+            normalized == QUALCOMM_GAIA_BLE_UUID || normalized.startsWith("00001100-D102") ->
+                CHIPSET_QUALCOMM_GAIA_BLE
+            normalized.startsWith("9ECA0000") -> CHIPSET_BLUETRUM_9ECA
+            normalized.startsWith("8AF0B4D0") -> CHIPSET_BLUETRUM_8AF0
+            normalized.startsWith("5052494D-2DAB") -> CHIPSET_AIROHA_BLE
+            normalized.startsWith("0000AE00") -> CHIPSET_JIELI_BLE
+            normalized.startsWith("49535343-") -> CHIPSET_ISSC_BLE
+            else -> null
+        }
+    }
+
+    /**
+     * Format a BLE or SDP UUID for Markdown output, appending its detected chipset family when known.
+     */
+    fun formatUuidWithChipsetFamily(uuid: String): String {
+        val family = classifyUuidChipsetFamily(uuid)
+        return if (family != null) "`$uuid` (`$family`)" else "`$uuid`"
+    }
+
+    /**
+     * Return deduplicated chipset / protocol family names detected across BLE and SDP UUIDs,
+     * preserving discovery order.
+     */
+    fun detectChipsetFamilies(
+        bleUuids: List<String>,
+        sdpUuids: List<String> = emptyList(),
+    ): List<String> = (bleUuids + sdpUuids)
+        .mapNotNull { classifyUuidChipsetFamily(it) }
+        .distinct()
+
+    internal fun isVendorBleUuid(uuid: String): Boolean {
+        val family = classifyUuidChipsetFamily(uuid) ?: return false
+        return family != CHIPSET_CLASSIC_SPP
+    }
+
+    internal fun supportsClassicSppFallback(discoveredSdpUuids: List<String>): Boolean =
+        discoveredSdpUuids.any { uuid ->
+            val normalized = uuid.trim().uppercase()
+            normalized == CLASSIC_SPP_UUID || normalized == QUALCOMM_GAIA_RFCOMM_UUID
+        }
+
+    private data class ProbeSpec(
+        val label: String,
+        val cmdHi: Int,
+        val cmdLo: Int,
+        val payload: ByteArray = ByteArray(0),
     )
+
+    /**
+     * Complete strictly read-only, strictly PII-free GAIA probe table shared across both
+     * RFCOMM and BLE paths.
+     *
+     * SAFETY & PRIVACY INVARIANT:
+     * - Zero write opcodes (never `0A 03`, `0A 04`, `0A 06`, `10 04`, `10 2A`, `1C 02`,
+     *   `1E 02`, `26 02`, `28 02`, `28 04`, `40 04`).
+     * - Zero PII opcodes (never `28 05` Multipoint host list, which leaks raw Bluetooth MAC
+     *   addresses and paired phone names).
+     */
+    private val READ_ONLY_PROBE_SPECS: List<ProbeSpec> = listOf(
+        ProbeSpec("BASIC_FEATURES", 0x00, 0x01),
+        ProbeSpec("FIRMWARE", 0x00, 0x05),
+        ProbeSpec("BATTERY_SINGLE", 0x1A, 0x01, byteArrayOf(0x00)),
+        ProbeSpec("BATTERY_LR", 0x1A, 0x01, byteArrayOf(0x01, 0x02)),
+        ProbeSpec("BATTERY_LRC", 0x1A, 0x01, byteArrayOf(0x01, 0x02, 0x03)),
+        ProbeSpec("ANC_V1", 0x04, 0x01),
+        ProbeSpec("ANC_AC", 0x10, 0x03),
+        ProbeSpec("ANC_CYCLE", 0x10, 0x29),
+        ProbeSpec("ANC_V2", 0x40, 0x03),
+        ProbeSpec("GAIN", 0x1E, 0x01),
+        ProbeSpec("LED", 0x26, 0x01),
+        ProbeSpec("MULTIPOINT", 0x28, 0x01),
+        ProbeSpec("MP_POLICY", 0x28, 0x03),
+        ProbeSpec("PROMPT_TONES", 0x1C, 0x01),
+        ProbeSpec("ACTIVE_EQ_BANK", 0x0A, 0x02),
+        ProbeSpec("PEQ_0_4", 0x0A, 0x05, byteArrayOf(0x00, 0x04)),
+        ProbeSpec("PEQ_5_9", 0x0A, 0x05, byteArrayOf(0x05, 0x09)),
+        ProbeSpec("PEQ_0_9", 0x0A, 0x05, byteArrayOf(0x00, 0x09)),
+    )
+
+    internal fun rfcommProbes(): List<ReadOnlyProbe> = READ_ONLY_PROBE_SPECS.map { spec ->
+        ReadOnlyProbe(spec.label, rfcommFrame(spec.cmdHi, spec.cmdLo, spec.payload))
+    }
 
     internal fun probesFor(profile: FfiDeviceProfile): List<ReadOnlyProbe> =
         if (profile == FfiDeviceProfile.GOLDEN_AGES2) {
-            listOf(
-                ReadOnlyProbe("BASIC_FEATURES", gaiaBleFrame(0x00, 0x01)),
-                ReadOnlyProbe("FIRMWARE", gaiaBleFrame(0x00, 0x05)),
-                ReadOnlyProbe("BATTERY_SINGLE", gaiaBleFrame(0x1A, 0x01, byteArrayOf(0x00))),
-                ReadOnlyProbe("BATTERY_LR", gaiaBleFrame(0x1A, 0x01, byteArrayOf(0x01, 0x02))),
-                ReadOnlyProbe("BATTERY_LRC", gaiaBleFrame(0x1A, 0x01, byteArrayOf(0x01, 0x02, 0x03))),
-                ReadOnlyProbe("ANC_V1", gaiaBleFrame(0x04, 0x01)),
-                ReadOnlyProbe("ANC_AC", gaiaBleFrame(0x10, 0x03)),
-                ReadOnlyProbe("ANC_V2", gaiaBleFrame(0x40, 0x03)),
-                ReadOnlyProbe("GAIN", gaiaBleFrame(0x1E, 0x01)),
-                ReadOnlyProbe("LED", gaiaBleFrame(0x26, 0x01)),
-                ReadOnlyProbe("MULTIPOINT", gaiaBleFrame(0x28, 0x01)),
-                ReadOnlyProbe("PEQ_0_4", gaiaBleFrame(0x0A, 0x05, byteArrayOf(0x00, 0x04))),
-                ReadOnlyProbe("PEQ_5_9", gaiaBleFrame(0x0A, 0x05, byteArrayOf(0x05, 0x09))),
-                ReadOnlyProbe("PEQ_0_9", gaiaBleFrame(0x0A, 0x05, byteArrayOf(0x00, 0x09))),
-            )
+            READ_ONLY_PROBE_SPECS.map { spec ->
+                ReadOnlyProbe(spec.label, gaiaBleFrame(spec.cmdHi, spec.cmdLo, spec.payload))
+            }
         } else {
             rfcommProbes()
         }
@@ -275,7 +357,7 @@ object LightspeedAutoMapper {
         val canProbeLink = transport != null && (isConnected || transport.isLinkOpen)
         val primaryDiagnostics = transport?.diagnosticsSummary ?: "NONE (no transport)"
         if (!canProbeLink) {
-            val hasClassicSpp = discoveredSdpUuids.any { it.equals(CLASSIC_SPP_UUID, ignoreCase = true) }
+            val hasClassicSpp = supportsClassicSppFallback(discoveredSdpUuids)
             if (adapter != null && !deviceAddress.isNullOrBlank() && hasClassicSpp) {
                 val sppProbeTransport = RfcommTransport(
                     adapter = adapter,
@@ -293,6 +375,7 @@ object LightspeedAutoMapper {
                             transportDiagnostics = combinedDiag,
                             bleAdvertisedUuids = bleUuids,
                             exchanges = exchanges,
+                            discoveredSdpUuids = discoveredSdpUuids,
                         )
                     } else {
                         ProbeReport(
@@ -301,6 +384,7 @@ object LightspeedAutoMapper {
                             transportDiagnostics = combinedDiag,
                             bleAdvertisedUuids = bleUuids,
                             exchanges = emptyList(),
+                            discoveredSdpUuids = discoveredSdpUuids,
                         )
                     }
                 } finally {
@@ -313,6 +397,7 @@ object LightspeedAutoMapper {
                 transportDiagnostics = primaryDiagnostics,
                 bleAdvertisedUuids = bleUuids,
                 exchanges = emptyList(),
+                discoveredSdpUuids = discoveredSdpUuids,
             )
         }
 
@@ -323,6 +408,7 @@ object LightspeedAutoMapper {
             transportDiagnostics = transport.diagnosticsSummary,
             bleAdvertisedUuids = bleUuids,
             exchanges = results,
+            discoveredSdpUuids = discoveredSdpUuids,
         )
     }
 
@@ -582,7 +668,7 @@ object LightspeedAutoMapper {
                 val uuids = record.serviceUuids.orEmpty().map { it.uuid.toString().uppercase() }
                 val matches = (nameNeedle.isNotEmpty() && nameNeedle in advName) ||
                     "moondrop" in advName ||
-                    uuids.any { it.startsWith("9ECA0000") || it.startsWith("00001100-D102") }
+                    uuids.any { isVendorBleUuid(it) }
                 if (matches) {
                     found.addAll(uuids)
                 }
@@ -606,6 +692,210 @@ object LightspeedAutoMapper {
 
     private fun ByteArray.toSpacedHex(): String =
         joinToString(" ") { b -> "%02X".format(b.toInt() and 0xFF) }
+
+    internal fun decodeCapabilitySummaryLines(
+        exchanges: List<ProbeExchange>,
+        bleAdvertisedUuids: List<String>,
+        discoveredSdpUuids: List<String> = emptyList(),
+    ): List<String> {
+        val lines = mutableListOf<String>()
+        val rxFrames = exchanges.asSequence().flatMap { it.rxHexFrames.asSequence() }
+
+        val chipsetFamilies = detectChipsetFamilies(bleAdvertisedUuids, discoveredSdpUuids)
+        if (chipsetFamilies.isNotEmpty()) {
+            lines.add("Chipset Families: ${chipsetFamilies.joinToString(", ")}")
+        }
+
+        rxFrames.mapNotNull(::decodeFirmwareReply).firstOrNull()?.let { fw ->
+            lines.add("Firmware: $fw")
+        }
+        rxFrames.mapNotNull(::decodeBasicFeaturesReply).firstOrNull()?.let { features ->
+            lines.add("Basic Features: ${features.joinToString(", ")}")
+        }
+        rxFrames.mapNotNull(::decodeAncAcReply).firstOrNull()?.let { ancMode ->
+            lines.add("ANC Mode: $ancMode")
+        }
+        rxFrames.mapNotNull(::decodeAncCycleReply).firstOrNull()?.let { ancCycle ->
+            lines.add("ANC Cycle: $ancCycle")
+        }
+        rxFrames.mapNotNull(::decodeGainReply).firstOrNull()?.let { gain ->
+            lines.add("Gain: $gain")
+        }
+        rxFrames.mapNotNull(::decodePromptTonesReply).firstOrNull()?.let { promptTones ->
+            lines.add("Prompt Tones: $promptTones")
+        }
+        rxFrames.mapNotNull(::decodeMultipointReply).firstOrNull()?.let { multipoint ->
+            lines.add("Multipoint: $multipoint")
+        }
+        rxFrames.mapNotNull(::decodeActiveEqBankReply).firstOrNull()?.let { eqBank ->
+            lines.add("Active EQ Bank: $eqBank")
+        }
+
+        return lines
+    }
+
+    internal fun decodeFirmwareReply(rxHex: String): String? {
+        val payload = parseGaiaResponsePayload(rxHex, featureId = 0x00, commandId = 0x05) ?: return null
+        var end = payload.size
+        while (end > 0 && payload[end - 1].toInt() == 0) end--
+        if (end == 0) return null
+        for (i in 0 until end) {
+            val c = payload[i].toInt() and 0xFF
+            if (c !in 0x20..0x7E) return null
+        }
+        val text = String(payload, 0, end, Charsets.US_ASCII).trim()
+        return text.ifEmpty { null }
+    }
+
+    internal fun decodeBasicFeaturesReply(rxHex: String): List<String>? {
+        val payload = parseGaiaResponsePayload(rxHex, featureId = 0x00, commandId = 0x01) ?: return null
+        if (payload.isEmpty()) return null
+        val ids = mutableListOf<Int>()
+        when {
+            payload.size >= 3 && payload.size % 2 == 1 -> {
+                var i = 1
+                while (i + 1 < payload.size) {
+                    ids.add(payload[i].toInt() and 0xFF)
+                    i += 2
+                }
+            }
+            payload.size % 4 == 0 -> {
+                var wordIdx = 0
+                while (wordIdx * 4 + 3 < payload.size) {
+                    val base = wordIdx * 4
+                    val mask = ((payload[base].toInt() and 0xFF) shl 24) or
+                        ((payload[base + 1].toInt() and 0xFF) shl 16) or
+                        ((payload[base + 2].toInt() and 0xFF) shl 8) or
+                        (payload[base + 3].toInt() and 0xFF)
+                    for (bit in 0 until 32) {
+                        if ((mask and (1 shl bit)) != 0) {
+                            val feat = wordIdx * 32 + bit
+                            if (feat in 0..0xFF) ids.add(feat)
+                        }
+                    }
+                    wordIdx++
+                }
+            }
+            else -> return null
+        }
+        if (ids.isEmpty()) return null
+        return ids.distinct().map { feat ->
+            val name = KNOWN_GAIA_FEATURE_NAMES[feat]
+            if (name != null) "0x%02X=%s".format(feat, name) else "0x%02X".format(feat)
+        }
+    }
+
+    internal fun decodeAncAcReply(rxHex: String): String? {
+        val payload = parseGaiaResponsePayload(rxHex, featureId = 0x08, commandId = 0x03) ?: return null
+        if (payload.size != 1 && payload.size != 4) return null
+        return when (payload[0].toInt() and 0xFF) {
+            0x00 -> "Off"
+            0x01 -> "ANC On"
+            0x02 -> "Transparency"
+            0x03 -> "Wind Reduction"
+            else -> null
+        }
+    }
+
+    internal fun decodeAncCycleReply(rxHex: String): String? {
+        val payload = parseGaiaResponsePayload(rxHex, featureId = 0x08, commandId = 0x29) ?: return null
+        if (payload.size != 5) return null
+        val enabled = decodeStrictBool(payload[0]) ?: return null
+        val ancOn = decodeStrictBool(payload[1]) ?: return null
+        val ancOff = decodeStrictBool(payload[2]) ?: return null
+        val transparency = decodeStrictBool(payload[3]) ?: return null
+        val flags = "ANC ON=${onOff(ancOn)}, ANC OFF=${onOff(ancOff)}, Transparency=${onOff(transparency)}"
+        return if (enabled) "[$flags]" else "Disabled [$flags]"
+    }
+
+    internal fun decodeGainReply(rxHex: String): String? {
+        val payload = parseGaiaResponsePayload(rxHex, featureId = 0x0F, commandId = 0x01) ?: return null
+        if (payload.size != 1) return null
+        return when (payload[0].toInt() and 0xFF) {
+            0x00 -> "High"
+            0x01 -> "Medium"
+            0x02 -> "Low"
+            else -> null
+        }
+    }
+
+    internal fun decodePromptTonesReply(rxHex: String): String? {
+        val payload = parseGaiaResponsePayload(rxHex, featureId = 0x0E, commandId = 0x01) ?: return null
+        if (payload.size != 3) return null
+        val enabled = decodeStrictBool(payload[0]) ?: return null
+        val level = payload[1].toInt() and 0xFF
+        return "${onOff(enabled)} (level $level)"
+    }
+
+    internal fun decodeMultipointReply(rxHex: String): String? {
+        val payload = parseGaiaResponsePayload(rxHex, featureId = 0x14, commandId = 0x01) ?: return null
+        if (payload.size != 1) return null
+        val enabled = decodeStrictBool(payload[0]) ?: return null
+        return onOff(enabled)
+    }
+
+    internal fun decodeActiveEqBankReply(rxHex: String): String? {
+        val payload = parseGaiaResponsePayload(rxHex, featureId = 0x05, commandId = 0x02) ?: return null
+        if (payload.size != 1) return null
+        val bank = payload[0].toInt() and 0xFF
+        return if (bank == 0x3F) {
+            "0x3F (Custom PEQ)"
+        } else {
+            "Preset bank 0x%02X".format(bank)
+        }
+    }
+
+    private fun parseGaiaResponsePayload(
+        rxHex: String,
+        featureId: Int,
+        commandId: Int,
+    ): ByteArray? {
+        val bytes = parseHexBytes(rxHex) ?: return null
+        val parsed = parseGaiaFrame(bytes) ?: return null
+        if (parsed.opcode.pduType != 2) return null
+        if (parsed.opcode.featureId != featureId || parsed.opcode.commandId != commandId) {
+            return null
+        }
+        val end = parsed.payloadOffset + parsed.payloadLength
+        if (parsed.payloadOffset < 0 || end > bytes.size || end < parsed.payloadOffset) return null
+        return bytes.copyOfRange(parsed.payloadOffset, end)
+    }
+
+    private fun parseHexBytes(hex: String): ByteArray? {
+        val trimmed = hex.trim()
+        if (trimmed.isEmpty()) return null
+        val tokens = trimmed.split(WHITESPACE_REGEX)
+        val out = ByteArray(tokens.size)
+        for (i in tokens.indices) {
+            val value = tokens[i].toIntOrNull(16) ?: return null
+            if (value !in 0..0xFF) return null
+            out[i] = value.toByte()
+        }
+        return out
+    }
+
+    private fun decodeStrictBool(byte: Byte): Boolean? = when (byte.toInt() and 0xFF) {
+        0x00 -> false
+        0x01 -> true
+        else -> null
+    }
+
+    private fun onOff(enabled: Boolean): String = if (enabled) "On" else "Off"
+
+    private val WHITESPACE_REGEX = Regex("\\s+")
+
+    private val KNOWN_GAIA_FEATURE_NAMES: Map<Int, String> = mapOf(
+        0x00 to "Basic",
+        0x02 to "ANC_V1",
+        0x05 to "PEQ",
+        0x08 to "ANC",
+        0x0D to "Battery",
+        0x0E to "PromptTones",
+        0x0F to "Gain",
+        0x13 to "LED",
+        0x14 to "Multipoint",
+        0x20 to "ANC_V2",
+    )
 }
 
 /** Bytes per packed hardware band (`PROTOCOL_VECTORS.md` §4.2). */
