@@ -23,7 +23,7 @@ use jericho_core::{
     Moondrop9EcaCodec,
     PeqBand, PeqDelta, PeqParseError, PeqProfile, PeqStep, ProtocolCodec, ProtocolError,
     ProtocolEvent, RelayCredentials, SessionEffect, SessionInput, SessionState,
-    SpaceTravel2RfcommCodec, Transport, TransportFingerprint, VoiceIntentDecision,
+    SpaceTravel2RfcommCodec, TargetLimits, Transport, TransportFingerprint, VoiceIntentDecision,
 };
 use thiserror::Error;
 
@@ -1108,6 +1108,47 @@ pub fn compute_iso226_compensation_bands(
 pub fn compute_peq_response_db(profile: FfiPeqProfile, frequencies_hz: Vec<f64>) -> Vec<f64> {
     let core_profile: PeqProfile = profile.into();
     jericho_core::compute_peq_response_db(&core_profile, &frequencies_hz)
+}
+
+/// An EQ that moves a measurement towards a target, and the RMS error in dB.
+#[derive(Debug, uniffi::Record)]
+pub struct FfiTargetFit {
+    pub profile: FfiPeqProfile,
+    pub before_db: f64,
+    pub after_db: f64,
+}
+
+#[uniffi::remote(Record)]
+struct TargetLimits {
+    #[uniffi(default = 20)]
+    min_hz: u16,
+    #[uniffi(default = 10000)]
+    max_hz: u16,
+    #[uniffi(default = 0.4)]
+    min_q: f32,
+    #[uniffi(default = 2.0)]
+    max_q: f32,
+    #[uniffi(default = 10)]
+    max_cut_db: u8,
+    #[uniffi(default = Some(6))]
+    treble_lift_db: Option<u8>,
+}
+
+/// Fit peaking cuts between two frequency responses given as Hz/dB text.
+#[uniffi::export(default(limits))]
+pub fn fit_autoeq_target(
+    measurement: String,
+    target: String,
+    bands: u8,
+    limits: TargetLimits,
+) -> Result<FfiTargetFit, JerichoError> {
+    let fit = jericho_core::fit_target(&measurement, &target, bands, limits)
+        .map_err(|detail| JerichoError::Parse { detail: detail.into() })?;
+    Ok(FfiTargetFit {
+        profile: fit.profile.into(),
+        before_db: fit.before_db,
+        after_db: fit.after_db,
+    })
 }
 
 /// Parse an AutoEq `.txt` profile.

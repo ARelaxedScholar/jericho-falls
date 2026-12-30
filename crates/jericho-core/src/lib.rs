@@ -55,6 +55,7 @@ pub mod peq;
 pub mod profiles;
 pub mod session;
 pub mod stats;
+pub mod target;
 pub mod vault;
 pub mod voice;
 
@@ -95,6 +96,7 @@ pub use session::{
 pub use stats::{
     DailyDeviceBucket, ListeningStatsTracker, ListeningSummaryReport, StatsStore, merge_gcounter,
 };
+pub use target::{TargetFit, TargetLimits, fit_target};
 pub use vault::{
     CryptoError, LwwRecord, RelayCredentials, SyncVaultSnapshot, VAULT_PADDING_QUANTUM,
     VAULT_SCHEMA_VERSION, decrypt_and_merge_vault, decrypt_vault_snapshot,

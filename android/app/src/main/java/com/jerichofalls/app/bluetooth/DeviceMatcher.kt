@@ -246,6 +246,37 @@ object DeviceMatcher {
         return SCORE_NONE
     }
 
+    private val hardwareId = Regex("""(?<![\p{L}\d])md-tws-(030|056|063)(?![\p{L}\d])""")
+    private val leSuffix = Regex("""(?:[ _-]+le|\s*\(le\))$""")
+
+    /** Acoustic model, not transport profile: MIRAGE and Pudding must not share measurements. */
+    internal fun autoEqModel(name: String?): String? {
+        if (name.isNullOrBlank() || hasNonEarbudExclusion(name)) return null
+        val lower = name.trim().lowercase()
+        when (hardwareId.find(lower)?.groupValues?.get(1)) {
+            "030" -> return "Block"
+            "056" -> return "Pudding"
+            "063" -> return "MIRAGE"
+        }
+        // Match the entire remaining name, not a suffix like "Edge" in "Garmin Edge".
+        val model = lower.replace(leSuffix, "").removePrefix("le-")
+            .removePrefix("moondrop ").removePrefix("水月雨").trim()
+        return when (model) {
+            "ga2", "梦回2", "golden ages2" -> "Golden Ages 2"
+            "梦回" -> "Golden Ages"
+            "space travel2" -> "Space Travel 2"
+            "edge2" -> "Edge 2"
+            in BARE_EDGE_HEADPHONE_NAMES -> "Edge"
+            else -> autoEqModels.firstOrNull { it.equals(model, ignoreCase = true) }
+        }
+    }
+
+    private val autoEqModels = listOf(
+        "Alice", "Block", "Edge 2", "EVO 2", "GM-01 Pro", "Golden Ages", "Golden Ages 2", "MIRAGE",
+        "Moca", "Nekocake", "Pudding", "Robin", "Space Travel", "Space Travel 2", "Sparks", "Sparxie",
+        "Ultrasonic", "Voyager",
+    )
+
     /** Convenience predicate for whether a device should be treated as a Moondrop candidate. */
     fun isLikelyMoondrop(
         name: String,

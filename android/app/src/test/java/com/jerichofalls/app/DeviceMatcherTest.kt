@@ -94,6 +94,22 @@ class DeviceMatcherTest {
     }
 
     @Test
+    fun autoEqKeepsAcousticModelsDistinctWithoutMatchingCarsOrPartialNames() {
+        for ((name, model) in listOf(
+            "MD-TWS-056" to "Pudding", "MOONDROP md-tws-063 LE" to "MIRAGE",
+            "MD-TWS-030" to "Block", " MOONDROP MIRAGE-LE " to "MIRAGE",
+            "梦回2" to "Golden Ages 2", "水月雨梦回2 LE" to "Golden Ages 2", "GA2" to "Golden Ages 2",
+            "MOONDROP Golden Ages" to "Golden Ages", "Golden Ages 2 (LE)" to "Golden Ages 2",
+            "MOONDROP EDGE" to "Edge", "Moondrop Edge 2 LE" to "Edge 2",
+            "LE-MOONDROP Space Travel 2" to "Space Travel 2", "Space Travel" to "Space Travel",
+        )) assertEquals(name, model, DeviceMatcher.autoEqModel(name))
+        for (name in listOf(null, "", "Garmin Edge", "Ford Edge LE", "Hedge", "MOONDROP EDGE 20",
+            "Mitsubishi Mirage", "MD-TWS-0630", "XMD-TWS-056", "MD-TWS-030A", "GA23", "梦回20")) {
+            assertNull(name, DeviceMatcher.autoEqModel(name))
+        }
+    }
+
+    @Test
     fun defaultSelectionPicksMoondropTwsOverNavigationDevice() {
         val navScore = DeviceMatcher.scoreDevice(
             "Ford Edge",

@@ -743,6 +743,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_jericho_ffi_checksum_func_encrypt_vault_snapshot_json(
     ): Int
+    external fun uniffi_jericho_ffi_checksum_func_fit_autoeq_target(
+    ): Int
     external fun uniffi_jericho_ffi_checksum_func_fit_composite_to_hardware_bands(
     ): Int
     external fun uniffi_jericho_ffi_checksum_func_jericho_core_version(
@@ -906,6 +908,8 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_jericho_ffi_fn_func_encrypt_vault_snapshot_json(`masterKeyBytes`: RustBuffer.ByValue,`nonceBytes`: RustBuffer.ByValue,`snapshotJson`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
+    external fun uniffi_jericho_ffi_fn_func_fit_autoeq_target(`measurement`: RustBuffer.ByValue,`target`: RustBuffer.ByValue,`bands`: Byte,`limits`: RustBuffer.ByValue,uniffi_out_err: Pointer,
+    ): RustBuffer.ByValue
     external fun uniffi_jericho_ffi_fn_func_fit_composite_to_hardware_bands(`virtualLayers`: RustBuffer.ByValue,`maxHardwareBands`: Byte,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_jericho_ffi_fn_func_jericho_core_version(uniffi_out_err: Pointer, 
@@ -1054,6 +1058,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_jericho_ffi_checksum_func_encrypt_vault_snapshot_json() and 0xFFFF) != 19595) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_jericho_ffi_checksum_func_fit_autoeq_target() and 0xFFFF) != 39820) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_jericho_ffi_checksum_func_fit_composite_to_hardware_bands() and 0xFFFF) != 10522) {
@@ -3000,6 +3007,52 @@ public object FfiConverterTypeFfiSessionState: FfiConverterRustBuffer<FfiSession
 
 
 /**
+ * An EQ that moves a measurement towards a target, and the RMS error in dB.
+ */
+data class FfiTargetFit (
+    var `profile`: FfiPeqProfile
+    ,
+    var `beforeDb`: kotlin.Double
+    ,
+    var `afterDb`: kotlin.Double
+
+){
+
+
+
+
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiTargetFit: FfiConverterRustBuffer<FfiTargetFit> {
+    override fun read(buf: ByteBuffer): FfiTargetFit {
+        return FfiTargetFit(
+            FfiConverterTypeFfiPeqProfile.read(buf),
+            FfiConverterDouble.read(buf),
+            FfiConverterDouble.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FfiTargetFit) = (
+            FfiConverterTypeFfiPeqProfile.allocationSize(value.`profile`) +
+            FfiConverterDouble.allocationSize(value.`beforeDb`) +
+            FfiConverterDouble.allocationSize(value.`afterDb`)
+    )
+
+    override fun write(value: FfiTargetFit, buf: ByteBuffer) {
+            FfiConverterTypeFfiPeqProfile.write(value.`profile`, buf)
+            FfiConverterDouble.write(value.`beforeDb`, buf)
+            FfiConverterDouble.write(value.`afterDb`, buf)
+    }
+}
+
+
+
+/**
  * Discovered service/SDP fingerprint for automatic profile routing.
  */
 data class FfiTransportFingerprint (
@@ -3040,6 +3093,64 @@ public object FfiConverterTypeFfiTransportFingerprint: FfiConverterRustBuffer<Ff
             FfiConverterSequenceString.write(value.`bleServiceUuids`, buf)
             FfiConverterBoolean.write(value.`hasGaiaRfcommChannel16`, buf)
             FfiConverterUByte.write(value.`bleCandidateCount`, buf)
+    }
+}
+
+
+
+data class TargetLimits (
+    var `minHz`: kotlin.UShort = 20u
+    ,
+    var `maxHz`: kotlin.UShort = 10000u
+    ,
+    var `minQ`: kotlin.Float = 0.4f
+    ,
+    var `maxQ`: kotlin.Float = 2.0f
+    ,
+    var `maxCutDb`: kotlin.UByte = 10u
+    ,
+    var `trebleLiftDb`: kotlin.UByte? = 6u
+
+){
+
+
+
+
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeTargetLimits: FfiConverterRustBuffer<TargetLimits> {
+    override fun read(buf: ByteBuffer): TargetLimits {
+        return TargetLimits(
+            FfiConverterUShort.read(buf),
+            FfiConverterUShort.read(buf),
+            FfiConverterFloat.read(buf),
+            FfiConverterFloat.read(buf),
+            FfiConverterUByte.read(buf),
+            FfiConverterOptionalUByte.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: TargetLimits) = (
+            FfiConverterUShort.allocationSize(value.`minHz`) +
+            FfiConverterUShort.allocationSize(value.`maxHz`) +
+            FfiConverterFloat.allocationSize(value.`minQ`) +
+            FfiConverterFloat.allocationSize(value.`maxQ`) +
+            FfiConverterUByte.allocationSize(value.`maxCutDb`) +
+            FfiConverterOptionalUByte.allocationSize(value.`trebleLiftDb`)
+    )
+
+    override fun write(value: TargetLimits, buf: ByteBuffer) {
+            FfiConverterUShort.write(value.`minHz`, buf)
+            FfiConverterUShort.write(value.`maxHz`, buf)
+            FfiConverterFloat.write(value.`minQ`, buf)
+            FfiConverterFloat.write(value.`maxQ`, buf)
+            FfiConverterUByte.write(value.`maxCutDb`, buf)
+            FfiConverterOptionalUByte.write(value.`trebleLiftDb`, buf)
     }
 }
 
@@ -4977,6 +5088,24 @@ public object FfiConverterSequenceTypeFfiSessionEffect: FfiConverterRustBuffer<L
     )
     }
     
+
+        /**
+         * Fit peaking cuts between two frequency responses given as Hz/dB text.
+         */
+    @Throws(JerichoException::class) fun `fitAutoeqTarget`(`measurement`: kotlin.String, `target`: kotlin.String, `bands`: kotlin.UByte, `limits`: TargetLimits = TargetLimits()): FfiTargetFit {
+            return FfiConverterTypeFfiTargetFit.lift(
+    uniffiRustCallWithError(JerichoException) { _status ->
+    UniffiLib.uniffi_jericho_ffi_fn_func_fit_autoeq_target(
+
+
+        FfiConverterString.lower(`measurement`),
+        FfiConverterString.lower(`target`),
+        FfiConverterUByte.lower(`bands`),
+        FfiConverterTypeTargetLimits.lower(`limits`),_status)
+}
+    )
+    }
+
 
         /**
          * Fit N virtual PEQ layers onto at most `max_hardware_bands` peaking filters.

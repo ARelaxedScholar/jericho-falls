@@ -139,6 +139,7 @@ fun PeqEditorScreen(
     isAudioOnly: Boolean = false,
     softwareDspEnabled: Boolean = false,
     hardwareBandCount: Int = 5,
+    deviceName: String? = null,
     onPersistPeq: (FfiPeqProfile) -> Unit,
     onSaveCustomPreset: (SavedPeqPreset) -> Unit,
     onDeleteCustomPreset: (String) -> Unit,
@@ -953,10 +954,17 @@ fun PeqEditorScreen(
             onClick = { showAutoEq = !showAutoEq },
             modifier = Modifier.fillMaxWidth(),
         ) {
-            Text(if (showAutoEq) "Hide AutoEq Import / Export" else "AutoEq .txt Import / Export")
+            Text(if (showAutoEq) "Hide AutoEq Import / Export" else "AutoEq · Targets & .txt Import / Export")
         }
 
         if (showAutoEq) {
+            AutoEqTargetPanel(if (use10BandMode) 10 else 5, deviceName) { profile ->
+                activePresetId = null
+                bands = profileToEditableBands(profile, tenBand = use10BandMode)
+                preampDb = profile.preampDb
+                commitProfile(profile, forceSend = true)
+                if (!isConnected && !useAndroidSoftwareDsp) statusText = "Loaded target EQ · Offline"
+            }
             OutlinedTextField(
                 value = autoeqInput,
                 onValueChange = { autoeqInput = it },

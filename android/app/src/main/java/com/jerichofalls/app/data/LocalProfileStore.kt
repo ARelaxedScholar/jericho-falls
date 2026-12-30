@@ -1,6 +1,7 @@
 package com.jerichofalls.app.data
 
 import android.content.Context
+import android.util.AtomicFile
 import com.jerichofalls.app.ui.CuratedThemes
 import com.jerichofalls.app.ui.JerichoThemeSpec
 import com.jerichofalls.app.ui.ThemeBaseSurface
@@ -8,6 +9,9 @@ import com.jerichofalls.core.FfiFilterType
 import com.jerichofalls.core.FfiListenerCalibrationProfile
 import com.jerichofalls.core.FfiPeqBand
 import com.jerichofalls.core.FfiPeqProfile
+import com.jerichofalls.core.TargetLimits
+import java.io.File
+import java.io.FileNotFoundException
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -169,12 +173,14 @@ object CommunityPresets {
  */
 class LocalProfileStore(context: Context) {
     private val prefs = context.getSharedPreferences("jericho_falls_store_v1", Context.MODE_PRIVATE)
+    private val app = context.applicationContext
 
     companion object {
         private const val KEY_LISTENERS = "listeners_json"
         private const val KEY_ACTIVE_LISTENER_ID = "active_listener_id"
         private const val KEY_CUSTOM_PRESETS = "custom_presets_json"
         private const val KEY_LAST_PEQ = "last_peq_json"
+        private const val KEY_AUTOEQ_LIMITS = "autoeq_limits_json"
         private const val KEY_THEME_SPEC = "theme_spec_json"
         private const val KEY_LAST_DEVICE_ADDRESS = "last_device_address"
     }
@@ -275,6 +281,71 @@ class LocalProfileStore(context: Context) {
 
     fun saveLastPeq(profile: FfiPeqProfile) {
         prefs.edit().putString(KEY_LAST_PEQ, peqToJson(profile).toString()).apply()
+    }
+
+    // Keep the larger, infrequently used imports out of the preferences rewritten on every EQ edit.
+    // Only the AutoEq panel uses these files, on Dispatchers.IO. Never keep a provider URI or grant.
+    private fun curveFile(kind: CurveKind) = AtomicFile(File(app.filesDir, "autoeq_${kind.label}.json"))
+
+    internal fun loadAutoEqImports(kind: CurveKind): List<AutoEqCurve> = synchronized(kind) {
+        val raw = try {
+            curveFile(kind).openRead().bufferedReader().use { it.readText() }
+        } catch (_: FileNotFoundException) {
+            return emptyList()
+        }
+        val curves = JSONArray(raw)
+        require(curves.length() <= MAX_IMPORTS)
+        List(curves.length()) { i ->
+            val row = curves.getJSONObject(i)
+            AutoEqCurve(row.getString("name"), row.getString("text"), row.optString("model").ifBlank { null })
+        }
+    }
+
+    internal fun updateAutoEqImports(
+        kind: CurveKind,
+        change: (List<AutoEqCurve>) -> List<AutoEqCurve>,
+    ): List<AutoEqCurve> = synchronized(kind) {
+        val curves = change(loadAutoEqImports(kind))
+        require(curves.size <= MAX_IMPORTS)
+        val rows = JSONArray()
+        for (curve in curves) {
+            rows.put(JSONObject().put("name", curve.name).put("text", curve.text).put("model", curve.model))
+        }
+        val file = curveFile(kind)
+        val output = file.startWrite()
+        try {
+            output.write(rows.toString().toByteArray())
+            file.finishWrite(output)
+        } catch (e: Exception) {
+            file.failWrite(output)
+            throw e
+        }
+        curves
+    }
+
+    fun loadAutoEqLimits(): TargetLimits = runCatching {
+        val raw = prefs.getString(KEY_AUTOEQ_LIMITS, null) ?: return@runCatching TargetLimits()
+        val obj = JSONObject(raw)
+        val low = obj.getInt("minHz")
+        val high = obj.getInt("maxHz")
+        val minQ = obj.getDouble("minQ").toFloat()
+        val maxQ = obj.getDouble("maxQ").toFloat()
+        val cut = obj.getInt("maxCutDb")
+        val lift = if (obj.get("trebleLiftDb") == JSONObject.NULL) null else obj.getInt("trebleLiftDb")
+        require(low in 20..9999 && high in (low + 1)..10000 && minQ in 0.4f..4f && maxQ in minQ..4f)
+        require(cut in 1..12 && (lift == null || lift in 0..6))
+        TargetLimits(low.toUShort(), high.toUShort(), minQ, maxQ, cut.toUByte(), lift?.toUByte())
+    }.getOrElse { TargetLimits() }
+
+    fun saveAutoEqLimits(limits: TargetLimits) {
+        val obj = JSONObject()
+            .put("minHz", limits.minHz.toInt())
+            .put("maxHz", limits.maxHz.toInt())
+            .put("minQ", limits.minQ.toDouble())
+            .put("maxQ", limits.maxQ.toDouble())
+            .put("maxCutDb", limits.maxCutDb.toInt())
+            .put("trebleLiftDb", limits.trebleLiftDb?.toInt() ?: JSONObject.NULL)
+        prefs.edit().putString(KEY_AUTOEQ_LIMITS, obj.toString()).apply()
     }
 
     fun loadLastDeviceAddress(): String? = prefs.getString(KEY_LAST_DEVICE_ADDRESS, null)

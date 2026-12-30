@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# Original mathematical references, not measurements or third-party tunings.
+# Name<TAB>Hz dB pairs separated by semicolons. Linear interpolation in log frequency.
+# Tilt = slope * log2(f / 1000 Hz), rounded to 0.001 dB.
+Flat	20 0;10000 0
+Gentle tilt (−0.5 dB/oct)	20 2.822;10000 -1.661
+Warm tilt (−1 dB/oct)	20 5.644;10000 -3.322
