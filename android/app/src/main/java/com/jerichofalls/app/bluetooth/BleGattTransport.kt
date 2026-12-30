@@ -94,6 +94,9 @@ class BleGattTransport(
     override val isLinkOpen: Boolean
         get() = gatt != null && gattConnected && writeCharacteristic != null
 
+    override val bleCommandUuid: UUID?
+        get() = writeCharacteristic?.uuid
+
     override val diagnosticsSummary: String
         get() {
             val svcText = if (lastDiscoveredServices.isEmpty()) {

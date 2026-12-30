@@ -328,6 +328,10 @@ Hex:  | 0x00 | 0x1D | CMD_VAL_H | CMD_VAL_L |  PAYLOAD  |
 | **Multipoint (Handset)** | `0x14` | `1 = GET_MULTIPOINT`, `2 = SET_MULTIPOINT` | `00 1D 28 01` -> `00 1D 29 01 <00|01>` (`0=Off, 1=On`, verified live on GA2 `fw 1.2.0`); `00 1D 28 02 <00|01>` -> `00 1D 29 02` | `[VERIFIED]` |
 | **ANC V2** | `0x20` | `3 = GET_CURRENT_MODE`, `4 = SET_CURRENT_MODE` | `00 1D 40 03/04`; `0=Off, 1=AncOn (Base), 2=Transparency, 3=Wind, 4=Adaptive, 5=Live` | `[VERIFIED]` |
 
+**Auto-Mapper only (RFCOMM and GAIA BLE).** These are documented reads, not verified controls:
+- [huime180/MiuixMoondrop](https://github.com/huime180/MiuixMoondrop/blob/7ef7b021a582acb84b062f6058c3a21ffbb6f6f1/PROTOCOL.md): battery types/all (`1A 00`/`1A 01`), LC3/LDAC/LHDC (`20 01`/`20 02`/`20 05`) and ANC V2 cycle (`40 29`).
+- [Luoning77/moondrop-gaia-protocol](https://github.com/Luoning77/moondrop-gaia-protocol/blob/92843980f31edd4cb119c1e3e6f3bf96efb615bf/docs/PROTOCOL.md): default/current touch maps (`2C 01`/`2C 02`).
+
 ---
 
 ## 3. Protocol B: Bluetrum `9ECA0000` BLE GATT (`Moondrop9EcaCodec`)

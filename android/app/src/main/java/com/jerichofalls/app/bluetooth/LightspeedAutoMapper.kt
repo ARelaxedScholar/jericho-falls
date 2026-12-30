@@ -6,6 +6,7 @@ import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanResult
 import android.bluetooth.le.ScanSettings
 import com.jerichofalls.core.FfiDeviceProfile
+import com.jerichofalls.core.FfiTransport
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -19,13 +20,13 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.yield
 import java.util.Collections
+import java.util.UUID
 
 /**
  * One-tap, strictly read-only Lightspeed Auto-Mapper.
  *
- * Sends a comprehensive suite of read-only GAIA / RFCOMM / BLE queries in ~2 seconds,
- * records EVERY raw TX and RX hex frame verbatim (even for unverified opcodes or
- * unexpected payload lengths), and strips all personal identifiers / MAC addresses.
+ * Sends a fixed set of documented, non-identifying reads for the active protocol.
+ * Preserves raw replies, including unknown opcodes and unexpected payload lengths.
  */
 object LightspeedAutoMapper {
 
@@ -33,6 +34,7 @@ object LightspeedAutoMapper {
         val label: String,
         val txHex: String,
         val rxHexFrames: List<String>,
+        val sent: Boolean = true,
     )
 
     data class ProbeReport(
@@ -83,16 +85,16 @@ object LightspeedAutoMapper {
             }
             appendLine("### Lightspeed Probe (TX -> RX)")
             if (exchanges.isEmpty()) {
-                appendLine("_Not connected during probe._")
+                appendLine("_No connected link with a recognized command protocol._")
             } else {
                 val responded = exchanges.filter { it.rxHexFrames.isNotEmpty() }
-                val silent = exchanges.filter { it.rxHexFrames.isEmpty() }.map { it.label }
+                val silent = exchanges.filter { it.sent && it.rxHexFrames.isEmpty() }.map { it.label }
                 if (responded.isEmpty()) {
                     appendLine("_No frames received._")
                 } else {
                     appendLine("```")
                     for (ex in responded) {
-                        appendLine("${ex.label} TX: ${ex.txHex}")
+                        if (ex.sent) appendLine("${ex.label} TX: ${ex.txHex}")
                         for (rx in ex.rxHexFrames) {
                             appendLine("${ex.label} RX: $rx")
                         }
@@ -102,6 +104,8 @@ object LightspeedAutoMapper {
                 if (silent.isNotEmpty()) {
                     appendLine("No reply: ${silent.joinToString(", ")}")
                 }
+                val unsent = exchanges.filterNot { it.sent }.map { it.label }
+                if (unsent.isNotEmpty()) appendLine("Not sent: ${unsent.joinToString(", ")}")
             }
         }
     }
@@ -319,20 +323,32 @@ object LightspeedAutoMapper {
         ProbeSpec("PEQ_0_4", 0x0A, 0x05, byteArrayOf(0x00, 0x04)),
         ProbeSpec("PEQ_5_9", 0x0A, 0x05, byteArrayOf(0x05, 0x09)),
         ProbeSpec("PEQ_0_9", 0x0A, 0x05, byteArrayOf(0x00, 0x09)),
+        // Discovery reads (§2B): don't require a complete BASIC_FEATURES reply.
+        ProbeSpec("LHDC", 0x20, 0x05),
+        ProbeSpec("LDAC", 0x20, 0x02),
+        ProbeSpec("LC3", 0x20, 0x01),
+        ProbeSpec("ANC_CYCLE_V2", 0x40, 0x29),
+        ProbeSpec("TOUCH_V2_DEFAULT", 0x2C, 0x01),
+        ProbeSpec("TOUCH_V2_CURRENT", 0x2C, 0x02),
+        ProbeSpec("BATTERY_TYPES", 0x1A, 0x00),
+        ProbeSpec("BATTERY_ALL", 0x1A, 0x01),
     )
 
     internal fun rfcommProbes(): List<ReadOnlyProbe> = READ_ONLY_PROBE_SPECS.map { spec ->
         ReadOnlyProbe(spec.label, rfcommFrame(spec.cmdHi, spec.cmdLo, spec.payload))
     }
 
-    internal fun probesFor(profile: FfiDeviceProfile): List<ReadOnlyProbe> =
-        if (profile == FfiDeviceProfile.GOLDEN_AGES2) {
-            READ_ONLY_PROBE_SPECS.map { spec ->
-                ReadOnlyProbe(spec.label, gaiaBleFrame(spec.cmdHi, spec.cmdLo, spec.payload))
-            }
-        } else {
-            rfcommProbes()
+    internal fun bleProbes(commandUuid: UUID?) = when (commandUuid) {
+        BleGattTransport.GAIA_BLE_COMMAND_UUID -> READ_ONLY_PROBE_SPECS.map { spec ->
+            ReadOnlyProbe(spec.label, gaiaBleFrame(spec.cmdHi, spec.cmdLo, spec.payload))
         }
+        BleGattTransport.ECA_COMMAND_UUID -> listOf( // PROTOCOL_VECTORS.md §3.1, vector 7
+            ReadOnlyProbe("ECA_PING", byteArrayOf(0xA5.toByte(), 1, 1, 0x7F, 1, 0)),
+            ReadOnlyProbe("ECA_FIRMWARE", byteArrayOf(0xA5.toByte(), 1, 1, 0x04, 2, 0)),
+            ReadOnlyProbe("ECA_AUDIO_SOURCE", byteArrayOf(0xA5.toByte(), 1, 1, 0x01, 3, 0)),
+        )
+        else -> emptyList()
+    }
 
     /**
      * Execute the full read-only sweep against [transport] (if connected) plus a brief
@@ -401,7 +417,12 @@ object LightspeedAutoMapper {
             )
         }
 
-        val results = runProbeSweep(transport, probesFor(profile))
+        val commandUuid = transport.bleCommandUuid
+        val probes = when (transport.kind) {
+            FfiTransport.CLASSIC_RFCOMM -> rfcommProbes()
+            FfiTransport.BLE_GATT -> bleProbes(commandUuid)
+        }
+        val results = runProbeSweep(transport, probes, commandUuid = commandUuid)
         ProbeReport(
             profile = profile,
             transportName = transport.kind.name,
@@ -412,6 +433,13 @@ object LightspeedAutoMapper {
         )
     }
 
+    // §3.1: only a complete 9ECA response with the request's command and sequence can
+    // complete a wait. Notifications, malformed frames and unrelated bytes stay raw.
+    private fun matchesEcaResponse(tx: ByteArray, rx: ByteArray): Boolean =
+        tx.size == 6 && tx[0] == 0xA5.toByte() && tx[1] == 1.toByte() && tx[2] == 1.toByte() &&
+            rx.size in 6..20 && rx[0] == tx[0] && rx[1] == tx[1] && rx[2] == 2.toByte() &&
+            rx[3] == tx[3] && rx[4] == tx[4] && rx[5].toInt() == rx.size - 6
+
     internal suspend fun runProbeSweep(
         transport: BluetoothTransport,
         probes: List<ReadOnlyProbe>,
@@ -419,6 +447,7 @@ object LightspeedAutoMapper {
         probeTimeoutMs: Long = 160L,
         postMatchSettleMs: Long = 25L,
         tailDrainMs: Long = 250L,
+        commandUuid: UUID? = transport.bleCommandUuid,
     ): List<ProbeExchange> = coroutineScope {
         if (probes.isEmpty()) return@coroutineScope emptyList()
 
@@ -431,6 +460,7 @@ object LightspeedAutoMapper {
                 ByteArray(0)
             }
         }
+        var linkChanged = false
         val lock = Any()
         val rxByProbe = Array(probes.size) { mutableListOf<Pair<ByteArray, String>>() }
         val sentProbes = BooleanArray(probes.size)
@@ -525,10 +555,12 @@ object LightspeedAutoMapper {
 
         fun routeFrameLocked(payload: ByteArray, hex: String): CompletableDeferred<Unit>? {
             val parsed = parseGaiaFrame(payload)
-            val matchedTarget = if (parsed != null) {
-                findCorrelationTargetLocked(payload, parsed)
-            } else {
-                -1
+            val matchedTarget = when {
+                parsed != null -> findCorrelationTargetLocked(payload, parsed)
+                commandUuid == BleGattTransport.ECA_COMMAND_UUID -> probes.indices.lastOrNull {
+                    sentProbes[it] && matchesEcaResponse(probes[it].payload, payload)
+                } ?: -1
+                else -> -1
             }
 
             if (matchedTarget >= 0) {
@@ -559,10 +591,18 @@ object LightspeedAutoMapper {
             transport.events
                 .onSubscription { subscribed.complete(Unit) }
                 .collect { ev ->
+                    if (ev.transport != transport.kind) return@collect
+                    // Never continue a sweep on a different device or mix two devices' reports.
+                    if (ev is TransportEvent.Disconnected || ev is TransportEvent.Connecting ||
+                        ev is TransportEvent.Connected
+                    ) {
+                        synchronized(lock) { linkChanged = true }
+                        return@collect
+                    }
                     if (ev !is TransportEvent.FrameReceived) return@collect
                     val hex = ev.payload.toSpacedHex()
                     val signalToComplete = synchronized(lock) {
-                        routeFrameLocked(ev.payload, hex)
+                        if (linkChanged) null else routeFrameLocked(ev.payload, hex)
                     }
                     signalToComplete?.complete(Unit)
                 }
@@ -575,10 +615,15 @@ object LightspeedAutoMapper {
                 val probe = probes[i]
                 val replySignal = CompletableDeferred<Unit>()
                 synchronized(lock) {
+                    if (linkChanged || !transport.isLinkOpen || commandUuid != transport.bleCommandUuid) {
+                        linkChanged = true
+                        return@synchronized
+                    }
                     activeIndex = i
                     sentProbes[i] = true
                     currentProbeSignal = replySignal
                 }
+                if (!sentProbes[i]) break
                 val sendResult = try {
                     transport.send(probe.payload)
                 } catch (e: CancellationException) {
@@ -647,6 +692,7 @@ object LightspeedAutoMapper {
                     label = probe.label,
                     txHex = probe.payload.toSpacedHex(),
                     rxHexFrames = frames,
+                    sent = sentProbes[index],
                 )
             }
         }
