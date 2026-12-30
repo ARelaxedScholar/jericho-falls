@@ -1,0 +1,3 @@
+- Upgraded 1-tap Lightspeed Auto-Mapper probe to detect and classify all 8 Moondrop chipset/transport UUID families (Classic SPP, Qualcomm GAIA RFCOMM/BLE, Bluetrum 9ECA/8AF0, Airoha BLE, JieLi BLE, ISSC BLE)
+- Unified 18-probe strictly read-only, PII-free GAIA sweep across both RFCOMM and BLE (adding Active EQ Bank, ANC Button Cycle, Prompt Tones, and Multipoint Policy)
+- Added human-readable Decoded Capabilities summary to community device mapping reports
