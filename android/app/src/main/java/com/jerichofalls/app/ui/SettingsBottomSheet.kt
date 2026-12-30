@@ -459,7 +459,7 @@ fun SettingsBottomSheet(
                         fontWeight = FontWeight.SemiBold,
                     )
                     Text(
-                        text = "Runs a safe 2-second read-only probe, strips your MAC address, copies the report to your clipboard, and opens a GitHub issue form. Paste the report into the Report box, then tap Submit.",
+                        text = "Runs a read-only probe, strips your MAC address, copies the report to your clipboard, and opens a GitHub issue form. Paste the report into the Report box, then tap Submit.",
                         style = MaterialTheme.typography.bodySmall,
                     )
 

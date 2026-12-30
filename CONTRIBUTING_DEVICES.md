@@ -23,7 +23,7 @@ Start here for any unsupported or partially supported Moondrop model. No Develop
 1. Install **Jericho Falls** (`app-release.apk`) from [GitHub Releases](https://github.com/ARelaxedScholar/jericho-falls/releases/latest) and connect your earbuds to your phone.
 2. Open **Settings** (gear icon) and scroll to the **Help Map My Earbuds** card.
 3. Tap **Probe, Copy Report & Open GitHub**.
-   - Jericho Falls runs a safe 2-second **read-only** probe, strips your Bluetooth MAC address automatically, copies the sanitized report to your clipboard, and opens the [Device Mapping issue form](https://github.com/ARelaxedScholar/jericho-falls/issues/new?template=device-mapping.yml).
+   - The **read-only** probe uses the active protocol, not the model name or reported feature list. Jericho Falls strips your Bluetooth MAC address, copies the report to your clipboard, and opens the [Device Mapping issue form](https://github.com/ARelaxedScholar/jericho-falls/issues/new?template=device-mapping.yml).
 4. On GitHub, long-press the **Report** box, tap **Paste**, and tap **Submit**.
 
 *(If the browser did not open, tap **Copy Sanitized Report** in the same card and paste it into the [Device Mapping issue form](https://github.com/ARelaxedScholar/jericho-falls/issues/new?template=device-mapping.yml).)*

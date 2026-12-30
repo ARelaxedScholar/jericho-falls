@@ -61,12 +61,14 @@ class LightspeedAutoMapperTest {
         private val rawEvents: MutableSharedFlow<TransportEvent> =
             MutableSharedFlow(replay = 0, extraBufferCapacity = 64),
         eventsOverride: SharedFlow<TransportEvent>? = null,
+        override val bleCommandUuid: java.util.UUID? = null,
         private val onSendResult: suspend (
             index: Int,
             frame: ByteArray,
             events: MutableSharedFlow<TransportEvent>,
         ) -> Result<Unit>,
     ) : BluetoothTransport {
+        override val isLinkOpen = true
         override val events: SharedFlow<TransportEvent> = eventsOverride ?: rawEvents
         private var sendCount = 0
 
@@ -252,7 +254,7 @@ class LightspeedAutoMapperTest {
     @Test
     fun duplicateOpcodeBatteryProbesPresenceAndRouting() = runSuspendTest {
         val rfcomm = LightspeedAutoMapper.rfcommProbes()
-        val ble = LightspeedAutoMapper.probesFor(FfiDeviceProfile.GOLDEN_AGES2)
+        val ble = LightspeedAutoMapper.bleProbes(BleGattTransport.GAIA_BLE_COMMAND_UUID)
 
         val rfSingleIdx = rfcomm.indexOfFirst { it.label == "BATTERY_SINGLE" }
         val rfLrIdx = rfcomm.indexOfFirst { it.label == "BATTERY_LR" }
@@ -791,9 +793,51 @@ class LightspeedAutoMapperTest {
         }
     }
 
+    @Test
+    fun unmappedLinkGetsAllReadsWithoutHandshakeOrFeatureList() = runSuspendTest {
+        val sent = mutableListOf<String>()
+        val link = FakeTransport { i, frame, _ ->
+            sent.add(frame.toHex())
+            // No handshake or BASIC_FEATURES reply. Fail later sends to skip timeouts.
+            if (i == 0) Result.success(Unit) else Result.failure(IOException())
+        }
+        val report = LightspeedAutoMapper.run(FfiDeviceProfile.GOLDEN_AGES2, link, false, null, "Unknown", scope = this)
+        assertEquals(LightspeedAutoMapper.rfcommProbes().map { it.payload.toHex() }, sent)
+        val text = report.toMarkdownSection()
+        assertEquals("No reply: BASIC_FEATURES", text.lines().single { it.startsWith("No reply:") })
+        assertTrue(text.contains("Not sent: FIRMWARE"))
+    }
+
+    @Test
+    fun bleMatchesLate9EcaRepliesByCommandAndSequence() = runSuspendTest {
+        assertTrue(LightspeedAutoMapper.bleProbes(null).isEmpty())
+        assertTrue(LightspeedAutoMapper.bleProbes(BleGattTransport.GAIA_BLE_RESPONSE_UUID).isEmpty())
+        val uuid = BleGattTransport.ECA_COMMAND_UUID
+        val probes = LightspeedAutoMapper.bleProbes(uuid)
+        assertEquals(
+            listOf("A5 01 01 7F 01 00", "A5 01 01 04 02 00", "A5 01 01 01 03 00"),
+            probes.map { it.payload.toHex() },
+        )
+        // Replay vector 7 during the next request, alongside a mismatched sequence.
+        val source = byteArrayOf(0xA5.toByte(), 1, 2, 1, 3, 1, 0)
+        val wrongSeq = source.copyOf().apply { this[4] = 2 }
+        val link = FakeTransport(FfiTransport.BLE_GATT, bleCommandUuid = uuid) { i, _, events ->
+            if (i == 1) {
+                events.emit(frameEvent(wrongSeq, FfiTransport.BLE_GATT))
+                events.emit(frameEvent(source, FfiTransport.BLE_GATT))
+                events.emit(TransportEvent.Disconnected(FfiTransport.BLE_GATT, 0))
+            }
+            Result.success(Unit)
+        }
+        val replies = LightspeedAutoMapper.runProbeSweep(link, probes.reversed(), 0, 0, 0, 0)
+        assertEquals(listOf(source.toHex()), replies[0].rxHexFrames)
+        assertEquals(listOf(wrongSeq.toHex()), replies[1].rxHexFrames)
+        assertFalse(replies[2].sent)
+    }
+
     /**
      * Test 13 (RFCOMM & BLE probe parity + new live-verified probes):
-     * - Both RFCOMM and BLE probe sets expose identical labels in identical order (18 probes).
+     * - Both RFCOMM and BLE probe sets expose identical labels in identical order.
      * - AUX_1C is renamed to PROMPT_TONES (`1C 01`) and ACTIVE_EQ_BANK (`0A 02`) is present
      *   in both paths, along with ANC_CYCLE (`10 29`) and MP_POLICY (`28 03`) on BLE.
      * - End-to-end sweeps correlate PROMPT_TONES, ACTIVE_EQ_BANK, ANC_CYCLE, MP_POLICY, and
@@ -802,10 +846,13 @@ class LightspeedAutoMapperTest {
     @Test
     fun rfcommAndBleProbesHaveParityAndCorrelateNewProbes() = runSuspendTest {
         val rfcomm = LightspeedAutoMapper.rfcommProbes()
-        val ble = LightspeedAutoMapper.probesFor(FfiDeviceProfile.GOLDEN_AGES2)
+        val ble = LightspeedAutoMapper.bleProbes(BleGattTransport.GAIA_BLE_COMMAND_UUID)
 
         assertEquals(rfcomm.map { it.label }, ble.map { it.label })
-        assertEquals(18, rfcomm.size)
+        assertEquals(26, rfcomm.size)
+        val extra = listOf("20 05", "20 02", "20 01", "40 29", "2C 01", "2C 02", "1A 00", "1A 01")
+        assertEquals(extra.map { "FF 04 00 00 00 1D $it" }, rfcomm.drop(18).map { it.payload.toHex() })
+        assertEquals(extra.map { "00 1D $it" }, ble.drop(18).map { it.payload.toHex() })
         assertFalse("AUX_1C must be renamed to PROMPT_TONES", rfcomm.any { it.label == "AUX_1C" })
         assertFalse("AUX_1C must not exist in BLE probes", ble.any { it.label == "AUX_1C" })
 
@@ -919,19 +966,25 @@ class LightspeedAutoMapperTest {
             0x0A to 0x05,
             0x10 to 0x03,
             0x10 to 0x29,
+            0x1A to 0x00,
             0x1A to 0x01,
             0x1C to 0x01,
             0x1E to 0x01,
+            0x20 to 0x01,
+            0x20 to 0x02,
+            0x20 to 0x05,
             0x26 to 0x01,
             0x28 to 0x01,
             0x28 to 0x03,
+            0x2C to 0x01,
+            0x2C to 0x02,
             0x40 to 0x03,
+            0x40 to 0x29,
         )
 
         val tables = listOf(
             "RFCOMM" to LightspeedAutoMapper.rfcommProbes(),
-            "BLE_GAIA" to LightspeedAutoMapper.probesFor(FfiDeviceProfile.GOLDEN_AGES2),
-            "SPACE_TRAVEL2" to LightspeedAutoMapper.probesFor(FfiDeviceProfile.SPACE_TRAVEL2),
+            "BLE_GAIA" to LightspeedAutoMapper.bleProbes(BleGattTransport.GAIA_BLE_COMMAND_UUID),
         )
 
         for ((tableName, probes) in tables) {

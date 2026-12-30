@@ -1,6 +1,7 @@
 package com.jerichofalls.app.bluetooth
 
 import com.jerichofalls.core.FfiTransport
+import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.Flow
@@ -83,6 +84,9 @@ interface BluetoothTransport {
 
     /** Whether the underlying OS link/socket is currently open (even before vendor verification). */
     val isLinkOpen: Boolean get() = false
+
+    /** Actual command characteristic selected on this link, not a nearby advertisement. */
+    val bleCommandUuid: UUID? get() = null
 
     /** Privacy-safe one-line transport diagnostics (never includes MAC addresses). */
     val diagnosticsSummary: String get() = kind.name
