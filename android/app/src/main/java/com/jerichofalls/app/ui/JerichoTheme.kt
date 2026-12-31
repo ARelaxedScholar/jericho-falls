@@ -314,6 +314,9 @@ object CuratedThemes {
     )
 }
 
+internal fun resolveTheme(savedTheme: JerichoThemeSpec?, systemDark: Boolean): JerichoThemeSpec =
+    savedTheme ?: if (systemDark) CuratedThemes.OBSIDIAN_SIGNAL else CuratedThemes.NOTHING_LIGHT
+
 val LocalJerichoStyle = staticCompositionLocalOf { CuratedThemes.NOTHING_LIGHT }
 
 @Composable
@@ -337,7 +340,7 @@ private fun contrastingInk(accent: Color): Color {
 
 @Composable
 fun JerichoTheme(
-    spec: JerichoThemeSpec = CuratedThemes.NOTHING_LIGHT,
+    spec: JerichoThemeSpec,
     content: @Composable () -> Unit,
 ) {
     val accent = spec.accentColor

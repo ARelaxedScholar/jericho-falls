@@ -20,6 +20,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -90,6 +91,7 @@ import com.jerichofalls.app.ui.JerichoThemeSpec
 import com.jerichofalls.app.ui.PeqEditorScreen
 import com.jerichofalls.app.ui.ProtocolLabScreen
 import com.jerichofalls.app.ui.SettingsBottomSheet
+import com.jerichofalls.app.ui.resolveTheme
 import com.jerichofalls.core.DeviceSession
 import com.jerichofalls.core.FfiAncMode
 import com.jerichofalls.core.FfiDeviceProfile
@@ -126,7 +128,8 @@ class MainActivity : ComponentActivity() {
         setContent {
             val context = LocalContext.current
             val store = remember { LocalProfileStore(context) }
-            var activeTheme by remember { mutableStateOf(store.loadTheme()) }
+            var savedTheme by remember { mutableStateOf(store.loadTheme()) }
+            val activeTheme = resolveTheme(savedTheme, isSystemInDarkTheme())
             LaunchedEffect(activeTheme.base.isDark) {
                 val style = if (activeTheme.base.isDark) {
                     SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
@@ -141,9 +144,9 @@ class MainActivity : ComponentActivity() {
             JerichoTheme(spec = activeTheme) {
                 JerichoAppShell(
                     store = store,
-                    activeTheme = activeTheme,
+                    followsSystemTheme = savedTheme == null,
                     onUpdateTheme = { next ->
-                        activeTheme = next
+                        savedTheme = next
                         store.saveTheme(next)
                     },
                 )
@@ -162,8 +165,8 @@ private enum class AppTab(val label: String, val icon: ImageVector) {
 @Composable
 private fun JerichoAppShell(
     store: LocalProfileStore,
-    activeTheme: JerichoThemeSpec,
-    onUpdateTheme: (JerichoThemeSpec) -> Unit,
+    followsSystemTheme: Boolean,
+    onUpdateTheme: (JerichoThemeSpec?) -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -1143,7 +1146,7 @@ private fun JerichoAppShell(
             deviceName = activeDeviceName,
             isConnected = isConnected,
             discoveredUuids = discoveredUuids,
-            activeTheme = activeTheme,
+            followsSystemTheme = followsSystemTheme,
             onUpdateTheme = onUpdateTheme,
             devLabEnabled = devLabEnabled,
             onToggleDevLab = { devLabEnabled = it },
